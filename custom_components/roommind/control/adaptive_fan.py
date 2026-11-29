@@ -9,14 +9,12 @@ MANUAL_HOLD_SECONDS = 7200
 _TIER_LIMITS = (0.5, 1.0, 2.0, 3.0)
 _HYSTERESIS = 0.2
 _SPEED_RANK = {
-    "ultra_low": 0,
     "quiet": 0,
     "silent": 0,
     "low": 1,
     "medium": 2,
     "mid": 2,
     "high": 3,
-    "ultra_high": 4,
     "turbo": 4,
 }
 
