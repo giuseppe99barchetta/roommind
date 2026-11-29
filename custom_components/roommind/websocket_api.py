@@ -573,6 +573,7 @@ async def websocket_list_rooms(
                     vol.Optional("heating_system_type", default=""): vol.In(VALID_HEATING_SYSTEM_TYPES),
                     vol.Optional("idle_action", default="off"): vol.In(["off", "fan_only", "setback", "low"]),
                     vol.Optional("idle_fan_mode", default="low"): str,
+                    vol.Optional("adaptive_heating_fan", default=False): bool,
                     vol.Optional("fan_only_only_after_cooling", default=False): bool,
                     vol.Optional("fan_only_require_presence", default=False): bool,
                     vol.Optional("fan_only_require_schedule", default=False): bool,
