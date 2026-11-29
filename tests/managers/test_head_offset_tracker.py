@@ -153,3 +153,52 @@ def test_applied_offset_is_on_a_half_degree_grid_with_hysteresis():
     assert applied(0.2) == 0.5
     assert applied(1.06) == 1.0
     assert applied(1.93) == 2.0
+
+
+def test_partial_heating_calibration_can_break_startup_deadlock():
+    tracker = HeadOffsetTracker()
+    tracker.load_state({AC: {"heat": [3.363, 5]}})
+    assert tracker.offset(AC, "heat") == 2.5
+    assert tracker.offset(AC, "cool") == 0.0
+    tracker.load_state({AC: {"heat": [3.363, 2]}})
+    assert tracker.offset(AC, "heat") == 0.0
+
+
+def test_thermostat_stall_recovery_is_bounded_transient_and_not_learned():
+    tracker = HeadOffsetTracker()
+    args = {
+        "eligible": True,
+        "idle": True,
+        "room_temp": 18.1,
+        "target": 20.0,
+        "head_temp": 23.0,
+        "head_setpoint": 21.0,
+    }
+    tracker.update_heating_recovery(AC, now=0, **args)
+    tracker.update_heating_recovery(AC, now=299, **args)
+    assert tracker.offset(AC, "heat") == 0.0
+    tracker.update_heating_recovery(AC, now=300, **args)
+    assert tracker.offset(AC, "heat") == 4.0
+    assert tracker.offset(AC, "cool") == 0.0
+    assert tracker.get_state() == {}
+    tracker.update_heating_recovery(AC, now=330, **{**args, "idle": False})
+    assert tracker.offset(AC, "heat") == 4.0
+    tracker.update_heating_recovery(AC, now=360, **{**args, "room_temp": 19.6})
+    assert tracker.offset(AC, "heat") == 0.0
+
+
+@pytest.mark.parametrize("change", [{"eligible": False}, {"head_temp": 30}, {"room_temp": None}, {"idle": False}])
+def test_recovery_ignores_ineligible_and_unreliable_measurements(change):
+    tracker = HeadOffsetTracker()
+    args = {
+        "eligible": True,
+        "idle": True,
+        "room_temp": 18.1,
+        "target": 20.0,
+        "head_temp": 23.0,
+        "head_setpoint": 21.0,
+        **change,
+    }
+    tracker.update_heating_recovery(AC, now=0, **args)
+    tracker.update_heating_recovery(AC, now=600, **args)
+    assert tracker.offset(AC, "heat") == 0.0

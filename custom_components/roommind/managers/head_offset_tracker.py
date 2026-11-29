@@ -26,6 +26,13 @@ from ..const import (
 )
 
 STATES = ("heat", "cool", "idle")
+# A settled positive heating bias can otherwise prevent the compressor from
+# ever running long enough to finish calibration. Keep provisional values
+# below the normal bound, and never relax the outlier filter for learning.
+_HEAT_PROVISIONAL_SAMPLES = 3
+_HEAT_PROVISIONAL_MAX_K = 2.5
+_HEAT_RECOVERY_DWELL_S = 300
+_HEAT_RECOVERY_MAX_DELTA_K = 6.0
 
 
 class HeadOffsetTracker:
@@ -38,6 +45,8 @@ class HeadOffsetTracker:
         self._state_since: dict[str, tuple[str, float]] = {}
         # {(entity_id, intent): offset on the HEAD_OFFSET_GRID_K grid handed out last}
         self._applied: dict[tuple[str, str], float] = {}
+        self._recovery_since: dict[str, float] = {}
+        self._recovery: dict[str, float] = {}
         self.dirty = False
 
     def observe(
@@ -78,10 +87,16 @@ class HeadOffsetTracker:
         self.dirty = True
 
     def offset(self, entity_id: str, intent: str) -> float:
-        """Learned offset (K) for ``intent`` ("heat"/"cool"/"idle"), 0.0 until enough readings."""
+        """Learned offset, with bounded provisional heating and temporary stall recovery."""
         entry = self._offsets.get(entity_id, {}).get(intent)
-        if entry is None or entry[1] < HEAD_OFFSET_MIN_SAMPLES:
-            return 0.0
+        recovery = self._recovery.get(entity_id, 0.0) if intent == "heat" else 0.0
+        if entry is None:
+            return recovery
+        if entry[1] < HEAD_OFFSET_MIN_SAMPLES:
+            if intent == "heat" and entry[1] >= _HEAT_PROVISIONAL_SAMPLES and entry[0] > 0:
+                provisional = min(_HEAT_PROVISIONAL_MAX_K, round(entry[0] / HEAD_OFFSET_GRID_K) * HEAD_OFFSET_GRID_K)
+                return max(provisional, recovery)
+            return recovery
         # On a grid with hysteresis: hundredths of EMA noise would move the setpoint of a
         # whole-degree device across a rounding edge
         key = (entity_id, intent)
@@ -89,7 +104,50 @@ class HeadOffsetTracker:
         if applied is None or abs(entry[0] - applied) > HEAD_OFFSET_HYSTERESIS_K:
             applied = round(entry[0] / HEAD_OFFSET_GRID_K) * HEAD_OFFSET_GRID_K + 0.0
             self._applied[key] = applied
-        return applied
+        return max(applied, recovery) if recovery else applied
+
+    def update_heating_recovery(
+        self,
+        entity_id: str,
+        *,
+        eligible: bool,
+        idle: bool,
+        room_temp: float | None,
+        target: float | None,
+        head_temp: float | None,
+        head_setpoint: float | None,
+        now: float,
+    ) -> None:
+        """Temporarily compensate a confirmed thermostat stall; never train on it.
+
+        The coordinator only supplies eligible, already-on proportional ACs
+        selected by its normal heat-source and safety gates. Hold the recovery
+        during a resumed run to avoid causing another compressor stop.
+        """
+        if (
+            not eligible
+            or room_temp is None
+            or target is None
+            or head_temp is None
+            or head_setpoint is None
+            or not all(math.isfinite(v) for v in (room_temp, target, head_temp, head_setpoint))
+            or target - room_temp < 0.5
+            or not 0 <= head_temp - room_temp <= _HEAT_RECOVERY_MAX_DELTA_K
+        ):
+            self._recovery_since.pop(entity_id, None)
+            self._recovery.pop(entity_id, None)
+            return
+        if not idle or target - room_temp < 1.0 or head_temp < head_setpoint:
+            self._recovery_since.pop(entity_id, None)
+            return
+        since = self._recovery_since.setdefault(entity_id, now)
+        if now - since >= _HEAT_RECOVERY_DWELL_S:
+            # A half-degree grid keeps commands stable, with the same hard
+            # compensation limit as learned offsets.
+            offset = min(
+                HEAD_OFFSET_MAX_K, math.floor((head_temp - room_temp) / HEAD_OFFSET_GRID_K) * HEAD_OFFSET_GRID_K
+            )
+            self._recovery[entity_id] = max(self._recovery.get(entity_id, 0.0), offset)
 
     def prune(self, known_eids: set[str]) -> None:
         """Drop offsets of devices that are no longer configured anywhere."""
@@ -100,6 +158,9 @@ class HeadOffsetTracker:
             del self._state_since[eid]
         for key in [key for key in self._applied if key[0] not in known_eids]:
             del self._applied[key]
+        for mapping in (self._recovery_since, self._recovery):
+            for eid in set(mapping) - known_eids:
+                del mapping[eid]
         if stale:
             self.dirty = True
 
@@ -111,6 +172,8 @@ class HeadOffsetTracker:
         """Restore persisted offsets, skipping malformed entries."""
         self._offsets = {}
         self._applied = {}
+        self._recovery = {}
+        self._recovery_since = {}
         for eid, dirs in (data or {}).items():
             if not isinstance(dirs, dict):
                 continue

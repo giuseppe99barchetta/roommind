@@ -70,6 +70,7 @@ async def test_night_profile_and_manual_hold_take_priority(hass, mock_config_ent
         await apply(coordinator, night=True)
         call.assert_awaited_once()
         assert call.await_args.args[2]["fan_mode"] == "low"
+        set_ac(hass, speed="low")  # device acknowledged the night-mode command
         profile_room = {**room(), "active_profile": "work"}
         await apply(coordinator, profile_room)
         assert call.await_args.args[2]["fan_mode"] == "auto"
@@ -92,7 +93,9 @@ async def test_night_profile_and_manual_hold_take_priority(hass, mock_config_ent
         ("heat", None, {}, False),
     ],
 )
-async def test_no_fan_command_for_inactive_or_protected_device(hass, mock_config_entry, state, action, options, enabled):
+async def test_no_fan_command_for_inactive_or_protected_device(
+    hass, mock_config_entry, state, action, options, enabled
+):
     coordinator = _create_coordinator(hass, mock_config_entry)
     set_ac(hass, state, action=action)
     with patch.object(hass.services, "async_call", new_callable=AsyncMock) as call:

@@ -1784,6 +1784,21 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             active_acs = {c.entity_id for c in heat_source_plan.commands if c.device_type == "ac" and c.active}
             heating_acs &= active_acs
         boiler_wait = radiators_blocked and not heating_acs
+        recovery_enabled = (
+            climate_active
+            and not waiting_for_data
+            and not force_off
+            and not window_open
+            and not mold_prevention_effective
+            and power_fraction >= 0.5
+            and settings.get("ac_head_offset_enabled", False)
+        )
+        self._update_head_offset_recovery(
+            room,
+            heating_acs if recovery_enabled else set(),
+            current_temp_raw if has_external_sensor else None,
+            targets.heat,
+        )
 
         # --- Residual heat transition tracking ---
         # After compressor constraints may have changed mode to IDLE.
@@ -2708,9 +2723,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             else (profile or {}).get("fan_mode", room.get("room_fan_mode") or "")
         )
         adaptive = {
-            d["entity_id"]
-            for d in room.get("devices", [])
-            if is_ac_type(d) and d.get("adaptive_heating_fan", False)
+            d["entity_id"] for d in room.get("devices", []) if is_ac_type(d) and d.get("adaptive_heating_fan", False)
         }
         # Disabling the option must restore the existing room fan policy,
         # even if a different AC has already populated the legacy room cache.
@@ -2767,9 +2780,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         power, swing or setpoint changes are performed here.
         """
         opted_in = [
-            d["entity_id"]
-            for d in room.get("devices", [])
-            if is_ac_type(d) and d.get("adaptive_heating_fan", False)
+            d["entity_id"] for d in room.get("devices", []) if is_ac_type(d) and d.get("adaptive_heating_fan", False)
         ]
         if not opted_in or blocked or mode not in (MODE_HEATING, MODE_COOLING):
             self._adaptive_fan_trend.reset(area_id)
@@ -3194,6 +3205,38 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             return str(state.state)
         return {MODE_HEATING: "heat", MODE_COOLING: "cool"}.get(room_mode)
 
+    def _update_head_offset_recovery(
+        self, room: dict, heating_acs: set[str], room_temp: float | None, target: float | None
+    ) -> None:
+        """Detect thermostat stalls without changing HVAC mode or power-budget decisions."""
+        _, _, powers = self._energy_manager.read_power_breakdown(room) if heating_acs else (0.0, 0, {})
+        direct = get_direct_setpoint_eids(room.get("devices", []))
+        for eid in get_ac_eids(room.get("devices", [])):
+            state = self.hass.states.get(eid)
+            eligible = eid in heating_acs and eid not in direct and state is not None and state.state == "heat"
+            head_temp = head_setpoint = None
+            idle = False
+            if eligible and state is not None:
+                try:
+                    head_temp = ha_temp_to_celsius(self.hass, float(state.attributes["current_temperature"]))
+                    head_setpoint = ha_temp_to_celsius(self.hass, float(state.attributes["temperature"]))
+                except (KeyError, TypeError, ValueError):
+                    eligible = False
+                action = state.attributes.get("hvac_action")
+                # Defrost and unknown power are not evidence of thermostat idle.
+                eligible = eligible and (action in ("heating", "idle") or (action is None and eid in powers))
+                idle = self._head_offset_state(state, powers.get(eid), MODE_HEATING) == "idle"
+            self._head_offsets.update_heating_recovery(
+                eid,
+                eligible=eligible,
+                idle=idle,
+                room_temp=room_temp,
+                target=target,
+                head_temp=head_temp,
+                head_setpoint=head_setpoint,
+                now=time.monotonic(),
+            )
+
     def _observe_head_offsets(self, room: dict, room_temp: float | None, room_mode: str) -> None:
         """Feed each AC's own reading against the room sensor to the head-offset tracker (#461)."""
         acs = get_ac_eids(room.get("devices", []))
@@ -3369,6 +3412,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             driven = {eid: pf for eid, pf in driven.items() if eid in entity_ids}
             parked = [eid for eid in parked if eid in entity_ids]
         valve_eids = get_valve_entities(room.get("devices", []))
+        ac_eids = set(get_ac_eids(room.get("devices", [])))
+        _, _, ac_powers = self._energy_manager.read_power_breakdown(room) if ac_eids else (0.0, 0, {})
         labels: list[float] = []
         for eid, pf in driven.items():
             state = self.hass.states.get(eid)
@@ -3383,6 +3428,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 labels.append(1.0)
             elif action in ("idle", "off", "heating", "preheating", "cooling"):
                 labels.append(0.0)
+            elif action is None and eid in ac_eids and eid in ac_powers:
+                observed = self._head_offset_state(state, ac_powers[eid], mode)
+                labels.append(0.0 if observed == "idle" else pf)
             else:
                 labels.append(pf)
         for eid in parked:
