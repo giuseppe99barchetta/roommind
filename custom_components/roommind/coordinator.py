@@ -72,6 +72,7 @@ from .const import (
     is_override_suppressed,
     make_roommind_context,
 )
+from .control.adaptive_fan import MANUAL_HOLD_SECONDS, MIN_CHANGE_SECONDS, HeatingTrend, choose_heating_fan_mode
 from .control.direct_valve import async_release_orphaned_valves, async_release_valve, held_opening
 from .control.mpc_controller import (
     DEFAULT_OUTDOOR_TEMP_FALLBACK,
@@ -110,7 +111,12 @@ from .managers.pending_shutdowns import PendingShutdowns
 from .managers.power_budget_manager import PowerBudgetManager
 from .managers.recent_temps import RECENT_WINDOW_S, RecentTemps
 from .managers.residual_heat_tracker import AfterglowReading, ResidualHeatLearner, ResidualHeatTracker
-from .managers.room_climate import async_apply_ac_auxiliary_mode
+from .managers.room_climate import (
+    async_apply_ac_auxiliary_mode,
+    fan_mode_from_physical,
+    fan_mode_to_physical,
+    room_fan_modes,
+)
 from .managers.valve_manager import ValveManager
 from .managers.weather_manager import WeatherManager
 from .managers.window_impact_manager import WindowImpactManager
@@ -342,6 +348,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._humidity_dry_retry_after: dict[str, float] = {}
         self._smart_ventilation_until: dict[str, float] = {}
         self._night_fan_modes: dict[str, str] = {}
+        self._adaptive_fan_trend = HeatingTrend()
+        self._adaptive_fan_attempts: dict[tuple[str, str], tuple[float, str, str]] = {}
+        self._adaptive_fan_manual_until: dict[str, float] = {}
         # Residual heat tracking (heating → idle transition)
         self._residual_tracker = ResidualHeatTracker()
         # Learns each radiator room's afterglow; control reads it only with the room's switch
@@ -1787,6 +1796,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 q_residual=q_residual,
             )
 
+        if not climate_active or waiting_for_data:
+            self._adaptive_fan_trend.reset(area_id)
         if not climate_active:
             # Climate control disabled — do NOT send commands. A pinned valve is handed back
             # all the same with the room target, or the TRV could not regulate on its own (#413).
@@ -1896,6 +1907,18 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     fan_only_schedule_active=fan_only_schedule_active,
                 )
                 await self._async_apply_night_fan_mode(area_id, room, mode, night_progress > 0)
+                await self._async_apply_adaptive_fan(
+                    area_id,
+                    room,
+                    mode,
+                    night_progress > 0,
+                    temperature=current_temp_raw if has_external_sensor else None,
+                    target=targets.heat,
+                    demand=power_fraction,
+                    heating_acs=heating_acs - cycling_eids - preserve_dry_acs - compressor_forced_off,
+                    blocked=window_open or force_off or presence_away or mold_prevention_effective,
+                    excluded_eids=cycling_eids | budget_blocked_acs | preserve_dry_acs | compressor_forced_off,
+                )
                 if mold_prevention_effective and mold_prevention_strategy == "dry" and not window_open:
                     # Unlike a persisted user DRY mode, prevention is an explicit
                     # automatic activation request. Respect compressor min-off and
@@ -2684,10 +2707,24 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             if night_active
             else (profile or {}).get("fan_mode", room.get("room_fan_mode") or "")
         )
+        adaptive = {
+            d["entity_id"]
+            for d in room.get("devices", [])
+            if is_ac_type(d) and d.get("adaptive_heating_fan", False)
+        }
+        # Disabling the option must restore the existing room fan policy,
+        # even if a different AC has already populated the legacy room cache.
+        retired = [key for key in self._adaptive_fan_attempts if key[0] == area_id and key[1] not in adaptive]
+        if retired:
+            self._night_fan_modes.pop(area_id, None)
+            for key in retired:
+                self._adaptive_fan_attempts.pop(key, None)
         if not desired or self._night_fan_modes.get(area_id) == desired:
             return
         applied = False
         for entity_id in get_ac_eids(room.get("devices", [])):
+            if entity_id in adaptive:
+                continue  # Opted-in ACs have a single fan-policy owner below.
             state = self.hass.states.get(entity_id)
             if state is None or desired not in (state.attributes.get("fan_modes") or []):
                 continue
@@ -2701,6 +2738,126 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             applied = True
         if applied:
             self._night_fan_modes[area_id] = desired
+
+    def hold_adaptive_fan(self, area_id: str) -> None:
+        """An explicit RoomMind fan-speed selection pauses the adaptive policy."""
+        self._adaptive_fan_manual_until[area_id] = time.monotonic() + MANUAL_HOLD_SECONDS
+
+    def adaptive_fan_is_held(self, area_id: str) -> bool:
+        """Whether a recent manual fan request still takes precedence."""
+        return time.monotonic() < self._adaptive_fan_manual_until.get(area_id, 0)
+
+    async def _async_apply_adaptive_fan(
+        self,
+        area_id: str,
+        room: dict,
+        mode: str,
+        night_active: bool,
+        *,
+        temperature: float | None,
+        target: float | None,
+        demand: float,
+        heating_acs: set[str],
+        blocked: bool,
+        excluded_eids: set[str],
+    ) -> None:
+        """Only change fan speed on an already-running, opted-in AC.
+
+        Keep night/profile settings above adaptive control; no HVAC mode,
+        power, swing or setpoint changes are performed here.
+        """
+        opted_in = [
+            d["entity_id"]
+            for d in room.get("devices", [])
+            if is_ac_type(d) and d.get("adaptive_heating_fan", False)
+        ]
+        if not opted_in or blocked or mode not in (MODE_HEATING, MODE_COOLING):
+            self._adaptive_fan_trend.reset(area_id)
+            return
+        now = time.monotonic()
+        profile = active_profile(room)
+        night_or_profile = night_active or bool(profile)
+        manual_hold = self.adaptive_fan_is_held(area_id)
+        active = {
+            entity_id
+            for entity_id in opted_in
+            if entity_id not in excluded_eids
+            and (state := self.hass.states.get(entity_id)) is not None
+            and state.state == ("heat" if mode == MODE_HEATING else "cool")
+            and state.attributes.get("hvac_action") not in ("defrost", "defrosting", "idle", "off")
+        }
+        adaptive = (
+            mode == MODE_HEATING
+            and temperature is not None
+            and target is not None
+            and demand > 0
+            and not night_or_profile
+            and not manual_hold
+        )
+        eligible = active & heating_acs if adaptive else set()
+        if eligible and temperature is not None:
+            rate = self._adaptive_fan_trend.update(area_id, now, temperature)
+        else:
+            self._adaptive_fan_trend.reset(area_id)
+            rate = None
+        for entity_id in sorted(active):
+            state = self.hass.states.get(entity_id)
+            if state is None:
+                continue
+            if mode == MODE_HEATING and (entity_id not in heating_acs or demand <= 0):
+                continue
+            speeds = state.attributes.get("fan_modes") or []
+            physical = state.attributes.get("fan_mode")
+            key = (area_id, entity_id)
+            previous = self._adaptive_fan_attempts.get(key)
+            if manual_hold and not night_or_profile:
+                continue
+            if entity_id in eligible and temperature is not None and target is not None:
+                policy = "adaptive"
+                raw_speeds = tuple(speeds)
+                logical_speeds = list(room_fan_modes(raw_speeds))
+                logical = choose_heating_fan_mode(
+                    logical_speeds,
+                    temperature=temperature,
+                    target=target,
+                    demand=demand,
+                    rise_per_hour=rate,
+                    previous=fan_mode_from_physical(raw_speeds, physical) if physical else None,
+                )
+                desired = fan_mode_to_physical(raw_speeds, logical) if logical else None
+            else:
+                policy = "night" if night_active else "profile" if profile else "normal"
+                desired = (
+                    room.get("night_fan_mode")
+                    if night_active
+                    else (profile or {}).get("fan_mode", room.get("room_fan_mode") or "")
+                )
+                if desired and (night_active or profile):
+                    desired = fan_mode_to_physical(tuple(speeds), desired)
+            if not desired or desired not in speeds or desired == physical:
+                continue
+            # Night/profile transitions take precedence, while all adaptive
+            # writes and repeated retries are limited to one per five minutes.
+            if previous:
+                elapsed = now - previous[0]
+                transition = policy in ("night", "profile") and policy != previous[2]
+                # A device that did not acknowledge the same requested speed
+                # may be in an internal protection cycle. Avoid repeated beeps.
+                cooldown = MIN_CHANGE_SECONDS * 3 if previous[1] == desired else MIN_CHANGE_SECONDS
+                if elapsed < cooldown and not transition:
+                    continue
+            self._adaptive_fan_attempts[key] = (now, desired, policy)
+            try:
+                await self.hass.services.async_call(
+                    "climate",
+                    "set_fan_mode",
+                    {"entity_id": entity_id, "fan_mode": desired},
+                    blocking=True,
+                    context=make_roommind_context(),
+                )
+            except Exception:
+                # A fan-speed failure must not interrupt the HVAC control cycle.
+                _LOGGER.warning("Adaptive fan command failed for %s", entity_id, exc_info=True)
 
     def _build_room_state_dict(
         self,
@@ -4097,6 +4254,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._previous_modes.pop(area_id, None)
         self._last_valid_temps.pop(area_id, None)
         self.recent_temps.forget(area_id)
+        self._adaptive_fan_trend.reset(area_id)
+        self._adaptive_fan_manual_until.pop(area_id, None)
+        self._adaptive_fan_attempts = {
+            key: value for key, value in self._adaptive_fan_attempts.items() if key[0] != area_id
+        }
         self._had_valid_temp.discard(area_id)
         self._startup_guard_warned.discard(area_id)
         self._block_temp_warned = {k for k in self._block_temp_warned if k[0] != area_id}

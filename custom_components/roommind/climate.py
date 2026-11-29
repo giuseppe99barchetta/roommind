@@ -40,7 +40,7 @@ from .managers.room_climate import (
     room_capabilities,
 )
 from .utils.area_utils import rooms_with_area
-from .utils.device_utils import get_ac_eids, get_all_entity_ids, get_trv_eids
+from .utils.device_utils import get_ac_eids, get_all_entity_ids, get_trv_eids, is_ac_type
 from .utils.night_mode import apply_night_targets
 from .utils.temp_utils import celsius_to_ha_temp, quantize_temperature_for_entity
 
@@ -510,7 +510,28 @@ class RoomMindClimate(RoomMindOverrideClimate):
 
     @property
     def fan_mode(self) -> str | None:
-        fan_mode = (self._room() or {}).get("room_fan_mode")
+        room = self._room() or {}
+        devices = room.get("devices", [])
+        fan_mode = room.get("room_fan_mode")
+        # On opt-in rooms, display the running physical speed rather than the
+        # saved manual preference. A mixed multi-AC state has no single speed.
+        if any(is_ac_type(d) and d.get("adaptive_heating_fan", False) for d in devices):
+            states = [
+                state
+                for entity_id in get_ac_eids(devices)
+                if (state := self.coordinator.hass.states.get(entity_id)) is not None
+                and state.state not in ("off", "unknown", "unavailable")
+            ]
+            if states:
+                observed = {
+                    fan_mode_from_physical(tuple(state.attributes.get("fan_modes") or []), value)
+                    for state in states
+                    if (value := state.attributes.get("fan_mode"))
+                }
+                if len(observed) != 1 or any(not state.attributes.get("fan_mode") for state in states):
+                    return None
+                logical = observed.pop()
+                return logical if logical in self._capabilities().fan_modes else None
         if fan_mode:
             fan_mode = fan_mode_from_physical(self._physical_fan_modes(), fan_mode)
         return fan_mode if fan_mode in self._capabilities().fan_modes else None
@@ -753,7 +774,7 @@ class RoomMindClimate(RoomMindOverrideClimate):
                 await self._async_apply_manual_hvac_mode(mode, heat, cool)
             await self.coordinator.hass.data[DOMAIN]["store"].async_update_room(self._area_id, updates)
             if mode != "off":
-                await self._async_apply_stored_ac_options()
+                await self._async_apply_stored_ac_options(defer_adaptive_fan=mode in ("auto", "heat"))
         await self.coordinator.async_request_refresh()
 
     async def async_exit_auxiliary_mode(self) -> None:
@@ -852,6 +873,10 @@ class RoomMindClimate(RoomMindOverrideClimate):
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         if fan_mode not in self._capabilities().fan_modes:
             raise ValueError(f"Unsupported fan mode: {fan_mode}")
+        if any(
+            is_ac_type(d) and d.get("adaptive_heating_fan", False) for d in (self._room() or {}).get("devices", [])
+        ):
+            self.coordinator.hold_adaptive_fan(self._area_id)
         await self._set_ac_option(
             "room_fan_mode",
             "set_fan_mode",
@@ -896,7 +921,7 @@ class RoomMindClimate(RoomMindOverrideClimate):
             )
         await self.async_set_hvac_mode(preferred)
 
-    async def _async_apply_stored_ac_options(self) -> None:
+    async def _async_apply_stored_ac_options(self, *, defer_adaptive_fan: bool = False) -> None:
         """Apply fan/swing settings that may have been edited while the room was off."""
         room = self._room() or {}
         acs = get_ac_eids(room.get("devices", []))
@@ -912,11 +937,23 @@ class RoomMindClimate(RoomMindOverrideClimate):
                 "swing_horizontal_modes",
             ),
         )
+        adaptive = {
+            device["entity_id"]
+            for device in room.get("devices", [])
+            if is_ac_type(device) and device.get("adaptive_heating_fan", False)
+        }
         for key, service, service_key, supported_key in options:
             value = room.get(key)
             if not value:
                 continue
             for entity_id in acs:
+                if (
+                    key == "room_fan_mode"
+                    and defer_adaptive_fan
+                    and entity_id in adaptive
+                    and not self.coordinator.adaptive_fan_is_held(self._area_id)
+                ):
+                    continue  # Let the coordinator select the speed once after startup.
                 state = self.coordinator.hass.states.get(entity_id)
                 if state is None or value not in (state.attributes.get(supported_key) or []):
                     continue

@@ -618,6 +618,21 @@ export class RsDeviceSection extends LitElement {
         device.setpoint_mode ?? "proportional",
         (v) => this._onSetpointModeChange(id, v),
       )}
+      ${device.type === "ac"
+        ? html`<rs-list-row
+            switch
+            wrap
+            .heading=${localize("devices.adaptive_heating_fan", l)}
+            .secondary=${localize("devices.adaptive_heating_fan_info", l)}
+            .checked=${Boolean(device.adaptive_heating_fan)}
+            @toggle-changed=${(e: CustomEvent<boolean>) =>
+              this._fireDeviceChanged(
+                this.devices.map((d) =>
+                  d.entity_id === id ? { ...d, adaptive_heating_fan: e.detail } : d,
+                ),
+              )}
+          ></rs-list-row>`
+        : nothing}
     </div>`;
   }
 
