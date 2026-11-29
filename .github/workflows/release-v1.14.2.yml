@@ -1,0 +1,77 @@
+name: Publish RoomMind v1.14.2
+
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/release-v1.14.2.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: roommind-release-v1.14.2
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v6.3.0
+        with:
+          python-version: "3.12"
+
+      - name: Check intended release and install dependencies
+        run: |
+          python -c 'import json; assert json.load(open("custom_components/roommind/manifest.json"))["version"] == "1.14.2"'
+          python -m pip install -r requirements-dev.txt ruff mypy
+
+      - name: Run backend checks
+        run: |
+          ruff check custom_components/ tests/
+          ruff format --check custom_components/ tests/
+          mypy custom_components/roommind/
+          pytest tests/ -q --cov=custom_components/roommind --cov-report=term --cov-fail-under=90
+
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: "20"
+
+      - name: Build and test the frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npm test
+          npx eslint src/
+          npx prettier --check src/
+          npm run build
+
+      - name: Commit regenerated packaged frontend
+        run: |
+          git fetch origin main
+          test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
+          git add custom_components/roommind/frontend
+          if ! git diff --cached --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "Build packaged frontend for v1.14.2"
+            git push origin HEAD:main
+          fi
+          echo "RELEASE_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      - name: Package and publish exact verified commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view v1.14.2 >/dev/null 2>&1; then
+            echo "Release already exists; refusing to replace it."
+            exit 1
+          fi
+          (cd custom_components/roommind && zip -r ../../roommind.zip . -x "__pycache__/*" "*/__pycache__/*" "*.pyc")
+          gh release create v1.14.2 roommind.zip --target "$RELEASE_SHA" --title "v1.14.2" --notes "Fix heating stalls caused by indoor AC sensor offsets; expose room comfort scores and add optional adaptive heating fan control. Existing HVAC protections remain in effect."
