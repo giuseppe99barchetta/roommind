@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -24,7 +25,9 @@ def set_ac(hass, state="heat", speed="auto", action=None):
     attributes = {"fan_modes": SPEEDS, "fan_mode": speed, "hvac_modes": ["heat", "cool", "off"]}
     if action is not None:
         attributes["hvac_action"] = action
-    hass.states.async_set(AC, state, attributes)
+    hass.states.get.side_effect = lambda entity_id: (
+        SimpleNamespace(state=state, attributes=attributes) if entity_id == AC else None
+    )
 
 
 async def apply(coordinator, config=None, **kwargs):
@@ -67,6 +70,10 @@ async def test_night_profile_and_manual_hold_take_priority(hass, mock_config_ent
         await apply(coordinator, night=True)
         call.assert_awaited_once()
         assert call.await_args.args[2]["fan_mode"] == "low"
+        profile_room = {**room(), "active_profile": "work"}
+        await apply(coordinator, profile_room)
+        assert call.await_args.args[2]["fan_mode"] == "auto"
+        assert call.await_count == 2
 
 
 @pytest.mark.asyncio
