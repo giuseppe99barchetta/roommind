@@ -774,7 +774,7 @@ class RoomMindClimate(RoomMindOverrideClimate):
                 await self._async_apply_manual_hvac_mode(mode, heat, cool)
             await self.coordinator.hass.data[DOMAIN]["store"].async_update_room(self._area_id, updates)
             if mode != "off":
-                await self._async_apply_stored_ac_options()
+                await self._async_apply_stored_ac_options(defer_adaptive_fan=mode in ("auto", "heat"))
         await self.coordinator.async_request_refresh()
 
     async def async_exit_auxiliary_mode(self) -> None:
@@ -919,7 +919,7 @@ class RoomMindClimate(RoomMindOverrideClimate):
             )
         await self.async_set_hvac_mode(preferred)
 
-    async def _async_apply_stored_ac_options(self) -> None:
+    async def _async_apply_stored_ac_options(self, *, defer_adaptive_fan: bool = False) -> None:
         """Apply fan/swing settings that may have been edited while the room was off."""
         room = self._room() or {}
         acs = get_ac_eids(room.get("devices", []))
@@ -935,11 +935,23 @@ class RoomMindClimate(RoomMindOverrideClimate):
                 "swing_horizontal_modes",
             ),
         )
+        adaptive = {
+            device["entity_id"]
+            for device in room.get("devices", [])
+            if device.get("adaptive_heating_fan", False)
+        }
         for key, service, service_key, supported_key in options:
             value = room.get(key)
             if not value:
                 continue
             for entity_id in acs:
+                if (
+                    key == "room_fan_mode"
+                    and defer_adaptive_fan
+                    and entity_id in adaptive
+                    and not self.coordinator.adaptive_fan_is_held(self._area_id)
+                ):
+                    continue  # Let the coordinator select the speed once after startup.
                 state = self.coordinator.hass.states.get(entity_id)
                 if state is None or value not in (state.attributes.get(supported_key) or []):
                     continue
