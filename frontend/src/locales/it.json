@@ -230,6 +230,8 @@
   "devices.idle_action_low": "Potenza ridotta",
   "devices.idle_action_low_hint": "Abbassa il setpoint al minimo del dispositivo invece di inviare off. Evita che le TRV che vanno in ibernazione in modalità off perdano i comandi successivi.",
   "devices.idle_fan_mode": "Velocità ventola",
+  "devices.adaptive_heating_fan": "Ventola adattiva in riscaldamento",
+  "devices.adaptive_heating_fan_info": "Usa il sensore della stanza, la richiesta di calore e l'andamento della temperatura. Notte e profili hanno precedenza; una velocità manuale sospende l'adattamento per due ore.",
   "devices.idle_fan_mode_keep": "Non cambiare",
   "devices.fan_only_conditions": "Condizioni solo ventola",
   "devices.fan_only_only_after_cooling": "Solo dopo il raffrescamento",
