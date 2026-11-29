@@ -42,6 +42,7 @@ def _create_room_entities(
     entities: list[SensorEntity] = [
         RoomMindTargetTemperatureSensor(coordinator, area_id),
         RoomMindModeSensor(coordinator, area_id),
+        RoomMindComfortScoreSensor(coordinator, area_id),
         RoomMindHeatSourceSensor(coordinator, area_id),
         RoomMindHeatSourceReasonSensor(coordinator, area_id),
         RoomMindMoldSurfaceHumiditySensor(coordinator, area_id),
@@ -142,6 +143,81 @@ class RoomMindModeSensor(_RoomMindBaseSensor):
                 return "dehumidifying"
             return str(val) if val is not None else "idle"
         return "idle"
+
+
+class RoomMindComfortScoreSensor(_RoomMindBaseSensor):
+    """Expose the existing comfort assessment, without controlling or notifying devices."""
+
+    _attr_native_unit_of_measurement = "%"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_icon = "mdi:home-heart"
+
+    def __init__(self, coordinator: RoomMindCoordinator, area_id: str) -> None:
+        super().__init__(coordinator, area_id, "comfort_score", "Comfort Score")
+
+    def _room_state(self) -> dict:
+        return self.coordinator.data.get("rooms", {}).get(self._area_id) or {}
+
+    @property
+    def native_value(self) -> int | float | None:
+        """Use the same score as the room dashboard; never invent a missing score."""
+        assessment = self._room_state().get("comfort_score") or {}
+        value = assessment.get("score")
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 100:
+            return value
+        return None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose reasons and policy context for downstream, notification-only consumers."""
+        room = self._room_state()
+        assessment = room.get("comfort_score") or {}
+        if self.native_value is None:
+            return {}
+        breakdown = assessment.get("breakdown") or {}
+        reasons = [
+            {"factor": factor, **detail}
+            for factor, detail in breakdown.items()
+            if detail.get("penalty", 0) > 0
+        ]
+        # Consumers must defer humidity, mould, window and air-quality notifications
+        # to existing policies. These are routing hints, not HVAC commands.
+        routes = {
+            "temperature": "thermal",
+            "humidity": "humidity",
+            "window": "window",
+            "air_quality": "air_quality_or_mold",
+            "anomalies": "anomaly",
+        }
+        return {
+            "label": assessment.get("label"),
+            "factors": assessment.get("factors") or {},
+            "breakdown": breakdown,
+            "reasons": reasons,
+            "advice_topics": [routes[r["factor"]] for r in reasons if r["factor"] in routes],
+            **{
+                key: room[key]
+                for key in (
+                    "mode",
+                    "humidity_action",
+                    "window_open",
+                    "presence_away",
+                    "force_off",
+                    "night_mode_active",
+                    "active_profile",
+                    "target_reason",
+                    "compressor_protection_active",
+                    "compressor_protection_reason",
+                    "power_budget_blocked",
+                    "boiler_wait",
+                    "preconditioning_active",
+                    "airing_recommended",
+                    "mold_risk_level",
+                    "air_quality_bad",
+                )
+                if key in room
+            },
+        }
 
 
 class RoomMindHeatSourceSensor(_RoomMindBaseSensor):

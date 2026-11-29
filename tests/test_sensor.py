@@ -9,6 +9,7 @@ import pytest
 from custom_components.roommind.const import DOMAIN
 from custom_components.roommind.sensor import (
     RoomMindACEfficiencySensor,
+    RoomMindComfortScoreSensor,
     RoomMindEnergyCostTodaySensor,
     RoomMindEnergyTodaySensor,
     RoomMindModeSensor,
@@ -50,7 +51,7 @@ async def test_setup_entry_creates_entities(hass, mock_config_entry, store):
     add_entities.assert_called_once()
     entities = add_entities.call_args[0][0]
     room_entities = [e for e in entities if getattr(e, "_area_id", None) == "room_a"]
-    assert len(room_entities) == 7
+    assert len(room_entities) == 8
     assert not any(isinstance(e, RoomMindPowerSensor) for e in room_entities)
     assert not any(isinstance(e, RoomMindEnergyTodaySensor) for e in room_entities)
 
@@ -91,14 +92,14 @@ async def test_setup_entry_multiple_rooms(hass, mock_config_entry, store):
     await async_setup_entry(hass, mock_config_entry, add_entities)
 
     entities = add_entities.call_args[0][0]
-    assert sum(getattr(e, "_area_id", None) in {"room_a", "room_b"} for e in entities) == 14
+    assert sum(getattr(e, "_area_id", None) in {"room_a", "room_b"} for e in entities) == 16
 
 
 def test_create_room_entities():
     """_create_room_entities returns target temp and mode sensors."""
     coordinator = _make_coordinator()
     entities = _create_room_entities(coordinator, "room_a")
-    assert len(entities) == 7
+    assert len(entities) == 8
     assert isinstance(entities[0], RoomMindTargetTemperatureSensor)
     assert isinstance(entities[1], RoomMindModeSensor)
     assert not any(isinstance(e, RoomMindPowerSensor) for e in entities)
@@ -193,9 +194,9 @@ def test_energy_entities_require_configured_ac_power_sensor():
     }
     outdoor = {**measured, "is_outdoor": True}
 
-    assert len(_create_room_entities(coordinator, "sala", plain)) == 7
-    assert len(_create_room_entities(coordinator, "sala", measured)) == 15
-    assert len(_create_room_entities(coordinator, "terrazzo", outdoor)) == 7
+    assert len(_create_room_entities(coordinator, "sala", plain)) == 8
+    assert len(_create_room_entities(coordinator, "sala", measured)) == 16
+    assert len(_create_room_entities(coordinator, "terrazzo", outdoor)) == 8
 
 
 def test_energy_prediction_confidence_sensor_value():
@@ -324,3 +325,44 @@ def test_dehumidifier_status_prefers_assigned_device():
     assert state == "running"
     assert attributes["entity_id"] == "h.b"
     assert attributes["target_humidity"] == 50
+
+
+def test_comfort_score_sensor_preserves_dashboard_score_and_reasons():
+    assessment = {
+        "score": 35,
+        "label": "poor",
+        "factors": {"temperature": 55, "humidity": 80},
+        "breakdown": {
+            "temperature": {"penalty": 45, "status": "below_target"},
+            "humidity": {"penalty": 20, "status": "below_target"},
+            "window": {"penalty": 0, "status": "closed"},
+        },
+    }
+    coordinator = _make_coordinator(
+        {"room_a": {"comfort_score": assessment, "mode": "heating", "compressor_protection_active": False}}
+    )
+    sensor = RoomMindComfortScoreSensor(coordinator, "room_a")
+    assert sensor.native_value == 35
+    assert sensor.entity_id == f"sensor.{DOMAIN}_room_a_comfort_score"
+    assert sensor.unique_id == f"{DOMAIN}_room_a_comfort_score"
+    attrs = sensor.extra_state_attributes
+    assert attrs["breakdown"] == assessment["breakdown"]
+    assert attrs["factors"] == assessment["factors"]
+    assert attrs["advice_topics"] == ["thermal", "humidity"]
+    assert attrs["mode"] == "heating"
+    assert attrs["compressor_protection_active"] is False
+    assert len(attrs["reasons"]) == 2
+
+
+@pytest.mark.parametrize("room", [{}, {"comfort_score": None}, {"comfort_score": {"score": None}}])
+def test_comfort_score_sensor_does_not_invent_missing_values(room):
+    sensor = RoomMindComfortScoreSensor(_make_coordinator({"room_a": room}), "room_a")
+    assert sensor.native_value is None
+    assert sensor.extra_state_attributes == {}
+
+
+def test_comfort_score_sensor_zero_is_valid():
+    sensor = RoomMindComfortScoreSensor(
+        _make_coordinator({"room_a": {"comfort_score": {"score": 0}}}), "room_a"
+    )
+    assert sensor.native_value == 0
