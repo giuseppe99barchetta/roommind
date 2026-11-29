@@ -40,7 +40,7 @@ from .managers.room_climate import (
     room_capabilities,
 )
 from .utils.area_utils import rooms_with_area
-from .utils.device_utils import get_ac_eids, get_all_entity_ids, get_trv_eids
+from .utils.device_utils import get_ac_eids, get_all_entity_ids, get_trv_eids, is_ac_type
 from .utils.night_mode import apply_night_targets
 from .utils.temp_utils import celsius_to_ha_temp, quantize_temperature_for_entity
 
@@ -515,7 +515,7 @@ class RoomMindClimate(RoomMindOverrideClimate):
         fan_mode = room.get("room_fan_mode")
         # On opt-in rooms, display the running physical speed rather than the
         # saved manual preference. A mixed multi-AC state has no single speed.
-        if any(d.get("adaptive_heating_fan", False) for d in devices):
+        if any(is_ac_type(d) and d.get("adaptive_heating_fan", False) for d in devices):
             states = [
                 state
                 for entity_id in get_ac_eids(devices)
@@ -873,7 +873,9 @@ class RoomMindClimate(RoomMindOverrideClimate):
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         if fan_mode not in self._capabilities().fan_modes:
             raise ValueError(f"Unsupported fan mode: {fan_mode}")
-        if any(d.get("adaptive_heating_fan", False) for d in (self._room() or {}).get("devices", [])):
+        if any(
+            is_ac_type(d) and d.get("adaptive_heating_fan", False) for d in (self._room() or {}).get("devices", [])
+        ):
             self.coordinator.hold_adaptive_fan(self._area_id)
         await self._set_ac_option(
             "room_fan_mode",
@@ -938,7 +940,7 @@ class RoomMindClimate(RoomMindOverrideClimate):
         adaptive = {
             device["entity_id"]
             for device in room.get("devices", [])
-            if device.get("adaptive_heating_fan", False)
+            if is_ac_type(device) and device.get("adaptive_heating_fan", False)
         }
         for key, service, service_key, supported_key in options:
             value = room.get(key)
