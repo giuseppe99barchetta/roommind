@@ -175,11 +175,7 @@ class RoomMindComfortScoreSensor(_RoomMindBaseSensor):
         if self.native_value is None:
             return {}
         breakdown = assessment.get("breakdown") or {}
-        reasons = [
-            {"factor": factor, **detail}
-            for factor, detail in breakdown.items()
-            if detail.get("penalty", 0) > 0
-        ]
+        reasons = [{"factor": factor, **detail} for factor, detail in breakdown.items() if detail.get("penalty", 0) > 0]
         # Consumers must defer humidity, mould, window and air-quality notifications
         # to existing policies. These are routing hints, not HVAC commands.
         routes = {

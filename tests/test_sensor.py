@@ -362,7 +362,5 @@ def test_comfort_score_sensor_does_not_invent_missing_values(room):
 
 
 def test_comfort_score_sensor_zero_is_valid():
-    sensor = RoomMindComfortScoreSensor(
-        _make_coordinator({"room_a": {"comfort_score": {"score": 0}}}), "room_a"
-    )
+    sensor = RoomMindComfortScoreSensor(_make_coordinator({"room_a": {"comfort_score": {"score": 0}}}), "room_a")
     assert sensor.native_value == 0
