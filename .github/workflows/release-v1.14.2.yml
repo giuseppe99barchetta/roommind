@@ -3,7 +3,7 @@ name: Publish RoomMind v1.14.2
 on:
   push:
     branches: [main]
-    paths: [".github/workflows/release-v1.14.2.yml"]
+    paths: [".github/workflows/release-v1.14.2.yml", "tests/coordinator/test_update_cycle.py"]
   workflow_dispatch:
 
 permissions:
