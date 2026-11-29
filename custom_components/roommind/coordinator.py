@@ -189,6 +189,7 @@ ROOM_ENTITY_SUFFIXES = (
     "",
     "_target_temp",
     "_mode",
+    "_comfort_score",
     "_climate_control",
     "_dehumidification",
     "_dry_entity_type",
