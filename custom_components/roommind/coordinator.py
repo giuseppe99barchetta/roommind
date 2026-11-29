@@ -111,7 +111,12 @@ from .managers.pending_shutdowns import PendingShutdowns
 from .managers.power_budget_manager import PowerBudgetManager
 from .managers.recent_temps import RECENT_WINDOW_S, RecentTemps
 from .managers.residual_heat_tracker import AfterglowReading, ResidualHeatLearner, ResidualHeatTracker
-from .managers.room_climate import async_apply_ac_auxiliary_mode
+from .managers.room_climate import (
+    async_apply_ac_auxiliary_mode,
+    fan_mode_from_physical,
+    fan_mode_to_physical,
+    room_fan_modes,
+)
 from .managers.valve_manager import ValveManager
 from .managers.weather_manager import WeatherManager
 from .managers.window_impact_manager import WindowImpactManager
@@ -1911,6 +1916,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     demand=power_fraction,
                     heating_acs=heating_acs - cycling_eids - preserve_dry_acs - compressor_forced_off,
                     blocked=window_open or force_off or presence_away or mold_prevention_effective,
+                    excluded_eids=cycling_eids | budget_blocked_acs | preserve_dry_acs | compressor_forced_off,
                 )
                 if mold_prevention_effective and mold_prevention_strategy == "dry" and not window_open:
                     # Unlike a persisted user DRY mode, prevention is an explicit
@@ -2741,6 +2747,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         demand: float,
         heating_acs: set[str],
         blocked: bool,
+        excluded_eids: set[str],
     ) -> None:
         """Only change fan speed on an already-running, opted-in AC.
 
@@ -2762,7 +2769,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         active = {
             entity_id
             for entity_id in opted_in
-            if (state := self.hass.states.get(entity_id)) is not None
+            if entity_id not in excluded_eids
+            and (state := self.hass.states.get(entity_id)) is not None
             and state.state == ("heat" if mode == MODE_HEATING else "cool")
         }
         adaptive = (
@@ -2794,19 +2802,26 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 continue
             if entity_id in eligible and temperature is not None and target is not None:
                 policy = "adaptive"
-                desired = choose_heating_fan_mode(
-                    speeds,
+                raw_speeds = tuple(speeds)
+                logical_speeds = list(room_fan_modes(raw_speeds))
+                logical = choose_heating_fan_mode(
+                    logical_speeds,
                     temperature=temperature,
                     target=target,
                     demand=demand,
                     rise_per_hour=rate,
-                    previous=physical,
+                    previous=fan_mode_from_physical(raw_speeds, physical) if physical else None,
                 )
+                desired = fan_mode_to_physical(raw_speeds, logical) if logical else None
             else:
                 policy = "night" if night_active else "profile" if profile else "normal"
-                desired = room.get("night_fan_mode") if night_active else (
-                    (profile or {}).get("fan_mode", room.get("room_fan_mode") or "")
+                desired = (
+                    room.get("night_fan_mode")
+                    if night_active
+                    else (profile or {}).get("fan_mode", room.get("room_fan_mode") or "")
                 )
+                if desired and (night_active or profile):
+                    desired = fan_mode_to_physical(tuple(speeds), desired)
             if not desired or desired not in speeds or desired == physical:
                 continue
             # Night/profile transitions take precedence, while all adaptive
