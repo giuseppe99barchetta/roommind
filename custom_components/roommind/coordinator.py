@@ -2706,14 +2706,21 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             if night_active
             else (profile or {}).get("fan_mode", room.get("room_fan_mode") or "")
         )
-        if not desired or self._night_fan_modes.get(area_id) == desired:
-            return
-        applied = False
         adaptive = {
             d["entity_id"]
             for d in room.get("devices", [])
             if is_ac_type(d) and d.get("adaptive_heating_fan", False)
         }
+        # Disabling the option must restore the existing room fan policy,
+        # even if a different AC has already populated the legacy room cache.
+        retired = [key for key in self._adaptive_fan_attempts if key[0] == area_id and key[1] not in adaptive]
+        if retired:
+            self._night_fan_modes.pop(area_id, None)
+            for key in retired:
+                self._adaptive_fan_attempts.pop(key, None)
+        if not desired or self._night_fan_modes.get(area_id) == desired:
+            return
+        applied = False
         for entity_id in get_ac_eids(room.get("devices", [])):
             if entity_id in adaptive:
                 continue  # Opted-in ACs have a single fan-policy owner below.
@@ -2734,6 +2741,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
     def hold_adaptive_fan(self, area_id: str) -> None:
         """An explicit RoomMind fan-speed selection pauses the adaptive policy."""
         self._adaptive_fan_manual_until[area_id] = time.monotonic() + MANUAL_HOLD_SECONDS
+
+    def adaptive_fan_is_held(self, area_id: str) -> bool:
+        """Whether a recent manual fan request still takes precedence."""
+        return time.monotonic() < self._adaptive_fan_manual_until.get(area_id, 0)
 
     async def _async_apply_adaptive_fan(
         self,
@@ -2765,18 +2776,20 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         now = time.monotonic()
         profile = active_profile(room)
         night_or_profile = night_active or bool(profile)
-        manual_hold = now < self._adaptive_fan_manual_until.get(area_id, 0)
+        manual_hold = self.adaptive_fan_is_held(area_id)
         active = {
             entity_id
             for entity_id in opted_in
             if entity_id not in excluded_eids
             and (state := self.hass.states.get(entity_id)) is not None
             and state.state == ("heat" if mode == MODE_HEATING else "cool")
+            and state.attributes.get("hvac_action") not in ("defrost", "defrosting", "idle", "off")
         }
         adaptive = (
             mode == MODE_HEATING
             and temperature is not None
             and target is not None
+            and demand > 0
             and not night_or_profile
             and not manual_hold
         )
@@ -2790,9 +2803,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             state = self.hass.states.get(entity_id)
             if state is None:
                 continue
-            if mode == MODE_HEATING and entity_id not in heating_acs:
-                continue
-            if state.attributes.get("hvac_action") in ("defrosting", "idle", "off"):
+            if mode == MODE_HEATING and (entity_id not in heating_acs or demand <= 0):
                 continue
             speeds = state.attributes.get("fan_modes") or []
             physical = state.attributes.get("fan_mode")
@@ -2826,10 +2837,14 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 continue
             # Night/profile transitions take precedence, while all adaptive
             # writes and repeated retries are limited to one per five minutes.
-            if previous and now - previous[0] < MIN_CHANGE_SECONDS and not (
-                policy in ("night", "profile") and policy != previous[2]
-            ):
-                continue
+            if previous:
+                elapsed = now - previous[0]
+                transition = policy in ("night", "profile") and policy != previous[2]
+                # A device that did not acknowledge the same requested speed
+                # may be in an internal protection cycle. Avoid repeated beeps.
+                cooldown = MIN_CHANGE_SECONDS * 3 if previous[1] == desired else MIN_CHANGE_SECONDS
+                if elapsed < cooldown and not transition:
+                    continue
             self._adaptive_fan_attempts[key] = (now, desired, policy)
             try:
                 await self.hass.services.async_call(
