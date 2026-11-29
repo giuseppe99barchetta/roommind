@@ -230,6 +230,8 @@
   "devices.idle_action_low": "Consigne basse (maintenir actif)",
   "devices.idle_action_low_hint": "Abaisse la consigne au minimum de l'appareil au lieu de l'éteindre. Empêche les TRV qui hibernent en mode off de perdre les commandes ultérieures.",
   "devices.idle_fan_mode": "Vitesse du ventilateur",
+  "devices.adaptive_heating_fan": "Ventilation adaptative en chauffage",
+  "devices.adaptive_heating_fan_info": "Utilise la température ambiante, la demande de chauffage et son évolution. Le mode nuit et les profils sont prioritaires ; un réglage manuel suspend l'adaptation pendant deux heures.",
   "devices.idle_fan_mode_keep": "Ne pas changer",
   "devices.fan_only_conditions": "Conditions de ventilation seule",
   "devices.fan_only_only_after_cooling": "Uniquement après le refroidissement",
