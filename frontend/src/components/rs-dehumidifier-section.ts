@@ -573,7 +573,10 @@ export class RsDehumidifierSection extends LitElement {
                 ? html`<ha-select
                       .label=${this._label("dehumidifier.max_fan_speed")}
                       .value=${config.max_fan_speed ?? "high"}
-                      .options=${["low", "medium", "high"].map((value) => ({ value, label: value }))}
+                      .options=${["low", "medium", "high"].map((value) => ({
+                        value,
+                        label: value,
+                      }))}
                       @selected=${(e: Event) => {
                         const value = getSelectValue(e);
                         if (
