@@ -179,13 +179,15 @@ def _clear_command_cache():
 @pytest.fixture(autouse=True)
 def _clear_module_tracking():
     """Module-level trackers (pending notification deliveries, stateless presence) per test."""
-    from custom_components.roommind.utils import notification_utils, presence_utils
+    from custom_components.roommind.utils import climate_commands, notification_utils, presence_utils
 
     notification_utils._pending_deliveries.clear()
     presence_utils._stateless_since.clear()
+    climate_commands.set_held_devices(set())
     yield
     notification_utils._pending_deliveries.clear()
     presence_utils._stateless_since.clear()
+    climate_commands.set_held_devices(set())
 
 
 @pytest.fixture
