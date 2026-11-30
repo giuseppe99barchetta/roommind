@@ -33,8 +33,8 @@ _THERMAL_CYCLE_MAX_GAP_SECONDS = 300.0
 _THERMAL_REPORT_MAX_FUTURE_SECONDS = 60.0
 _THERMAL_MIN_BASELINE_WINDOWS = 12
 _THERMAL_LOW_WINDOWS_FOR_ISSUE = 2
-# ponytail: assumes 0.1 C sensors; coarser ones need their own measured resolution.
-_THERMAL_SENSOR_RESOLUTION_C = 0.1
+# ponytail: covers 0.1 and 0.2 C report steps; coarser sensors need a measured step.
+_THERMAL_SENSOR_RESOLUTION_C = 0.2
 
 
 @dataclass

@@ -187,3 +187,31 @@ In that case RoomMind can decide which source should heat:
 - or both, when the gap is large
 
 It uses temperature gap and outdoor conditions to make that choice.
+
+## AC Efficiency And Heating Recovery Diagnostics
+
+Rooms whose AC has a power sensor get an `AC Efficiency` sensor. It only informs: RoomMind never uses it to control a device.
+
+Thermal response is measured between reports from the external room sensor. Each window lasts 15 to 30 minutes and needs at least three reports. A window is discarded when:
+
+- the mode or target changes, or a room window is open or recovering
+- the room sensor is missing, invalid, or silent for more than 15 minutes
+- the AC is not physically in the same mode, or it reports defrosting
+
+| Attribute | Meaning |
+| --- | --- |
+| `thermal_rate_c_per_h` | Average response over the last complete window. Negative means the room moved the wrong way. Empty means there is no valid window. |
+| `learning_samples` | Number of learned windows for the current mode. It restarts from zero with Home Assistant. |
+| `ac_efficiency_evidence` | `sufficient` when the last window could be compared with at least 12 earlier ones. Otherwise `insufficient`. |
+| `heating_recovery` | For each AC: `state` (`inactive`, `confirming` or `active`), `offset_k`, and the reason and temperature gap when the last recovery ended. |
+
+The state stays `normal` when there is not enough evidence, so check `ac_efficiency_evidence` before reading it as a healthy AC. `possible_issue` needs two low windows in a row at comparable power. Low power alone never causes it.
+
+Limits:
+
+- The margin covers room sensors that report in steps of up to 0.2°C.
+- A cloud integration can republish an old value, which then looks like a new report.
+- Defrosting is visible only if the AC reports it in `hvac_action`.
+- `active` recovery means RoomMind holds a temporary offset. It does not prove that the AC changed its setpoint or restarted its compressor.
+
+Before 1.15.0, `thermal_rate_c_per_h` compared two control cycles and `learning_samples` counted only rising readings. Review any template or automation that uses either attribute.

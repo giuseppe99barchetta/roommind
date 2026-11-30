@@ -488,6 +488,15 @@ def test_quantization_margin_protects_a_borderline_window():
         assert rig.window(0.2)["ac_efficiency_status"] == "normal"
 
 
+def test_quantization_margin_covers_sensors_that_report_in_0_2_steps():
+    rig = _ThermalRig()
+    rig.seed(mean=3.9)
+    rig.anchor()
+    # 0.3 C in 15 min is 1.2 C/h. One hidden 0.2 C step would lift it above half the mean (1.95).
+    for _ in range(2):
+        assert rig.window(0.3)["ac_efficiency_status"] == "normal"
+
+
 @pytest.mark.parametrize("case", ["low_power", "partial", "unmetered_ac", "outdoor", "baseline_mean", "baseline_n"])
 def test_non_comparable_windows_never_raise_an_issue(case):
     rig = _ThermalRig()
