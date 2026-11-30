@@ -1,6 +1,7 @@
 {
   "domain": "roommind",
   "name": "RoomMind",
+  "after_dependencies": ["schedule"],
   "codeowners": ["@giuseppe99barchetta"],
   "config_flow": true,
   "dependencies": ["http", "frontend"],
