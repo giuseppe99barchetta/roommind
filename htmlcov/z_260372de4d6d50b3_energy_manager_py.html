@@ -65,7 +65,7 @@
             <a id="nextFileLink" class="nav" href="z_260372de4d6d50b3_head_offset_tracker_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.17.5">coverage.py v7.17.5</a>,
-            created at 2026-11-30 16:59 +0000
+            created at 2026-11-30 20:15 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -459,7 +459,7 @@
     <p class="run"><span class="n"><a id="t377" href="#t377">377</a></span><span class="t">        <span class="nam">state</span><span class="op">.</span><span class="nam">day_key</span> <span class="op">=</span> <span class="nam">today</span><span class="op">.</span><span class="nam">isoformat</span><span class="op">(</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t378" href="#t378">378</a></span><span class="t">        <span class="nam">state</span><span class="op">.</span><span class="nam">bootstrapped</span> <span class="op">=</span> <span class="key">True</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t379" href="#t379">379</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t380" href="#t380">380</a></span><span class="t">    <span class="key">def</span> <span class="nam">_read_room_report</span><span class="op">(</span><span class="nam">self</span><span class="op">,</span> <span class="nam">room</span><span class="op">:</span> <span class="nam">dict</span><span class="op">)</span> <span class="op">-&gt;</span> <span class="nam">tuple</span><span class="op">[</span><span class="nam">float</span><span class="op">,</span> <span class="nam">float</span><span class="op">]</span> <span class="op">|</span> <span class="key">None</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t380" href="#t380">380</a></span><span class="t">    <span class="key">def</span> <span class="nam">read_room_report</span><span class="op">(</span><span class="nam">self</span><span class="op">,</span> <span class="nam">room</span><span class="op">:</span> <span class="nam">dict</span><span class="op">)</span> <span class="op">-&gt;</span> <span class="nam">tuple</span><span class="op">[</span><span class="nam">float</span><span class="op">,</span> <span class="nam">float</span><span class="op">]</span> <span class="op">|</span> <span class="key">None</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t381" href="#t381">381</a></span><span class="t">        <span class="str">&quot;&quot;&quot;Return the external room sensor&#x27;s (timestamp, Celsius) from one state.</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t382" href="#t382">382</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t383" href="#t383">383</a></span><span class="t"><span class="str">        A new timestamp proves a new write to Home Assistant, not a new physical</span>&nbsp;</span><span class="r"></span></p>
@@ -497,7 +497,7 @@
     <p class="pln"><span class="n"><a id="t415" href="#t415">415</a></span><span class="t"><span class="str">        &quot;&quot;&quot;</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t416" href="#t416">416</a></span><span class="t">        <span class="nam">context</span> <span class="op">=</span> <span class="op">(</span><span class="nam">mode</span><span class="op">,</span> <span class="nam">target</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t417" href="#t417">417</a></span><span class="t">        <span class="nam">window</span> <span class="op">=</span> <span class="nam">state</span><span class="op">.</span><span class="nam">thermal</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t418" href="#t418">418</a></span><span class="t">        <span class="nam">report</span> <span class="op">=</span> <span class="nam">self</span><span class="op">.</span><span class="nam">_read_room_report</span><span class="op">(</span><span class="nam">room</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t418" href="#t418">418</a></span><span class="t">        <span class="nam">report</span> <span class="op">=</span> <span class="nam">self</span><span class="op">.</span><span class="nam">read_room_report</span><span class="op">(</span><span class="nam">room</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t419" href="#t419">419</a></span><span class="t">        <span class="nam">defrosting</span> <span class="op">=</span> <span class="nam">any</span><span class="op">(</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t420" href="#t420">420</a></span><span class="t">            <span class="op">(</span><span class="nam">ac</span> <span class="op">:=</span> <span class="nam">self</span><span class="op">.</span><span class="nam">hass</span><span class="op">.</span><span class="nam">states</span><span class="op">.</span><span class="nam">get</span><span class="op">(</span><span class="nam">dev</span><span class="op">.</span><span class="nam">get</span><span class="op">(</span><span class="str">&quot;entity_id&quot;</span><span class="op">,</span> <span class="str">&quot;&quot;</span><span class="op">)</span><span class="op">)</span><span class="op">)</span> <span class="key">is</span> <span class="key">not</span> <span class="key">None</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t421" href="#t421">421</a></span><span class="t">            <span class="key">and</span> <span class="nam">ac</span><span class="op">.</span><span class="nam">attributes</span><span class="op">.</span><span class="nam">get</span><span class="op">(</span><span class="str">&quot;hvac_action&quot;</span><span class="op">)</span> <span class="key">in</span> <span class="op">(</span><span class="str">&quot;defrost&quot;</span><span class="op">,</span> <span class="str">&quot;defrosting&quot;</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
@@ -673,7 +673,7 @@
             <a class="nav" href="z_260372de4d6d50b3_head_offset_tracker_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.17.5">coverage.py v7.17.5</a>,
-            created at 2026-11-30 16:59 +0000
+            created at 2026-11-30 20:15 +0000
         </p>
     </div>
 </footer>
