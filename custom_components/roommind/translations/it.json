@@ -19,6 +19,10 @@
     "ac_efficiency": {
       "title": "{room}: il condizionatore potrebbe avere prestazioni ridotte",
       "description": "RoomMind ha osservato una bassa risposta termica rispetto alla potenza misurata. Controlla filtri, condizioni esterne e dispositivo."
+    },
+    "device_hold_not_stopped": {
+      "title": "{room}: il condizionatore sospeso è ancora acceso",
+      "description": "RoomMind ha provato più volte a spegnere un condizionatore sospeso, ma Home Assistant lo mostra ancora acceso. Controlla il dispositivo, la connessione e se un telecomando o un'altra automazione lo riaccende. La sospensione resta attiva."
     }
   },
   "entity": {
@@ -51,6 +55,63 @@
     "binary_sensor": {
       "air_quality": {
         "name": "{room} qualità dell’aria scarsa"
+      },
+      "energy_suspended": {
+        "name": "{room} sospensione energetica"
+      }
+    }
+  },
+  "services": {
+    "suspend_device": {
+      "name": "Sospendi dispositivo",
+      "description": "Tiene spento un condizionatore senza cambiare modalità, target, calendario o override della stanza. Ripeti l'azione per prolungare la sospensione.",
+      "fields": {
+        "entity_id": {
+          "name": "Condizionatore",
+          "description": "Il condizionatore fisico, non la stanza RoomMind."
+        },
+        "source": {
+          "name": "Origine",
+          "description": "Chi ha richiesto la sospensione. Usa lo stesso valore per rimuoverla."
+        },
+        "reason": {
+          "name": "Motivo",
+          "description": "Perché il dispositivo è sospeso. Usa lo stesso valore per rimuovere la sospensione."
+        },
+        "min_duration": {
+          "name": "Durata minima",
+          "description": "Una ripresa richiesta prima attende la fine di questo tempo."
+        },
+        "expires_in": {
+          "name": "Scade dopo",
+          "description": "Se non viene rinnovata, la sospensione termina dopo questo tempo. Da 5 minuti a 24 ore."
+        },
+        "urgent": {
+          "name": "Urgente",
+          "description": "Spegne subito, anche se il compressore non ha raggiunto il tempo minimo di funzionamento."
+        },
+        "allow_fallback": {
+          "name": "Consenti un'altra fonte di calore",
+          "description": "Durante la sospensione possono intervenire termosifoni e caldaia."
+        }
+      }
+    },
+    "resume_device": {
+      "name": "Riprendi dispositivo",
+      "description": "Rimuove una sospensione. Poi RoomMind valuta se il dispositivo deve funzionare. Non lo accende mai direttamente.",
+      "fields": {
+        "entity_id": {
+          "name": "Condizionatore",
+          "description": "Il condizionatore fisico, non la stanza RoomMind."
+        },
+        "source": {
+          "name": "Origine",
+          "description": "Chi ha richiesto la sospensione. Usa lo stesso valore per rimuoverla."
+        },
+        "reason": {
+          "name": "Motivo",
+          "description": "Perché il dispositivo è sospeso. Usa lo stesso valore per rimuovere la sospensione."
+        }
       }
     }
   }

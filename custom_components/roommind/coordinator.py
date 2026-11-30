@@ -228,6 +228,7 @@ ROOM_ENTITY_SUFFIXES = (
     "_mold_exposure_7d",
     "_dehumidifier_status",
     "_air_quality",
+    "_energy_suspended",
 )
 # Suffixes only valid when the room has a CO2 or VOC sensor (#267).
 AIR_QUALITY_ENTITY_SUFFIXES = ("_air_quality",)
@@ -236,6 +237,11 @@ AIR_QUALITY_ENTITY_SUFFIXES = ("_air_quality",)
 def has_air_quality_sensor(room: dict) -> bool:
     """Whether a room judges its air (CO2 or VOC sensor, not outdoor) and gets the air quality entity."""
     return bool(room.get("co2_sensor") or room.get("voc_sensor")) and not room.get("is_outdoor", False)
+
+
+def has_indoor_ac(room: dict) -> bool:
+    """Whether a room has an AC that can be held, and gets the energy suspension entity."""
+    return bool(get_ac_eids(room.get("devices", []))) and not room.get("is_outdoor", False)
 
 
 # Room-state fields of the air quality (#267). The ventilation key is ``air_ventilation_active``:
@@ -447,6 +453,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._dry_entity_type_select_areas: set[str] = set()
         self._binary_sensor_entity_areas: set[str] = set()
         self._air_quality_entity_areas: set[str] = set()
+        self._energy_hold_entity_areas: set[str] = set()
         # Air quality per room (CO2/VOC with hysteresis) and the ventilation RoomMind runs for it (#267)
         self._air_quality = AirQualityTracker()
         self._ventilation = VentilationController(hass)
@@ -904,6 +911,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             self._valve_manager.actuation_dirty = False
 
         await self._async_expire_holds()
+        for area_id, room_state in room_states.items():
+            if has_indoor_ac(rooms.get(area_id, {})):
+                room_state["energy_holds"] = self.room_hold_status(area_id)
 
         self.rooms = room_states
         from .repairs import async_sync_room_issues
@@ -1219,6 +1229,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         if stop.state != "confirmed" or (state is not None and state.state != "off"):
             self._hold_stops[entity_id] = _HoldStop()  # a new request gets new attempts
         persisted, _ = await asyncio.gather(self._async_save_holds(), self._async_stop_held(entity_id, urgent=urgent))
+        self.async_update_listeners()
         await self.async_request_refresh()
         if not persisted:
             raise HomeAssistantError(
@@ -1241,6 +1252,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             raise HomeAssistantError(f"The release of {entity_id} could not be saved, so it stays suspended")
         if status == "released" and not is_held(entity_id):
             self._end_interrupted_run(entity_id)
+        self.async_update_listeners()
         await self.async_request_refresh()
         pending = [
             hold.min_until
@@ -1286,6 +1298,18 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             }
             for hold in self._device_holds.holds(entity_id)
         ]
+
+    def room_hold_status(self, area_id: str) -> dict[str, dict[str, Any]]:
+        """Held ACs of a room with their holds and how far the stop got."""
+        room = self.hass.data[DOMAIN]["store"].get_rooms().get(area_id) or {}
+        return {
+            eid: {
+                "stop_state": self._hold_stops[eid].state if eid in self._hold_stops else "pending",
+                "holds": self.describe_holds(eid),
+            }
+            for eid in get_ac_eids(room.get("devices", []))
+            if is_held(eid)
+        }
 
     async def _async_save_holds(self) -> bool:
         try:
@@ -4619,6 +4643,15 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
             self.async_add_binary_sensor_entities([RoomMindAirQualitySensor(self, area_id)])
             self._air_quality_entity_areas.add(area_id)
+        if (
+            has_indoor_ac(room)
+            and area_id not in self._energy_hold_entity_areas
+            and self.async_add_binary_sensor_entities
+        ):
+            from .binary_sensor import RoomMindEnergySuspendedSensor
+
+            self.async_add_binary_sensor_entities([RoomMindEnergySuspendedSensor(self, area_id)])
+            self._energy_hold_entity_areas.add(area_id)
 
         await self.async_request_refresh()
 
@@ -4714,6 +4747,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._startup_guard_warned.discard(area_id)
         self._block_temp_warned = {k for k in self._block_temp_warned if k[0] != area_id}
         self._air_quality_entity_areas.discard(area_id)
+        self._energy_hold_entity_areas.discard(area_id)
         self._air_quality.remove_room(area_id)
         self._ekf_training.remove_room(area_id)
         self._model_inputs.remove_room(area_id)
@@ -4782,6 +4816,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 to_remove.append(entity_entry.entity_id)
                 continue
             if suffix in AIR_QUALITY_ENTITY_SUFFIXES and not has_air_quality_sensor(rooms[area_id]):
+                to_remove.append(entity_entry.entity_id)
+                continue
+            if suffix == "_energy_suspended" and not has_indoor_ac(rooms[area_id]):
                 to_remove.append(entity_entry.entity_id)
                 continue
             if suffix in COVER_ENTITY_SUFFIXES and not rooms[area_id].get("covers"):

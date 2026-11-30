@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from homeassistant.components.binary_sensor import BinarySensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -9,7 +11,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
-from .coordinator import RoomMindCoordinator, _get_room_display_name, has_air_quality_sensor
+from .coordinator import RoomMindCoordinator, _get_room_display_name, has_air_quality_sensor, has_indoor_ac
 from .utils.area_utils import rooms_with_area
 
 
@@ -39,6 +41,9 @@ async def async_setup_entry(
         if has_air_quality_sensor(room):
             entities.append(RoomMindAirQualitySensor(coordinator, area_id))
             coordinator._air_quality_entity_areas.add(area_id)
+        if has_indoor_ac(room):
+            entities.append(RoomMindEnergySuspendedSensor(coordinator, area_id))
+            coordinator._energy_hold_entity_areas.add(area_id)
     entities.extend(
         [
             RoomMindBoilerActiveSensor(coordinator),
@@ -168,4 +173,49 @@ class RoomMindAirQualitySensor(CoordinatorEntity, BinarySensorEntity):
             "voc": live.get("voc"),
             "reason": live.get("air_quality_reason"),
             "ventilation_active": live.get("air_ventilation_active", False),
+        }
+
+
+class RoomMindEnergySuspendedSensor(CoordinatorEntity, BinarySensorEntity):
+    """On while an external hold keeps at least one AC of the room off. This is not a fault."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "energy_suspended"
+    _attr_icon = "mdi:power-plug-off"
+    # These change often; everything else changes only with an event.
+    _unrecorded_attributes = frozenset({"requested_power", "available_power"})
+
+    def __init__(self, coordinator: RoomMindCoordinator, area_id: str) -> None:
+        super().__init__(coordinator)
+        self._area_id = area_id
+        self._attr_unique_id = f"{DOMAIN}_{area_id}_energy_suspended"
+        self.entity_id = f"binary_sensor.{DOMAIN}_{area_id}_energy_suspended"
+        self._attr_translation_placeholders = {"room": _get_room_display_name(coordinator.hass, area_id)}
+
+    @property
+    def is_on(self) -> bool:
+        # Live, so it changes together with the action and not a cycle later
+        return bool(self.coordinator.room_hold_status(self._area_id))
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        data = self.coordinator.data or {}
+        live = (data.get("rooms") or {}).get(self._area_id) or {}
+        devices = self.coordinator.room_hold_status(self._area_id)
+        blocked_by = []
+        if live.get("requested_mode", "idle") != "idle":
+            reasons = {
+                "energy_hold": devices,
+                "window": live.get("window_open"),
+                "forced_off": live.get("force_off"),
+                "power_budget": live.get("power_budget_blocked"),
+                "compressor_min_off": live.get("compressor_protection_reason") == "min_off",
+            }
+            blocked_by = [reason for reason, active in reasons.items() if active]
+        return {
+            "devices": devices,
+            "blocked_by": blocked_by,
+            "requested_mode": live.get("requested_mode"),
+            "requested_power": live.get("requested_power"),
+            "available_power": data.get("available_power"),
         }

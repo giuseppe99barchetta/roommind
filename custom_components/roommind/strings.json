@@ -41,6 +41,10 @@
     "ac_efficiency": {
       "title": "{room}: air conditioner may be underperforming",
       "description": "RoomMind observed low temperature response for the measured power. Check filters, outdoor conditions, and the device."
+    },
+    "device_hold_not_stopped": {
+      "title": "{room}: suspended air conditioner is still on",
+      "description": "RoomMind tried to turn off a suspended air conditioner several times, but Home Assistant still shows it as on. Check the device, its connection, and whether a remote or another automation turns it on again. The suspension stays active."
     }
   },
   "entity": {
@@ -73,6 +77,63 @@
     "binary_sensor": {
       "air_quality": {
         "name": "{room} air quality poor"
+      },
+      "energy_suspended": {
+        "name": "{room} energy suspended"
+      }
+    }
+  },
+  "services": {
+    "suspend_device": {
+      "name": "Suspend device",
+      "description": "Keeps one air conditioner off without changing the room's mode, targets, schedule or overrides. Repeat it to extend the suspension.",
+      "fields": {
+        "entity_id": {
+          "name": "Air conditioner",
+          "description": "The physical air conditioner, not the RoomMind room."
+        },
+        "source": {
+          "name": "Source",
+          "description": "Who requested the suspension. Use the same value to resume."
+        },
+        "reason": {
+          "name": "Reason",
+          "description": "Why it is suspended. Use the same value to resume."
+        },
+        "min_duration": {
+          "name": "Minimum duration",
+          "description": "An earlier resume waits until this time has passed."
+        },
+        "expires_in": {
+          "name": "Expires in",
+          "description": "The suspension ends after this time unless it is renewed. From 5 minutes to 24 hours."
+        },
+        "urgent": {
+          "name": "Urgent",
+          "description": "Turn off now, even if the compressor has not reached its minimum run time."
+        },
+        "allow_fallback": {
+          "name": "Allow another heat source",
+          "description": "Let radiators and the boiler take over while the device is suspended."
+        }
+      }
+    },
+    "resume_device": {
+      "name": "Resume device",
+      "description": "Removes one suspension. RoomMind then decides whether the device needs to run. This never starts it directly.",
+      "fields": {
+        "entity_id": {
+          "name": "Air conditioner",
+          "description": "The physical air conditioner, not the RoomMind room."
+        },
+        "source": {
+          "name": "Source",
+          "description": "Who requested the suspension. Use the same value to resume."
+        },
+        "reason": {
+          "name": "Reason",
+          "description": "Why it is suspended. Use the same value to resume."
+        }
       }
     }
   }

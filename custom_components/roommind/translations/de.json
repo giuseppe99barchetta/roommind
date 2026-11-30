@@ -41,6 +41,10 @@
     "ac_efficiency": {
       "title": "{room}: Klimagerät arbeitet möglicherweise schwächer",
       "description": "RoomMind hat bei gemessener Leistung eine geringe Temperaturreaktion festgestellt. Prüfe Filter, Außenbedingungen und das Gerät."
+    },
+    "device_hold_not_stopped": {
+      "title": "{room}: pausierte Klimaanlage läuft noch",
+      "description": "RoomMind hat mehrmals versucht, eine pausierte Klimaanlage auszuschalten, aber Home Assistant zeigt sie weiterhin als eingeschaltet an. Prüfe das Gerät, seine Verbindung und ob eine Fernbedienung oder eine andere Automation es wieder einschaltet. Die Pause bleibt aktiv."
     }
   },
   "entity": {
@@ -73,6 +77,63 @@
     "binary_sensor": {
       "air_quality": {
         "name": "{room} Luftqualität schlecht"
+      },
+      "energy_suspended": {
+        "name": "{room} Energiepause"
+      }
+    }
+  },
+  "services": {
+    "suspend_device": {
+      "name": "Gerät pausieren",
+      "description": "Hält eine Klimaanlage ausgeschaltet, ohne Modus, Zieltemperaturen, Zeitplan oder manuelle Vorgaben des Raums zu ändern. Erneut ausführen, um die Pause zu verlängern.",
+      "fields": {
+        "entity_id": {
+          "name": "Klimaanlage",
+          "description": "Die physische Klimaanlage, nicht der RoomMind-Raum."
+        },
+        "source": {
+          "name": "Quelle",
+          "description": "Wer die Pause angefordert hat. Zum Freigeben denselben Wert verwenden."
+        },
+        "reason": {
+          "name": "Grund",
+          "description": "Warum das Gerät pausiert. Zum Freigeben denselben Wert verwenden."
+        },
+        "min_duration": {
+          "name": "Mindestdauer",
+          "description": "Eine frühere Freigabe wartet, bis diese Zeit abgelaufen ist."
+        },
+        "expires_in": {
+          "name": "Läuft ab nach",
+          "description": "Die Pause endet nach dieser Zeit, wenn sie nicht verlängert wird. 5 Minuten bis 24 Stunden."
+        },
+        "urgent": {
+          "name": "Dringend",
+          "description": "Sofort ausschalten, auch wenn der Kompressor seine Mindestlaufzeit noch nicht erreicht hat."
+        },
+        "allow_fallback": {
+          "name": "Andere Wärmequelle erlauben",
+          "description": "Heizkörper und Heizkessel dürfen übernehmen, solange das Gerät pausiert."
+        }
+      }
+    },
+    "resume_device": {
+      "name": "Gerät freigeben",
+      "description": "Hebt eine Pause auf. Danach entscheidet RoomMind, ob das Gerät laufen muss. Es wird nie direkt eingeschaltet.",
+      "fields": {
+        "entity_id": {
+          "name": "Klimaanlage",
+          "description": "Die physische Klimaanlage, nicht der RoomMind-Raum."
+        },
+        "source": {
+          "name": "Quelle",
+          "description": "Wer die Pause angefordert hat. Zum Freigeben denselben Wert verwenden."
+        },
+        "reason": {
+          "name": "Grund",
+          "description": "Warum das Gerät pausiert. Zum Freigeben denselben Wert verwenden."
+        }
       }
     }
   }

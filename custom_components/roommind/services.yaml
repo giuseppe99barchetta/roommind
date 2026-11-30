@@ -1,0 +1,51 @@
+suspend_device:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          domain: climate
+    source:
+      required: true
+      example: home_assistant
+      selector:
+        text:
+    reason:
+      default: load_shedding
+      example: load_shedding
+      selector:
+        text:
+    min_duration:
+      default: "00:00:00"
+      selector:
+        duration:
+    expires_in:
+      default: "01:00:00"
+      selector:
+        duration:
+    urgent:
+      default: false
+      selector:
+        boolean:
+    allow_fallback:
+      default: false
+      selector:
+        boolean:
+
+resume_device:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          domain: climate
+    source:
+      required: true
+      example: home_assistant
+      selector:
+        text:
+    reason:
+      default: load_shedding
+      example: load_shedding
+      selector:
+        text:

@@ -33,12 +33,21 @@ class RestartRequiredFixFlow(RepairsFlow):
 async def async_sync_room_issues(hass: HomeAssistant, rooms: dict[str, dict], room_configs: dict[str, dict]) -> None:
     """Mirror current actionable anomalies into Home Assistant Repairs."""
     active_ids: set[str] = set()
-    supported_types = {"sensor_stale", "long_run", "target_not_reached", "humidity_high", "ac_efficiency"}
+    supported_types = {
+        "sensor_stale",
+        "long_run",
+        "target_not_reached",
+        "humidity_high",
+        "ac_efficiency",
+        "device_hold_not_stopped",
+    }
     for area_id, state in rooms.items():
         room_name = room_configs.get(area_id, {}).get("display_name") or area_id
         anomalies = list(state.get("anomalies", []))
         if state.get("ac_efficiency_status") == "possible_issue":
             anomalies.append({"type": "ac_efficiency"})
+        if any(held["stop_state"] == "stop_failed" for held in state.get("energy_holds", {}).values()):
+            anomalies.append({"type": "device_hold_not_stopped"})
         for anomaly in anomalies:
             anomaly_type = anomaly.get("type")
             if anomaly_type not in supported_types:

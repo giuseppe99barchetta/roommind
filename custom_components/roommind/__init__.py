@@ -24,6 +24,7 @@ from homeassistant.helpers.typing import ConfigType
 from .const import DOMAIN, PLATFORMS, VERSION
 from .control.direct_valve import async_release_all_valves, clear_valve_cache
 from .coordinator import RoomMindCoordinator
+from .device_hold_services import async_register_device_hold_services
 from .store import RoomMindStore
 from .utils.area_utils import rooms_with_area
 from .utils.device_utils import configured_valves, get_all_entity_ids
@@ -40,6 +41,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the RoomMind integration (YAML, runs once)."""
     hass.data.setdefault(DOMAIN, {})
     async_register_websocket_commands(hass)
+    async_register_device_hold_services(hass)
     return True
 
 

@@ -215,3 +215,69 @@ Limits:
 - `active` recovery means RoomMind holds a temporary offset. It does not prove that the AC changed its setpoint or restarted its compressor.
 
 Before 1.15.0, `thermal_rate_c_per_h` compared two control cycles and `learning_samples` counted only rising readings. Review any template or automation that uses either attribute.
+
+## Suspending An AC (Load Shedding)
+
+`roommind.suspend_device` keeps one AC off until it is resumed or the suspension expires. It does not change the room's mode, targets, schedule or overrides. Other devices in the room keep working.
+
+```yaml
+action: roommind.suspend_device
+data:
+  entity_id: climate.living_room_ac  # the physical AC, not the RoomMind room
+  source: home_assistant
+  reason: load_shedding
+  min_duration: "00:05:00"
+  expires_in: "01:00:00"
+  urgent: true
+response_variable: result
+```
+
+```yaml
+action: roommind.resume_device
+data:
+  entity_id: climate.living_room_ac
+  source: home_assistant
+  reason: load_shedding
+response_variable: result
+```
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `source`, `reason` | `reason: load_shedding` | Together with the AC, they identify one suspension. Use lowercase letters, numbers and underscores. `source` is a label, not a permission. |
+| `min_duration` | none | An earlier resume waits until this time has passed. |
+| `expires_in` | 1 hour | Ends the suspension if nothing renews it. From 5 minutes to 24 hours. |
+| `urgent` | `false` | Turns the AC off before the compressor's minimum run time is over. |
+| `allow_fallback` | `false` | Lets radiators and the boiler take over if no other AC is available in the room. |
+
+**How it behaves**
+
+- Only an AC configured in RoomMind, with an `off` mode, can be suspended. Home Assistant users need permission to control it.
+- While suspended, RoomMind sends the AC nothing but `off`. This includes manual commands, drying and compressor group wake-ups. Manual changes are still saved and apply after the suspension.
+- Repeating the action renews the suspension. It never shortens it, and the stricter options apply.
+- Resuming removes only the suspension with the same AC, source and reason. It never starts the AC. The next cycle checks the target, schedule, presence, windows, power budget and compressor again.
+- Without `urgent`, RoomMind respects the compressor's minimum run time, unless a window is open or the room is forced off. The minimum off time always applies to compressor groups.
+- Without `allow_fallback`, the room keeps the heat source it had at the start, and the suspension creates no new boiler demand. If the source was unknown, for example because the room was idle, RoomMind does not use the boiler in that room. Radiators that were already heating keep heating. **The room can get cold, so plan for frost.**
+- The thermal model, radiator afterglow and AC sensor offset do not learn from the room while its AC is suspended.
+- Suspensions survive a restart. One that has expired stays active for the first 5 minutes after startup, and the compressor group waits its minimum off time again.
+
+**Response**
+
+| Action | `status` | Other values |
+| --- | --- | --- |
+| `suspend_device` | `created` or `renewed` | `stop_state`: `confirmed`, `waiting_min_run`, `pending` or `stop_failed` |
+| `resume_device` | `released`, `pending` or `not_found` | `pending_until` when the minimum duration is not over |
+
+Both also return the `holds` that remain. `confirmed` means Home Assistant shows the AC as off. It does not prove that the power has dropped, so check your meter too. `stop_failed` means the AC is still on after three attempts. The suspension stays active and Home Assistant shows a repair.
+
+If a suspension cannot be saved, the action fails. RoomMind still tries to turn the AC off, but the suspension is lost at the next restart. If a release cannot be saved, the AC stays suspended.
+
+`binary_sensor.roommind_<room>_energy_suspended` is on while an AC in the room is suspended. Its attributes list the suspensions, what the room is asking for, and in `blocked_by` why it is not being delivered.
+
+**Limits**
+
+- This does not replace electrical protection. Keep an independent way to turn the AC off if the action fails, and check the result.
+- A remote control, the AC's own app or another automation can still turn the AC on. RoomMind tries to turn it off a few times, then reports it.
+- A compressor group action script can also start devices. RoomMind cannot check what it does.
+- Without the power budget, RoomMind has no power limit when a suspension ends.
+- Releasing several ACs at once can start them before the meter shows the first one. Release them one at a time, a few minutes apart.
+- Versions before 1.16.0 ignore saved suspensions. Resume every AC before you downgrade.

@@ -7,6 +7,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from custom_components.roommind.const import DOMAIN
+from custom_components.roommind.coordinator import ROOM_ENTITY_SUFFIXES, has_indoor_ac
 from custom_components.roommind.managers.mold_manager import MoldResult
 
 from .test_device_holds import AC, AREA, OTHER, Home
@@ -371,3 +373,84 @@ async def test_drying_does_not_start_a_held_device(hass, mock_config_entry, stra
     if held:
         assert not home.coordinator._mold_dry_original_modes
         assert AREA not in home.coordinator._humidity_dry_started
+
+
+@pytest.mark.asyncio
+async def test_cycles_publish_the_hold_for_diagnostics_and_repairs(hass, mock_config_entry):
+    home = Cycle(hass, mock_config_entry)
+    assert (await home.cycle())["energy_holds"] == {}
+    await home.suspend()
+    state = await home.cycle()
+    assert state["energy_holds"][AC]["stop_state"] == "confirmed"
+    assert state["energy_holds"][AC]["holds"][0]["reason"] == "load_shedding"
+    assert state["requested_mode"] == "heating"
+    assert state["requested_power"] > 0
+    await home.resume()
+    assert home.coordinator.room_hold_status(AREA) == {}
+
+
+@pytest.mark.asyncio
+async def test_holds_update_the_entities_without_waiting_for_a_cycle(hass, mock_config_entry):
+    home = Cycle(hass, mock_config_entry)
+    with patch.object(home.coordinator, "async_update_listeners") as update:
+        await home.suspend()
+        assert update.call_count == 1
+        await home.resume()
+        assert update.call_count == 2
+
+
+@pytest.mark.parametrize(
+    ("room", "expected"),
+    [
+        ({"devices": [{"entity_id": AC, "type": "ac"}]}, True),
+        ({"devices": [{"entity_id": TRV, "type": "trv"}]}, False),
+        ({"devices": [{"entity_id": AC, "type": "ac"}], "is_outdoor": True}, False),
+        ({}, False),
+    ],
+)
+def test_the_suspension_entity_belongs_to_indoor_rooms_with_an_ac(room, expected):
+    assert "_energy_suspended" in ROOM_ENTITY_SUFFIXES
+    assert has_indoor_ac(room) is expected
+
+
+@pytest.mark.asyncio
+async def test_a_new_ac_room_gets_its_entity_once_and_forgets_it_when_removed(hass, mock_config_entry):
+    home = Cycle(hass, mock_config_entry)
+    coordinator = home.coordinator
+    coordinator.async_add_binary_sensor_entities = MagicMock()
+    registry = MagicMock()
+    registry.async_get.return_value = None
+    with (
+        patch("custom_components.roommind.binary_sensor._get_room_display_name", return_value="Room"),
+        patch("homeassistant.helpers.entity_registry.async_get", return_value=registry),
+    ):
+        await coordinator.async_room_added(home.room)
+        await coordinator.async_room_added(home.room)
+    added = [type(e).__name__ for c in coordinator.async_add_binary_sensor_entities.call_args_list for e in c.args[0]]
+    assert added.count("RoomMindEnergySuspendedSensor") == 1
+    assert AREA in coordinator._energy_hold_entity_areas
+    registry.entities.values.return_value = []
+    with patch("homeassistant.helpers.entity_registry.async_get", return_value=registry):
+        await coordinator.async_room_removed(AREA)
+    assert AREA not in coordinator._energy_hold_entity_areas
+
+
+def test_cleanup_keeps_the_suspension_entity_only_for_indoor_ac_rooms(hass, mock_config_entry):
+    home = Cycle(hass, mock_config_entry)
+    ac = {"devices": [{"entity_id": AC, "type": "ac"}]}
+    store = MagicMock()
+    store.get_rooms.return_value = {"bed": ac, "hall": {}, "garden": {**ac, "is_outdoor": True}}
+    hass.data[DOMAIN]["store"] = store
+    registry = MagicMock()
+    registry.entities.values.return_value = [
+        MagicMock(
+            platform=DOMAIN,
+            unique_id=f"{DOMAIN}_{area}_energy_suspended",
+            entity_id=f"binary_sensor.roommind_{area}_energy_suspended",
+        )
+        for area in ("bed", "hall", "garden")
+    ]
+    with patch("homeassistant.helpers.entity_registry.async_get", return_value=registry):
+        home.coordinator.cleanup_orphaned_entities()
+    removed = [c.args[0] for c in registry.async_remove.call_args_list]
+    assert removed == [f"binary_sensor.roommind_{area}_energy_suspended" for area in ("hall", "garden")]
