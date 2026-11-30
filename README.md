@@ -28,7 +28,7 @@
 | custom\_components/roommind/managers/compressor\_group\_manager.py |      173 |        2 |     99% |  127, 200 |
 | custom\_components/roommind/managers/cover\_manager.py             |      197 |        0 |    100% |           |
 | custom\_components/roommind/managers/cover\_orchestrator.py        |      165 |        1 |     99% |       176 |
-| custom\_components/roommind/managers/dehumidifier\_manager.py      |      497 |        9 |     98% |177, 330-331, 454-455, 557, 568-569, 705 |
+| custom\_components/roommind/managers/dehumidifier\_manager.py      |      497 |        9 |     98% |177, 330-331, 454-455, 555, 566-567, 703 |
 | custom\_components/roommind/managers/ekf\_training\_manager.py     |       63 |        0 |    100% |           |
 | custom\_components/roommind/managers/energy\_manager.py            |      301 |        5 |     98% |60, 180, 243, 294, 301 |
 | custom\_components/roommind/managers/head\_offset\_tracker.py      |       95 |        3 |     97% |158, 160, 163 |
