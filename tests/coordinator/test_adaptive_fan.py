@@ -115,12 +115,15 @@ async def test_fan_failure_does_not_interrupt_hvac_loop(hass, mock_config_entry)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("enabled", "mode", "maximum", "expected"), [
-    (True, "heating", "medium", "medium"),
-    (True, "heating", "low", "low"),
-    (False, "heating", "medium", "medium"),
-    (False, "cooling", "low", "low"),
-])
+@pytest.mark.parametrize(
+    ("enabled", "mode", "maximum", "expected"),
+    [
+        (True, "heating", "medium", "medium"),
+        (True, "heating", "low", "low"),
+        (False, "heating", "medium", "medium"),
+        (False, "cooling", "low", "low"),
+    ],
+)
 async def test_automatic_fan_ceiling(hass, mock_config_entry, enabled, mode, maximum, expected):
     coordinator = _create_coordinator(hass, mock_config_entry)
     config = room(enabled)

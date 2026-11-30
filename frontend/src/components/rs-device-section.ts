@@ -594,8 +594,7 @@ export class RsDeviceSection extends LitElement {
       </div>
 
       ${hasSensor ? this._renderControlGroup(device) : nothing} ${this._renderFanLimit(device)}
-      ${this._renderSwingGroup(device)}
-      ${this._renderIdleGroup(device)}
+      ${this._renderSwingGroup(device)} ${this._renderIdleGroup(device)}
       ${isTrv && (showValve || this.valveProtectionEnabled)
         ? this._renderValveGroup(device)
         : nothing}
@@ -659,7 +658,9 @@ export class RsDeviceSection extends LitElement {
         device.max_fan_mode ?? "",
         (value) =>
           this._fireDeviceChanged(
-            this.devices.map((d) => (d.entity_id === device.entity_id ? { ...d, max_fan_mode: value } : d)),
+            this.devices.map((d) =>
+              d.entity_id === device.entity_id ? { ...d, max_fan_mode: value } : d,
+            ),
           ),
       )}
     </div>`;
@@ -686,7 +687,9 @@ export class RsDeviceSection extends LitElement {
           device[key] ?? "",
           (value) =>
             this._fireDeviceChanged(
-              this.devices.map((d) => (d.entity_id === device.entity_id ? { ...d, [key]: value } : d)),
+              this.devices.map((d) =>
+                d.entity_id === device.entity_id ? { ...d, [key]: value } : d,
+              ),
             ),
         ),
       )}
