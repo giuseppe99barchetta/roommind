@@ -230,6 +230,8 @@
   "devices.idle_action_low": "Potenza ridotta",
   "devices.idle_action_low_hint": "Abbassa il setpoint al minimo del dispositivo invece di inviare off. Evita che le TRV che vanno in ibernazione in modalità off perdano i comandi successivi.",
   "devices.idle_fan_mode": "Velocità ventola",
+  "devices.max_fan_mode": "Velocità massima ventola",
+  "devices.max_fan_mode_info": "Limita i comandi automatici in riscaldamento e raffrescamento, inclusi notte e profili. Una scelta manuale in RoomMind può sospendere il limite temporaneamente.",
   "devices.swing_policy": "Gestione oscillazione",
   "devices.swing_policy_info": "Preferenze facoltative durante il riscaldamento o raffrescamento attivo; la notte ha precedenza. Le scelte manuali in RoomMind sospendono il controllo per due ore.",
   "devices.heating_swing_mode": "Oscillazione riscaldamento",

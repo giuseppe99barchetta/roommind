@@ -873,7 +873,10 @@ class RoomMindClimate(RoomMindOverrideClimate):
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         if fan_mode not in self._capabilities().fan_modes:
             raise ValueError(f"Unsupported fan mode: {fan_mode}")
-        if any(is_ac_type(d) and d.get("adaptive_heating_fan", False) for d in (self._room() or {}).get("devices", [])):
+        if any(
+            is_ac_type(d) and (d.get("adaptive_heating_fan", False) or d.get("max_fan_mode"))
+            for d in (self._room() or {}).get("devices", [])
+        ):
             self.coordinator.hold_adaptive_fan(self._area_id)
         await self._set_ac_option(
             "room_fan_mode",
@@ -943,7 +946,7 @@ class RoomMindClimate(RoomMindOverrideClimate):
         adaptive = {
             device["entity_id"]
             for device in room.get("devices", [])
-            if is_ac_type(device) and device.get("adaptive_heating_fan", False)
+            if is_ac_type(device) and (device.get("adaptive_heating_fan", False) or device.get("max_fan_mode"))
         }
         for key, service, service_key, supported_key in options:
             value = room.get(key)

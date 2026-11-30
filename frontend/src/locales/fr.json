@@ -230,6 +230,8 @@
   "devices.idle_action_low": "Consigne basse (maintenir actif)",
   "devices.idle_action_low_hint": "Abaisse la consigne au minimum de l'appareil au lieu de l'éteindre. Empêche les TRV qui hibernent en mode off de perdre les commandes ultérieures.",
   "devices.idle_fan_mode": "Vitesse du ventilateur",
+  "devices.max_fan_mode": "Vitesse maximale du ventilateur",
+  "devices.max_fan_mode_info": "Limite les commandes automatiques en chauffage et refroidissement, y compris la nuit et les profils. Un choix manuel dans RoomMind peut suspendre temporairement la limite.",
   "devices.swing_policy": "Gestion du balayage",
   "devices.swing_policy_info": "Réglages facultatifs pendant le chauffage ou le refroidissement actif. La nuit est prioritaire. Un choix manuel dans RoomMind suspend le contrôle pendant deux heures.",
   "devices.heating_swing_mode": "Balayage chauffage",

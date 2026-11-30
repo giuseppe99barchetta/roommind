@@ -60,6 +60,19 @@ def choose_heating_fan_mode(
     return min(speeds, key=lambda mode: (abs(speeds[mode] - rank), speeds[mode], mode))
 
 
+def limit_fan_mode(supported: list[str], desired: str | None, maximum: str) -> str | None:
+    """Select a supported discrete logical speed without exceeding the ceiling."""
+    cap = _SPEED_RANK.get(maximum)
+    if cap is None:
+        return desired
+    allowed = {mode: _SPEED_RANK[mode.lower()] for mode in supported if mode.lower() in _SPEED_RANK}
+    allowed = {mode: rank for mode, rank in allowed.items() if rank <= cap}
+    if not allowed:
+        return None
+    wanted = _SPEED_RANK.get((desired or "").lower(), cap)
+    return max(allowed, key=lambda mode: (min(allowed[mode], wanted), -abs(allowed[mode] - wanted), mode))
+
+
 class HeatingTrend:
     """Track only consecutive, valid room readings during active heating."""
 

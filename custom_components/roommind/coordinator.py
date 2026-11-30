@@ -72,7 +72,13 @@ from .const import (
     is_override_suppressed,
     make_roommind_context,
 )
-from .control.adaptive_fan import MANUAL_HOLD_SECONDS, MIN_CHANGE_SECONDS, HeatingTrend, choose_heating_fan_mode
+from .control.adaptive_fan import (
+    MANUAL_HOLD_SECONDS,
+    MIN_CHANGE_SECONDS,
+    HeatingTrend,
+    choose_heating_fan_mode,
+    limit_fan_mode,
+)
 from .control.direct_valve import async_release_orphaned_valves, async_release_valve, held_opening
 from .control.mpc_controller import (
     DEFAULT_OUTDOOR_TEMP_FALLBACK,
@@ -2735,7 +2741,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             else (profile or {}).get("fan_mode", room.get("room_fan_mode") or "")
         )
         adaptive = {
-            d["entity_id"] for d in room.get("devices", []) if is_ac_type(d) and d.get("adaptive_heating_fan", False)
+            d["entity_id"]
+            for d in room.get("devices", [])
+            if is_ac_type(d) and (d.get("adaptive_heating_fan", False) or d.get("max_fan_mode"))
         }
         # Disabling the option must restore the existing room fan policy,
         # even if a different AC has already populated the legacy room cache.
@@ -2864,9 +2872,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         Keep night/profile settings above adaptive control; no HVAC mode,
         power, swing or setpoint changes are performed here.
         """
-        opted_in = [
-            d["entity_id"] for d in room.get("devices", []) if is_ac_type(d) and d.get("adaptive_heating_fan", False)
-        ]
+        opted_in = {
+            d["entity_id"]: d
+            for d in room.get("devices", [])
+            if is_ac_type(d) and (d.get("adaptive_heating_fan", False) or d.get("max_fan_mode"))
+        }
         if not opted_in or blocked or mode not in (MODE_HEATING, MODE_COOLING):
             self._adaptive_fan_trend.reset(area_id)
             return
@@ -2890,7 +2900,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             and not night_or_profile
             and not manual_hold
         )
-        eligible = active & heating_acs if adaptive else set()
+        eligible = (
+            {eid for eid in active & heating_acs if opted_in[eid].get("adaptive_heating_fan", False)}
+            if adaptive
+            else set()
+        )
         if eligible and temperature is not None:
             rate = self._adaptive_fan_trend.update(area_id, now, temperature)
         else:
@@ -2930,6 +2944,12 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 )
                 if desired and (night_active or profile):
                     desired = fan_mode_to_physical(tuple(speeds), desired)
+            maximum = opted_in[entity_id].get("max_fan_mode")
+            if maximum:
+                raw_speeds = tuple(speeds)
+                logical = fan_mode_from_physical(raw_speeds, desired) if desired else None
+                limited = limit_fan_mode(list(room_fan_modes(raw_speeds)), logical, maximum)
+                desired = fan_mode_to_physical(raw_speeds, limited) if limited else None
             if not desired or desired not in speeds or desired == physical:
                 continue
             # Night/profile transitions take precedence, while all adaptive

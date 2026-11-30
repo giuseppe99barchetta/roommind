@@ -29,9 +29,7 @@ async def test_swing_policy(hass, mock_config_entry, state, action, power, night
     attributes = {"swing_modes": ["off", "vertical"], "swing_mode": "vertical" if night else "off"}
     if action is not None:
         attributes["hvac_action"] = action
-    hass.states.get.side_effect = lambda eid: (
-        SimpleNamespace(state=state, attributes=attributes) if eid == AC else None
-    )
+    hass.states.get.side_effect = lambda eid: SimpleNamespace(state=state, attributes=attributes) if eid == AC else None
     room = {"devices": [{"entity_id": AC, "type": "ac", "heating_swing_mode": "vertical", "night_swing_mode": "off"}]}
     if manual:
         coordinator.hold_swing_policy("bedroom")

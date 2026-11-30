@@ -230,6 +230,8 @@
   "devices.idle_action_low": "Low setpoint (keep awake)",
   "devices.idle_action_low_hint": "Lowers the setpoint to the device minimum instead of sending off. Prevents TRVs that hibernate in off mode from losing later commands.",
   "devices.idle_fan_mode": "Fan speed",
+  "devices.max_fan_mode": "Maximum fan speed",
+  "devices.max_fan_mode_info": "Limits automatic heating and cooling fan commands, including night and profile settings. Manual RoomMind choices can temporarily override it.",
   "devices.swing_policy": "Swing policy",
   "devices.swing_policy_info": "Optional settings applied during active heating or cooling; night takes precedence. Manual RoomMind selections pause automation for two hours.",
   "devices.heating_swing_mode": "Heating swing",

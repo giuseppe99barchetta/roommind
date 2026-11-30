@@ -230,6 +230,8 @@
   "devices.idle_action_low": "Niedriger Sollwert (wach halten)",
   "devices.idle_action_low_hint": "Senkt den Sollwert auf das Geräteminimum ab, statt auszuschalten. Verhindert, dass TRVs, die im Aus-Modus in Tiefschlaf gehen, spätere Befehle verlieren.",
   "devices.idle_fan_mode": "Lüftergeschwindigkeit",
+  "devices.max_fan_mode": "Maximale Lüfterstufe",
+  "devices.max_fan_mode_info": "Begrenzt automatische Lüfterbefehle beim Heizen und Kühlen, auch nachts und in Profilen. Manuelle Auswahl in RoomMind kann die Begrenzung vorübergehend aussetzen.",
   "devices.swing_policy": "Lamellensteuerung",
   "devices.swing_policy_info": "Optionale Einstellungen bei aktivem Heizen oder Kühlen. Nacht hat Vorrang. Manuelle Auswahl in RoomMind pausiert die Automatik zwei Stunden.",
   "devices.heating_swing_mode": "Schwenken beim Heizen",

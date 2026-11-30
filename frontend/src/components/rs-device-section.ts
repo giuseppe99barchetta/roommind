@@ -593,7 +593,8 @@ export class RsDeviceSection extends LitElement {
         ${hasSensor ? nothing : html`<p class="note">${localize("devices.managed_note", l)}</p>`}
       </div>
 
-      ${hasSensor ? this._renderControlGroup(device) : nothing} ${this._renderSwingGroup(device)}
+      ${hasSensor ? this._renderControlGroup(device) : nothing} ${this._renderFanLimit(device)}
+      ${this._renderSwingGroup(device)}
       ${this._renderIdleGroup(device)}
       ${isTrv && (showValve || this.valveProtectionEnabled)
         ? this._renderValveGroup(device)
@@ -634,6 +635,33 @@ export class RsDeviceSection extends LitElement {
               )}
           ></rs-list-row>`
         : nothing}
+    </div>`;
+  }
+
+  private _renderFanLimit(device: DeviceConfig) {
+    if (device.type !== "ac") return nothing;
+    const l = this.hass.language;
+    const modes = (this.hass.states[device.entity_id]?.attributes?.fan_modes ?? []) as string[];
+    if (!modes.some((mode) => ["low", "medium", "high"].includes(mode))) return nothing;
+    return html`<div class="group">
+      <h4 class="group-title">
+        ${localize("devices.max_fan_mode", l)}
+        <rs-info-icon .text=${localize("devices.max_fan_mode_info", l)}></rs-info-icon>
+      </h4>
+      ${this._choice(
+        localize("devices.max_fan_mode", l),
+        [
+          { value: "", label: localize("devices.swing_keep", l) },
+          ...["low", "medium", "high"]
+            .filter((mode) => modes.includes(mode))
+            .map((mode) => ({ value: mode, label: mode })),
+        ],
+        device.max_fan_mode ?? "",
+        (value) =>
+          this._fireDeviceChanged(
+            this.devices.map((d) => (d.entity_id === device.entity_id ? { ...d, max_fan_mode: value } : d)),
+          ),
+      )}
     </div>`;
   }
 

@@ -218,6 +218,7 @@ export interface DeviceConfig {
   idle_action?: "off" | "fan_only" | "setback" | "low"; // default "off"
   idle_fan_mode?: string; // default "low"
   adaptive_heating_fan?: boolean; // opt-in, heating only
+  max_fan_mode?: string; // automatic thermal operation, logical fan speed ceiling
   heating_swing_mode?: string;
   cooling_swing_mode?: string;
   night_swing_mode?: string;

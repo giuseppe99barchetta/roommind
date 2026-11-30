@@ -112,3 +112,23 @@ async def test_fan_failure_does_not_interrupt_hvac_loop(hass, mock_config_entry)
         await apply(coordinator)
         await apply(coordinator)
         call.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("enabled", "mode", "maximum", "expected"), [
+    (True, "heating", "medium", "medium"),
+    (True, "heating", "low", "low"),
+    (False, "heating", "medium", "medium"),
+    (False, "cooling", "low", "low"),
+])
+async def test_automatic_fan_ceiling(hass, mock_config_entry, enabled, mode, maximum, expected):
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    config = room(enabled)
+    config["devices"][0]["max_fan_mode"] = maximum
+    set_ac(hass, state="heat" if mode == "heating" else "cool", speed="high")
+    with patch.object(hass.services, "async_call", new_callable=AsyncMock) as call:
+        await coordinator._async_apply_night_fan_mode("bedroom", config, mode, False)
+        call.assert_not_awaited()
+        await apply(coordinator, config, mode=mode)
+        call.assert_awaited_once()
+        assert call.await_args.args[2]["fan_mode"] == expected

@@ -574,6 +574,7 @@ async def websocket_list_rooms(
                     vol.Optional("idle_action", default="off"): vol.In(["off", "fan_only", "setback", "low"]),
                     vol.Optional("idle_fan_mode", default="low"): str,
                     vol.Optional("adaptive_heating_fan"): bool,
+                    vol.Optional("max_fan_mode"): vol.In(("", "low", "medium", "high")),
                     vol.Optional("heating_swing_mode"): vol.All(str, vol.Length(max=64)),
                     vol.Optional("cooling_swing_mode"): vol.All(str, vol.Length(max=64)),
                     vol.Optional("night_swing_mode"): vol.All(str, vol.Length(max=64)),
