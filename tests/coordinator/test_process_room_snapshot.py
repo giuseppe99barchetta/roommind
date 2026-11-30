@@ -96,6 +96,8 @@ NORMAL_ROOM_KEYS = {
     "night_mode_active",
     "night_setback_progress",
     "power_budget_blocked",
+    "requested_mode",
+    "requested_power",
     "preconditioning_active",
     "preconditioning_planned_at",
     "preconditioning_started_at",

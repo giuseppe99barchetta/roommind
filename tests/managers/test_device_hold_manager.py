@@ -110,6 +110,18 @@ def test_state_survives_a_restart_including_a_pending_release():
     assert restored.expire(T0 + 300) is True
 
 
+def test_loading_never_replaces_a_newer_hold():
+    manager = DeviceHoldManager()
+    suspend(manager)
+    data = manager.dump()
+    other = DeviceHoldManager()
+    suspend(other, now=T0 + 500)
+    suspend(other, OTHER, now=T0 + 500)
+    other.load(data, T0 + 500)
+    assert other.holds(AC)[0].renewed_at == T0 + 500
+    assert is_held(OTHER)
+
+
 def test_an_expired_hold_still_blocks_until_it_is_evaluated():
     manager = DeviceHoldManager()
     suspend(manager)

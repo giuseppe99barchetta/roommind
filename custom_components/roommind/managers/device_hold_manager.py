@@ -140,6 +140,17 @@ class DeviceHoldManager:
         holds = self.holds(entity_id)
         return bool(holds) and all(hold.allow_fallback for hold in holds)
 
+    def fixed_heat_source(self, entity_ids: set[str]) -> str | None:
+        """Heat source a room must keep while these devices are held; None when it is free.
+
+        Without this, a held AC would cool the room until the routing asks for the
+        boiler. "none" (no boiler) applies when the source at the start is unknown.
+        """
+        binding = [hold for hold in self._holds.values() if hold.entity_id in entity_ids and not hold.allow_fallback]
+        if not binding:
+            return None
+        return min(binding, key=lambda hold: hold.created_at).heat_source or "none"
+
     def snapshot(self) -> dict[_Key, DeviceHold]:
         """Copy of the state, to undo a change that could not be saved."""
         return {key: replace(hold) for key, hold in self._holds.items()}
@@ -164,7 +175,6 @@ class DeviceHoldManager:
         alone never starts a device. One with invalid times stays visible and
         ends within a day.
         """
-        self._holds = {}
         for entry in data if isinstance(data, list) else []:
             if not isinstance(entry, dict):
                 continue
@@ -193,7 +203,8 @@ class DeviceHoldManager:
                 heat_source=heat_source if isinstance(heat_source, str) else None,
             )
             self._normalise(hold, now)
-            self._holds[(entity_id, source, reason)] = hold
+            # A hold requested before loading finished is newer than the saved one.
+            self._holds.setdefault((entity_id, source, reason), hold)
         self._publish()
 
     @staticmethod

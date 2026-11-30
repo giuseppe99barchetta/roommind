@@ -299,6 +299,23 @@ def _match_room_entity(parts: str, rooms: dict) -> tuple[str, str] | None:
     return None
 
 
+def _keep_heat_source(plan: HeatSourcePlan, source: str, power_fraction: float) -> None:
+    """Route a plan that heats to *source* instead of the one just evaluated."""
+    if plan.active_sources in ("none", "inactive"):
+        return
+    active_types = set()
+    if source in ("secondary", "heat_pump", "both", "hybrid"):
+        active_types.add("ac")
+    if source in ("primary", "boiler", "both", "hybrid"):
+        active_types.add("thermostat")
+    for command in plan.commands:
+        command.active = command.device_type in active_types
+        command.power_fraction = power_fraction if command.active else 0.0
+        command.reason = "energy_hold"
+    plan.active_sources = source
+    plan.reason = "energy_hold"
+
+
 @dataclass
 class _HoldStop:
     """Progress of turning a held device off."""
@@ -1222,6 +1239,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         if status != "not_found" and not await self._async_save_holds():
             await self._async_undo_release(before)
             raise HomeAssistantError(f"The release of {entity_id} could not be saved, so it stays suspended")
+        if status == "released" and not is_held(entity_id):
+            self._end_interrupted_run(entity_id)
         await self.async_request_refresh()
         pending = [
             hold.min_until
@@ -1234,6 +1253,23 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             "pending_until": dt_util.utc_from_timestamp(pending[0]).isoformat() if pending else None,
             "holds": self.describe_holds(entity_id),
         }
+
+    def _end_interrupted_run(self, entity_id: str) -> None:
+        """Forget the run a hold interrupted.
+
+        A release can come before any cycle saw the device off. The room's minimum
+        run would then start it again, even at the target.
+        """
+        area_id = self._ac_area(entity_id)
+        if area_id is None:
+            return
+        room = self.hass.data[DOMAIN]["store"].get_rooms()[area_id]
+        for eid in get_all_entity_ids(room.get("devices", [])):
+            state = self.hass.states.get(eid)
+            if state is not None and state.state not in ("off", "unavailable", "unknown"):
+                return  # Still heating or cooling with another device
+        self._previous_modes[area_id] = MODE_IDLE
+        self._mode_on_since.pop(area_id, None)
 
     def describe_holds(self, entity_id: str) -> list[dict[str, Any]]:
         """Holds on a device for responses and entities. Fixed times only, so they are cheap to record."""
@@ -1727,11 +1763,21 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             eid for eid in get_trv_eids(room.get("devices", [])) if self._valve_manager.is_entity_cycling(eid)
         }
 
+        # External holds: the demand stays as computed here, only its delivery changes
+        held_acs = {eid for eid in get_ac_eids(room.get("devices", [])) if is_held(eid)}
+        requested_mode, requested_power = mode, power_fraction
+        fixed_source = self._device_holds.fixed_heat_source(held_acs)
+        # Every hold allows another source and no other AC is left: the radiators take over
+        hold_fallback = (
+            bool(held_acs) and fixed_source is None and held_acs >= set(get_ac_eids(room.get("devices", [])))
+        )
+
         # Heat source orchestration: legacy routing plus native hybrid mode.
         heat_source_plan = None
         native_budget_checked = False  # True once native routing made the budget request
         if (
             room.get("heat_source_orchestration", False)
+            and not hold_fallback
             and mode == MODE_HEATING
             and has_external_sensor
             and (
@@ -1754,7 +1800,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     previous_source,
                     self.hass,
                 )
-                if heat_source_plan and heat_source_plan.active_sources in ("heat_pump", "hybrid"):
+                if (
+                    fixed_source is None
+                    and heat_source_plan
+                    and heat_source_plan.active_sources in ("heat_pump", "hybrid")
+                ):
                     native_budget_checked = True
                     # Routing history is not proof of physical operation: an
                     # external off command may have stopped the AC meanwhile.
@@ -1789,7 +1839,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     previous_source not in ("boiler", "hybrid") or "thermostat" in usable_types
                 )
                 if (
-                    heat_source_plan
+                    fixed_source is None
+                    and heat_source_plan
                     and previous_source not in ("inactive", "none")
                     and heat_source_plan.active_sources != previous_source
                     and not heat_pump_denied
@@ -1833,6 +1884,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     previous_active_sources=previous_source,
                     hass=self.hass,
                 )
+            if heat_source_plan is not None and fixed_source is not None:
+                _keep_heat_source(heat_source_plan, fixed_source, power_fraction)
             if heat_source_plan is not None:
                 if heat_source_plan.active_sources != previous_source:
                     self._heat_source_changed_at[area_id] = time.monotonic()
@@ -1861,25 +1914,41 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             and not any(c.device_type == "ac" and c.active for c in heat_source_plan.commands)
         ):
             for command in heat_source_plan.commands:
-                if command.device_type == "ac":
+                if command.device_type == "ac" and command.entity_id not in held_acs:
                     command.active = True
                     command.power_fraction = power_fraction
                     command.reason = "boiler_waiting"
             if any(c.device_type == "ac" and c.active for c in heat_source_plan.commands):
                 heat_source_plan.reason = "boiler_waiting_ac_fallback"
 
+        if held_acs and mode != MODE_IDLE:
+            if mode == MODE_COOLING:
+                deliverable = set(get_ac_eids(room.get("devices", [])))
+            elif heat_source_plan is not None:
+                deliverable = {command.entity_id for command in heat_source_plan.commands if command.active}
+            elif fixed_source is not None and room.get("heat_source_orchestration", False):
+                # No routing result: the plain path would heat with every device, radiators included
+                deliverable = set()
+            else:
+                deliverable = set(get_all_entity_ids(room.get("devices", [])))
+            if not deliverable - held_acs:
+                # An idle room never asks for the boiler
+                mode = MODE_IDLE
+                power_fraction = 0.0
+
         # Shared electrical budget.  Native heat-source routing has already
         # made this request above; every other AC start is admitted here in the
         # stable, priority-sorted room order of this update cycle.
         budget_blocked_acs: set[str] = set()
-        ac_eids = set(get_ac_eids(room.get("devices", [])))
+        ac_eids = set(get_ac_eids(room.get("devices", []))) - held_acs
         native_budget_checked = bool(
             native_budget_checked
             and heat_source_plan is not None
             and heat_source_plan.reason != "boiler_waiting_ac_fallback"
         )
         plan_uses_ac = heat_source_plan is None or any(
-            command.device_type == "ac" and command.active for command in heat_source_plan.commands
+            command.device_type == "ac" and command.active and command.entity_id not in held_acs
+            for command in heat_source_plan.commands
         )
         if ac_eids and mode in (MODE_HEATING, MODE_COOLING) and plan_uses_ac and not native_budget_checked:
             nominal_w = float(room.get("heat_pump_power_watts", 0) or 0)
@@ -1917,7 +1986,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
         if all_device_eids and climate_active and not window_open and not force_off:
             for eid in all_device_eids:
-                if self._compressor_manager.get_group_for_entity(eid) is None:
+                if eid in held_acs or self._compressor_manager.get_group_for_entity(eid) is None:
                     continue
                 if mode != MODE_IDLE:
                     if not self._compressor_manager.check_can_activate(eid):
@@ -1951,7 +2020,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             # mode both TRVs and ACs can contribute, so the full device set applies.
             _mode_relevant_eids = (
                 set(get_ac_eids(room.get("devices", []))) if mode == MODE_COOLING else set(all_device_eids)
-            )
+            ) - held_acs
             if compressor_forced_off and _mode_relevant_eids and compressor_forced_off >= _mode_relevant_eids:
                 mode = MODE_IDLE
                 power_fraction = 0.0
@@ -1976,7 +2045,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         device_forced_off = compressor_forced_off | boiler_wait_eids
         # The room is only "waiting" when nothing else heats it meanwhile.
         heating_acs = (
-            set(get_ac_eids(room.get("devices", []))) - budget_blocked_acs - device_forced_off
+            set(get_ac_eids(room.get("devices", []))) - budget_blocked_acs - device_forced_off - held_acs
             if mode == MODE_HEATING and check_acs_can_heat(self.hass, room)
             else set()
         )
@@ -2109,7 +2178,12 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     targets,
                     power_fraction=power_fraction,
                     current_temp=current_temp,
-                    exclude_eids=cycling_eids | budget_blocked_acs | bypass_held | preserve_dry_acs | boiler_wait_eids,
+                    exclude_eids=cycling_eids
+                    | budget_blocked_acs
+                    | bypass_held
+                    | preserve_dry_acs
+                    | boiler_wait_eids
+                    | held_acs,
                     heating_boost_target=device_max_temp,
                     ac_heating_boost_target=ac_device_max_temp,
                     cooling_boost_target=device_min_temp,
@@ -2132,7 +2206,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     demand=power_fraction,
                     heating_acs=heating_acs - cycling_eids - preserve_dry_acs - compressor_forced_off,
                     blocked=window_open or force_off or presence_away or mold_prevention_effective,
-                    excluded_eids=cycling_eids | budget_blocked_acs | preserve_dry_acs | compressor_forced_off,
+                    excluded_eids=cycling_eids
+                    | budget_blocked_acs
+                    | preserve_dry_acs
+                    | compressor_forced_off
+                    | held_acs,
                 )
                 await self._async_apply_swing_policy(
                     area_id,
@@ -2142,7 +2220,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     demand=power_fraction,
                     heating_acs=heating_acs,
                     blocked=window_open or force_off or presence_away or mold_prevention_effective,
-                    excluded_eids=cycling_eids | budget_blocked_acs | preserve_dry_acs | compressor_forced_off,
+                    excluded_eids=cycling_eids
+                    | budget_blocked_acs
+                    | preserve_dry_acs
+                    | compressor_forced_off
+                    | held_acs,
                 )
                 if mold_prevention_effective and mold_prevention_strategy == "dry" and not window_open:
                     # Unlike a persisted user DRY mode, prevention is an explicit
@@ -2163,7 +2245,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                         if not is_running and not self._compressor_manager.check_can_activate(ac_eid):
                             continue
                         dry_acs.append(ac_eid)
-                    budget_ok = self._power_budget_manager.request_heat_pump(
+                    # Without a device to start (all held) nothing is reserved
+                    budget_ok = bool(dry_acs or not held_acs) and self._power_budget_manager.request_heat_pump(
                         area_id,
                         self._energy_manager.budget_power_w(
                             area_id, "dry", float(room.get("heat_pump_power_watts", 0) or 0)
@@ -2468,6 +2551,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         room_state["smart_ventilation_active"] = self._smart_ventilation_until.get(area_id, 0) > time.monotonic()
         room_state["smart_ventilation_until"] = self._smart_ventilation_until.get(area_id)
         room_state["power_budget_blocked"] = bool(budget_blocked_acs)
+        # What the room asks for, before holds, budget and compressor protection limit it
+        room_state["requested_mode"] = requested_mode
+        room_state["requested_power"] = round(requested_power * 100) if requested_mode != MODE_IDLE else 0
         forecast = self._prediction_forecasts.get(area_id, [])
         room_state["predicted_temp"] = forecast[-1]["temp"] if forecast else None
         planned_at: float | None = None
@@ -2669,7 +2755,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         # the upper bound (see #301).  Skip the update — and flush any
         # accumulated batch — when no real outdoor source is available.
         learning_disabled = settings.get("learning_disabled_rooms", [])
-        learning_active = area_id not in learning_disabled
+        # A suspended AC delivers nothing the model could recognise, and some units
+        # (no hvac_action) would be trained as heating while they only blow air.
+        energy_held = any(is_held(eid) for eid in get_ac_eids(room.get("devices", [])))
+        learning_active = area_id not in learning_disabled and not energy_held
         if learning_active and current_temp_raw is not None and self.outdoor_temp_effective is not None:
             can_heat, can_cool = get_can_heat_cool(room, acs_can_heat=check_acs_can_heat(self.hass, room))
             self._ekf_training.process(
@@ -2739,7 +2828,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             self._observe_head_offsets(room, current_temp_raw, mode)
 
         # After the mode tracking: learning code never stands between a cycle and its bookkeeping
-        if track_mode:
+        if track_mode and not energy_held:
             self._step_residual_learner(
                 area_id=area_id,
                 room=room,
@@ -2758,7 +2847,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 compressor_forced_on=compressor_forced_on,
             )
         else:
-            # Superseded by a manual command: what happened in this cycle went unseen
+            # Superseded by a manual command, or a device is held: this cycle cannot be learned from
             self._residual_learner.remove_room(area_id)
             self._afterglow_reading.remove_room(area_id)
 
@@ -2925,6 +3014,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         error = abs(current_temp - target) if current_temp is not None and target is not None else 0.0
         started_at = self._mode_on_since.get(area_id)
         run_minutes = (time.time() - started_at) / 60 if started_at else 0.0
+        if any(is_held(eid) for eid in get_ac_eids(room.get("devices", []))):
+            run_minutes = 0.0  # The missing output is requested, not a fault
         max_run = float(room.get("anomaly_max_run_minutes", 240) or 240)
         if mode in (MODE_HEATING, MODE_COOLING) and run_minutes >= max_run:
             anomalies.append({"type": "long_run", "message": "Il climatizzatore e attivo da molto tempo."})
@@ -3564,9 +3655,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     device_temp = ha_temp_to_celsius(self.hass, float(raw)) if raw is not None else None
                 except (TypeError, ValueError):
                     device_temp = None
-            self._head_offsets.observe(
-                eid, self._head_offset_state(state, power.get(eid), room_mode), device_temp, room_temp, now
-            )
+            observed = None if is_held(eid) else self._head_offset_state(state, power.get(eid), room_mode)
+            self._head_offsets.observe(eid, observed, device_temp, room_temp, now)
 
     def _ac_display_shift(self, room: dict, settings: dict, mode: str) -> float:
         """Head offset in the shown device setpoint without orchestration (one value for the room).
