@@ -3654,7 +3654,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
     def _update_head_offset_recovery(
         self, room: dict, heating_acs: set[str], room_temp: float | None, target: float | None
     ) -> None:
-        """Detect thermostat stalls without changing the HVAC mode. Far-gap steps need the power budget."""
+        """Detect thermostat stalls without changing the HVAC mode. A higher offset needs the power budget."""
         _, _, powers = self._energy_manager.read_power_breakdown(room) if heating_acs else (0.0, 0, {})
         direct = get_direct_setpoint_eids(room.get("devices", []))
         report = self._energy_manager.read_room_report(room) if heating_acs else None

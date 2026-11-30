@@ -108,7 +108,11 @@ def test_room_b_low_power_heating_is_not_an_issue():
 
 
 def test_room_b_earlier_recovery_survives_the_gap_that_ended_it_in_1_14_4():
-    """Head, room and setpoint were recorded. The eligible and idle flags are annotations."""
+    """Head, room and setpoint were recorded. The eligible and idle flags are annotations.
+
+    The recorded stall lasted 303 s, which confirmed a recovery at the time. It now
+    needs 600 s, so the stall is extended, and the later reading is moved with it.
+    """
     tracker = HeadOffsetTracker()
     for now, room, head, setpoint, idle in (
         (0, 19.2, 24.0, 22.0, True),
@@ -118,9 +122,13 @@ def test_room_b_earlier_recovery_survives_the_gap_that_ended_it_in_1_14_4():
         tracker.update_heating_recovery(
             AC, eligible=True, idle=idle, room_temp=room, target=21.0, head_temp=head, head_setpoint=setpoint, now=now
         )
+    assert tracker.recovery_snapshot(AC)["state"] == "confirming"
+    tracker.update_heating_recovery(
+        AC, eligible=True, idle=True, room_temp=19.4, target=21.0, head_temp=24.0, head_setpoint=22.0, now=600
+    )
     assert tracker.recovery_snapshot(AC)["state"] == "active"
     tracker.update_heating_recovery(
-        AC, eligible=True, idle=False, room_temp=19.4, target=21.0, head_temp=26.0, head_setpoint=26.0, now=605
+        AC, eligible=True, idle=False, room_temp=19.4, target=21.0, head_temp=26.0, head_setpoint=26.0, now=902
     )
     snapshot = tracker.recovery_snapshot(AC)
     assert (snapshot["state"], snapshot["offset_k"], snapshot["last_end_reason"]) == ("active", 4.5, None)

@@ -209,12 +209,13 @@ Thermal response is measured between reports from the external room sensor. Each
 
 If an AC stops because its own sensor is warmer than its setpoint while the room is still at least 1°C too cold, RoomMind can raise the setpoint for a while. This needs the `AC sensor offset` setting, an external room sensor, and either `hvac_action` or an AC power sensor. The temporary offset is never learned.
 
-- **Gap up to 8°C between the two sensors:** after 5 minutes, the offset follows the gap, up to 6°C.
+The stall must last 10 minutes, because a cloud power sensor can still show 0 W for 5 minutes after the AC restarts. Each further increase needs another 10 minutes. With the power budget on, each increase must fit the available power, which is then reserved like an AC start.
+
+- **Gap up to 8°C between the two sensors:** the offset follows the gap, up to 6°C.
 - **Gap above 8°C and up to 12°C:**
-  - The stall must last 10 minutes, and the room sensor must have reported in the last 30 minutes.
-  - The offset then rises by up to 2°C, and each further step needs another 10 minutes. It stops once the setpoint is about 1°C above the AC's sensor, and never exceeds 10°C in total.
+  - The room sensor must have reported in the last 30 minutes.
+  - The offset rises in steps of up to 2°C. It stops once the setpoint is about 1°C above the AC's sensor, and never exceeds 10°C in total.
   - If the last step did not raise the AC's setpoint, there are no more steps.
-  - With the power budget on, each step must fit the available power, and that power is reserved like an AC start.
 - **Gap above 12°C:** there is no recovery.
 
 Once a recovery has gone above 8°C, the room must warm by 0.2°C within 30 minutes. Each such rise, and each step of at least 1°C beyond the offset that last got its own response time, gives it another 30 minutes. If the gap returns to 8°C or less, the offset is limited to 6°C again, but the check continues until the recovery ends.

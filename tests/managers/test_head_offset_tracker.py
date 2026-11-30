@@ -177,15 +177,15 @@ def test_thermostat_stall_recovery_is_bounded_transient_and_not_learned():
         "head_setpoint": 21.0,
     }
     tracker.update_heating_recovery(AC, now=0, **args)
-    tracker.update_heating_recovery(AC, now=299, **args)
+    tracker.update_heating_recovery(AC, now=599, **args)
     assert tracker.offset(AC, "heat") == 0.0
-    tracker.update_heating_recovery(AC, now=300, **args)
+    tracker.update_heating_recovery(AC, now=600, **args)
     assert tracker.offset(AC, "heat") == 4.5
     assert tracker.offset(AC, "cool") == 0.0
     assert tracker.get_state() == {}
-    tracker.update_heating_recovery(AC, now=330, **{**args, "idle": False})
+    tracker.update_heating_recovery(AC, now=630, **{**args, "idle": False})
     assert tracker.offset(AC, "heat") == 4.5
-    tracker.update_heating_recovery(AC, now=360, **{**args, "room_temp": 19.6})
+    tracker.update_heating_recovery(AC, now=660, **{**args, "room_temp": 19.6})
     assert tracker.offset(AC, "heat") == 0.0
 
 
@@ -217,16 +217,16 @@ def test_studio_stall_recovery_survives_head_warming_and_clears_near_target():
         "head_setpoint": 22.0,
     }
     tracker.update_heating_recovery(AC, now=0, **args)
-    tracker.update_heating_recovery(AC, now=300, **args)
+    tracker.update_heating_recovery(AC, now=600, **args)
     assert tracker.offset(AC, "heat") == 4.5
-    tracker.update_heating_recovery(AC, now=330, **{**args, "idle": False, "head_temp": 26.0})
+    tracker.update_heating_recovery(AC, now=630, **{**args, "idle": False, "head_temp": 26.0})
     assert tracker.offset(AC, "heat") == 4.5
     stalled_again = {**args, "room_temp": 19.6, "head_temp": 26.0, "head_setpoint": 26.0}
-    tracker.update_heating_recovery(AC, now=360, **stalled_again)
     tracker.update_heating_recovery(AC, now=660, **stalled_again)
+    tracker.update_heating_recovery(AC, now=1260, **stalled_again)
     assert tracker.offset(AC, "heat") == 6.0
     assert tracker.get_state() == {}
-    tracker.update_heating_recovery(AC, now=690, **{**stalled_again, "room_temp": 20.6})
+    tracker.update_heating_recovery(AC, now=1290, **{**stalled_again, "room_temp": 20.6})
     assert tracker.offset(AC, "heat") == 0.0
 
 
@@ -244,7 +244,7 @@ _NEVER_RECOVERED = {"state": "inactive", "offset_k": 0.0, "last_end_reason": Non
 def _active_recovery():
     tracker = HeadOffsetTracker()
     tracker.update_heating_recovery(AC, now=0, **_STALLED)
-    tracker.update_heating_recovery(AC, now=300, **_STALLED)
+    tracker.update_heating_recovery(AC, now=600, **_STALLED)
     return tracker
 
 
@@ -253,11 +253,11 @@ def test_recovery_snapshot_reports_confirming_and_active():
     assert tracker.recovery_snapshot(AC) == _NEVER_RECOVERED
     tracker.update_heating_recovery(AC, now=0, **_STALLED)
     assert tracker.recovery_snapshot(AC) == {**_NEVER_RECOVERED, "state": "confirming"}
-    tracker.update_heating_recovery(AC, now=300, **_STALLED)
+    tracker.update_heating_recovery(AC, now=600, **_STALLED)
     assert tracker.recovery_snapshot(AC) == {**_NEVER_RECOVERED, "state": "active", "offset_k": 4.5}
     # A renewed stall keeps the timer running, but the held offset takes precedence.
-    tracker.update_heating_recovery(AC, now=330, **{**_STALLED, "idle": False})
-    tracker.update_heating_recovery(AC, now=360, **_STALLED)
+    tracker.update_heating_recovery(AC, now=630, **{**_STALLED, "idle": False})
+    tracker.update_heating_recovery(AC, now=660, **_STALLED)
     assert tracker.recovery_snapshot(AC)["state"] == "active"
 
 
@@ -275,12 +275,12 @@ def test_recovery_snapshot_reports_confirming_and_active():
 )
 def test_recovery_snapshot_explains_why_an_active_recovery_ended(change, reason, gap):
     tracker = _active_recovery()
-    tracker.update_heating_recovery(AC, now=330, **{**_STALLED, **change})
+    tracker.update_heating_recovery(AC, now=630, **{**_STALLED, **change})
     assert tracker.offset(AC, "heat") == 0.0
     ended = {"state": "inactive", "offset_k": 0.0, "last_end_reason": reason, "last_end_gap_k": gap}
     assert tracker.recovery_snapshot(AC) == ended
     # Later cycles without a recovery must not overwrite what ended the last one.
-    tracker.update_heating_recovery(AC, now=360, **{**_STALLED, "eligible": False})
+    tracker.update_heating_recovery(AC, now=660, **{**_STALLED, "eligible": False})
     assert tracker.recovery_snapshot(AC) == ended
 
 
@@ -293,7 +293,7 @@ def test_an_unconfirmed_stall_has_no_end_reason():
 
 def test_recovery_holds_at_the_studio_gap_of_6_6():
     tracker = _active_recovery()
-    tracker.update_heating_recovery(AC, now=330, **{**_STALLED, "idle": False, "head_temp": 26.0})
+    tracker.update_heating_recovery(AC, now=630, **{**_STALLED, "idle": False, "head_temp": 26.0})
     assert tracker.recovery_snapshot(AC)["state"] == "active"
     assert tracker.offset(AC, "heat") == 4.5
 
@@ -301,7 +301,7 @@ def test_recovery_holds_at_the_studio_gap_of_6_6():
 def test_recovery_end_data_is_transient():
     for forget in (lambda t: t.prune(set()), lambda t: t.load_state({})):
         tracker = _active_recovery()
-        tracker.update_heating_recovery(AC, now=330, **{**_STALLED, "eligible": False})
+        tracker.update_heating_recovery(AC, now=630, **{**_STALLED, "eligible": False})
         assert tracker.get_state() == {}
         assert not tracker.dirty
         forget(tracker)
@@ -466,11 +466,45 @@ def test_a_far_step_waits_for_the_power_budget():
     assert ac.offset == 4.5
 
 
-def test_the_power_budget_is_asked_only_for_a_far_step():
+def test_a_normal_recovery_outlasts_one_power_update():
+    """A restarted AC can still read 0 W for 5 minutes."""
     near = FarStall(7.0)
+    near.run(600)
+    assert near.offset == 2.5
+    assert near.snapshot["state"] == "confirming"
+    near.run(30)
+    assert near.offset == 6.0
+
+
+def test_a_normal_recovery_waits_for_the_power_budget():
+    near = FarStall(7.0)
+    near.admitted = False
     near.run(900)
-    assert near.snapshot["state"] == "active"
+    assert near.offset == 2.5
+    assert near.admissions > 1
+    near.admitted, near.admissions = True, 0
+    near.run(900)
+    assert near.offset == 6.0
+    assert near.admissions == 1  # Nothing is reserved again without a higher offset
+
+
+def test_a_recovery_below_the_learned_offset_reserves_no_power():
+    near = FarStall(2.0)
+    near.setpoint, near.delivered = 20, False
+    near.run(900)
+    assert near.offset == 2.5
     assert near.admissions == 0
+
+
+def test_a_higher_normal_offset_needs_a_new_confirmation():
+    near = FarStall(5.0, learned=0)
+    near.run(630)
+    assert near.offset == 5.0
+    near.head, near.setpoint, near.delivered = 24.0, 24, False
+    near.run(600)
+    assert near.offset == 5.0
+    near.run(30)
+    assert near.offset == 6.0
 
 
 def test_a_far_recovery_without_room_response_is_withdrawn_and_paused():
@@ -595,7 +629,7 @@ def test_repeating_a_reached_offset_does_not_extend_the_supervision():
 
 def test_an_active_recovery_is_held_and_supervised_above_8_k():
     ac = FarStall(7.0, learned=0)
-    ac.run(330)
+    ac.run(630)
     held = ac.offset
     assert held == 6.0
     ac.idle = False
@@ -642,7 +676,7 @@ def test_far_recovery_state_is_transient():
 
 def test_an_active_recovery_still_ends_above_8_k_without_a_report_time():
     ac = FarStall(7.0)
-    ac.run(330)
+    ac.run(630)
     assert ac.snapshot["state"] == "active"
     ac.head, ac.reported = 27.0, None
     ac.run(30, report_every=None)

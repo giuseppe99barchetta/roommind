@@ -223,6 +223,18 @@ def test_a_far_stall_recovers_through_the_coordinator(hass, mock_config_entry):
     assert _FarRoom(hass, mock_config_entry).run(600) == 4.5
 
 
+def test_a_normal_recovery_must_fit_the_power_budget_and_is_reserved(hass, mock_config_entry):
+    blocked = _FarRoom(hass, mock_config_entry, budget_watts=1299)
+    blocked.states[AC].attributes["current_temperature"] = 25.0
+    assert blocked.run(900) == 2.5
+    assert blocked.budget.denial(blocked.room["area_id"]) == "insufficient_power"
+    room = _FarRoom(hass, mock_config_entry, budget_watts=1300)
+    room.states[AC].attributes["current_temperature"] = 25.0
+    assert room.run(600) == 6.0
+    room.budget.end_cycle()
+    assert room.budget.status().reserved_watts == 1300
+
+
 def test_a_far_stall_waits_for_a_recent_room_report(hass, mock_config_entry):
     assert _FarRoom(hass, mock_config_entry, report_age=1801).run(900) == 2.5
     room = _FarRoom(hass, mock_config_entry)

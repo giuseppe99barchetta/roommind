@@ -33,7 +33,7 @@ STATES = ("heat", "cool", "idle")
 # below the normal bound, and never relax the outlier filter for learning.
 _HEAT_PROVISIONAL_SAMPLES = 3
 _HEAT_PROVISIONAL_MAX_K = 2.5
-_HEAT_RECOVERY_DWELL_S = 300
+_HEAT_RECOVERY_DWELL_S = 600  # Two 5-minute cloud power updates: a restarted AC can still read 0 W
 _HEAT_RECOVERY_MAX_DELTA_K = 8.0
 _HEAT_RECOVERY_MAX_OFFSET_K = 6.0
 # Above _HEAT_RECOVERY_MAX_DELTA_K, 6 K can leave the setpoint at or below the
@@ -44,7 +44,6 @@ _FAR_MAX_DELTA_K = 12.0
 _FAR_MAX_OFFSET_K = 10.0
 _FAR_STEP_K = 2.0
 _FAR_MARGIN_K = 1.0  # The setpoint may pass the head reading by this much
-_FAR_DWELL_S = 600  # Two 5-minute cloud power updates
 # ponytail: fixed limits based on one home, where a 1 kW AC warmed the room 0.1 K per
 # 10-minute report. Derive them from the room's thermal model if slower rooms need it.
 _FAR_RESPONSE_K = 0.2
@@ -158,8 +157,9 @@ class HeadOffsetTracker:
         selected by its normal heat-source and safety gates. Hold the recovery
         during a resumed run to avoid causing another compressor stop.
 
-        *room_age* is the age in seconds of the last room sensor report. A
-        recovery above the normal gap needs it, and asks *admit* before each step.
+        *admit* is asked before the offset rises, because that can restart the
+        compressor. *room_age* is the age in seconds of the last room sensor
+        report. A recovery above the normal gap needs it.
         """
         if (
             not eligible
@@ -195,19 +195,24 @@ class HeadOffsetTracker:
             self._recovery_since.pop(entity_id, None)
             return
         since = self._recovery_since.setdefault(entity_id, now)
+        if now - since < _HEAT_RECOVERY_DWELL_S:
+            return
         if is_far:
-            if now - since >= _FAR_DWELL_S and room_age is not None and room_age <= _FAR_RESPONSE_S:
+            if room_age is not None and room_age <= _FAR_RESPONSE_S:
                 self._step_far_recovery(entity_id, room_temp, head_temp, head_setpoint, now, admit)
             return
-        if now - since >= _HEAT_RECOVERY_DWELL_S:
-            # A confirmed stall may need more compensation than is safe to
-            # learn permanently. Retain the temporary correction during the
-            # resumed run, even as the head sensor warms further.
-            offset = min(
-                _HEAT_RECOVERY_MAX_OFFSET_K,
-                math.floor((head_temp - room_temp) / HEAD_OFFSET_GRID_K) * HEAD_OFFSET_GRID_K,
-            )
-            self._recovery[entity_id] = max(self._recovery.get(entity_id, 0.0), offset)
+        # A confirmed stall may need more compensation than is safe to
+        # learn permanently. Retain the temporary correction during the
+        # resumed run, even as the head sensor warms further.
+        offset = min(
+            _HEAT_RECOVERY_MAX_OFFSET_K,
+            math.floor((head_temp - room_temp) / HEAD_OFFSET_GRID_K) * HEAD_OFFSET_GRID_K,
+        )
+        if offset > self.offset(entity_id, "heat"):
+            if not admit():
+                return
+            self._recovery_since.pop(entity_id, None)  # A higher offset needs a new confirmation
+        self._recovery[entity_id] = max(self._recovery.get(entity_id, 0.0), offset)
 
     def _step_far_recovery(
         self,
