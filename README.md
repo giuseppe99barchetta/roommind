@@ -38,7 +38,7 @@
 | custom\_components/roommind/managers/model\_inputs.py              |       42 |        0 |    100% |           |
 | custom\_components/roommind/managers/mold\_manager.py              |      188 |        2 |     99% |     82-83 |
 | custom\_components/roommind/managers/pending\_shutdowns.py         |       64 |        1 |     98% |        56 |
-| custom\_components/roommind/managers/power\_budget\_manager.py     |      185 |        4 |     98% |189, 217-218, 244 |
+| custom\_components/roommind/managers/power\_budget\_manager.py     |      261 |        4 |     98% |272, 300-301, 337 |
 | custom\_components/roommind/managers/recent\_temps.py              |       66 |        0 |    100% |           |
 | custom\_components/roommind/managers/residual\_heat\_tracker.py    |      209 |        4 |     98% |138, 141, 260, 290 |
 | custom\_components/roommind/managers/room\_climate.py              |       90 |        3 |     97% |119, 121, 134 |
@@ -73,7 +73,7 @@
 | custom\_components/roommind/utils/sensor\_utils.py                 |       36 |        2 |     94% |    20, 35 |
 | custom\_components/roommind/utils/temp\_utils.py                   |       67 |        9 |     87% |72-73, 84, 111-112, 118-121 |
 | custom\_components/roommind/websocket\_api.py                      |      474 |       12 |     97% |362, 376, 847-850, 882-883, 1169-1174, 1455-1456 |
-| **TOTAL**                                                          | **12799** |  **603** | **95%** |           |
+| **TOTAL**                                                          | **12875** |  **603** | **95%** |           |
 
 
 ## Setup coverage badge
