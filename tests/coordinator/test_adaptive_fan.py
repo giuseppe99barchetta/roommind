@@ -46,7 +46,7 @@ async def apply(coordinator, config=None, **kwargs):
 
 
 @pytest.mark.asyncio
-async def test_high_demand_translates_inverted_hisense_speeds(hass, mock_config_entry):
+async def test_high_demand_uses_the_highest_unambiguous_speed(hass, mock_config_entry):
     coordinator = _create_coordinator(hass, mock_config_entry)
     set_ac(hass)
     with patch.object(hass.services, "async_call", new_callable=AsyncMock) as call:
@@ -54,7 +54,7 @@ async def test_high_demand_translates_inverted_hisense_speeds(hass, mock_config_
         call.assert_not_awaited()  # legacy policy does not compete
         await apply(coordinator)
         call.assert_awaited_once()
-        assert call.await_args.args == ("climate", "set_fan_mode", {"entity_id": AC, "fan_mode": "ultra_low"})
+        assert call.await_args.args == ("climate", "set_fan_mode", {"entity_id": AC, "fan_mode": "high"})
         await apply(coordinator)
         call.assert_awaited_once()  # no repeated commands while the device reports stale state
 
@@ -134,4 +134,60 @@ async def test_automatic_fan_ceiling(hass, mock_config_entry, enabled, mode, max
         call.assert_not_awaited()
         await apply(coordinator, config, mode=mode)
         call.assert_awaited_once()
+        assert call.await_args.args[2]["fan_mode"] == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("maximum", ["", "low", "medium", "high"])
+@pytest.mark.parametrize("current", ["auto", "low", "medium", "high", "ultra_low", "ultra_high"])
+@pytest.mark.parametrize("temperature", [16.0, 18.5, 19.2, 19.6, 19.9])
+async def test_adaptive_control_never_sends_an_ambiguous_ultra_speed(
+    hass, mock_config_entry, maximum, current, temperature
+):
+    """A supervised check found ultra_high stronger than low on an AC that RoomMind treated as quiet."""
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    config = room()
+    config["devices"][0]["max_fan_mode"] = maximum
+    set_ac(hass, speed=current)
+    with patch.object(hass.services, "async_call", new_callable=AsyncMock) as call:
+        await apply(coordinator, config, temperature=temperature)
+    sent = [args.args[2]["fan_mode"] for args in call.await_args_list]
+    assert set(sent) <= {"low", "medium", "high"}
+    if maximum in ("low", "medium"):
+        assert "high" not in sent
+    if maximum == "low":
+        assert "medium" not in sent
+
+
+@pytest.mark.asyncio
+async def test_near_target_replaces_ultra_high_with_low(hass, mock_config_entry):
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    config = room()
+    config["devices"][0]["max_fan_mode"] = "medium"
+    set_ac(hass, speed="ultra_high")
+    with patch.object(hass.services, "async_call", new_callable=AsyncMock) as call:
+        await apply(coordinator, config, temperature=19.6)
+        assert call.await_args.args[2]["fan_mode"] == "low"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("preference", "night", "expected"),
+    [
+        ("quiet", True, "low"),
+        ("turbo", True, "medium"),
+        ("ultra_high", False, "low"),
+        ("ultra_low", False, "medium"),
+    ],
+)
+async def test_capped_preferences_never_send_an_ambiguous_ultra_speed(
+    hass, mock_config_entry, preference, night, expected
+):
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    config = room(False)
+    config["devices"][0]["max_fan_mode"] = "medium"
+    config["night_fan_mode" if night else "room_fan_mode"] = preference
+    set_ac(hass, speed="auto")
+    with patch.object(hass.services, "async_call", new_callable=AsyncMock) as call:
+        await apply(coordinator, config, night=night)
         assert call.await_args.args[2]["fan_mode"] == expected
