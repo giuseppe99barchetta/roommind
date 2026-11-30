@@ -480,9 +480,7 @@ class DehumidifierManager:
         d["learn_level"] = level
         # Forecast at the speed the unit is about to run at, not the one it still reads back.
         plan_level = (
-            0
-            if not d["config"].get("fan_entity") or d["night"]
-            else min(runtime.fan_level, max_fan_level(d["config"]))
+            0 if not d["config"].get("fan_entity") or d["night"] else min(runtime.fan_level, max_fan_level(d["config"]))
         )
         now = monotonic()
         running = d["state"] == "on" and d["reason"] is None and d["requested"]
