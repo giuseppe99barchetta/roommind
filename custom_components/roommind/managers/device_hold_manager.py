@@ -144,8 +144,14 @@ class DeviceHoldManager:
         """Copy of the state, to undo a change that could not be saved."""
         return {key: replace(hold) for key, hold in self._holds.items()}
 
-    def replace(self, holds: dict[_Key, DeviceHold]) -> None:
-        self._holds = holds
+    def restore(self, before: dict[_Key, DeviceHold]) -> None:
+        """Undo a release that could not be saved, keeping holds changed since *before*."""
+        for key, old in before.items():
+            current = self._holds.get(key)
+            if current is None:
+                self._holds[key] = old
+            elif current.renewed_at == old.renewed_at:
+                current.release_requested = old.release_requested
         self._publish()
 
     def dump(self) -> list[dict[str, Any]]:

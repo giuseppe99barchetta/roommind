@@ -40,6 +40,7 @@ from .managers.room_climate import (
     room_capabilities,
 )
 from .utils.area_utils import rooms_with_area
+from .utils.climate_commands import async_climate_call, is_held
 from .utils.device_utils import get_ac_eids, get_all_entity_ids, get_trv_eids, is_ac_type
 from .utils.night_mode import apply_night_targets
 from .utils.temp_utils import celsius_to_ha_temp, quantize_temperature_for_entity
@@ -232,7 +233,8 @@ class RoomMindOverrideClimate(CoordinatorEntity, ClimateEntity):
 
         room = self._room() or {}
         hass = self.coordinator.hass
-        acs = get_ac_eids(room.get("devices", []))
+        # A held AC is not started, so it needs no admission. The choice is still saved.
+        acs = [eid for eid in get_ac_eids(room.get("devices", [])) if not is_held(eid)]
         if not acs:
             return
         store = hass.data[DOMAIN]["store"]
@@ -697,8 +699,8 @@ class RoomMindClimate(RoomMindOverrideClimate):
             raw_target = celsius_to_ha_temp(hass, heat)
             for entity_id in trvs:
                 target = quantize_temperature_for_entity(hass, entity_id, raw_target, fallback_step=0.5)
-                await hass.services.async_call(
-                    "climate",
+                await async_climate_call(
+                    hass,
                     "set_temperature",
                     {"entity_id": entity_id, "temperature": target},
                     blocking=True,
@@ -708,8 +710,8 @@ class RoomMindClimate(RoomMindOverrideClimate):
                 modes = state.attributes.get("hvac_modes", []) if state else []
                 if resolve_hvac_mode("heat", modes) is not None:
                     target = quantize_temperature_for_entity(hass, entity_id, raw_target, fallback_step=1.0)
-                    await hass.services.async_call(
-                        "climate",
+                    await async_climate_call(
+                        hass,
                         "set_temperature",
                         {"entity_id": entity_id, "temperature": target},
                         blocking=True,
@@ -720,8 +722,8 @@ class RoomMindClimate(RoomMindOverrideClimate):
             raw_target = celsius_to_ha_temp(hass, cool)
             for entity_id in acs:
                 target = quantize_temperature_for_entity(hass, entity_id, raw_target, fallback_step=1.0)
-                await hass.services.async_call(
-                    "climate",
+                await async_climate_call(
+                    hass,
                     "set_temperature",
                     {"entity_id": entity_id, "temperature": target},
                     blocking=True,
@@ -819,15 +821,15 @@ class RoomMindClimate(RoomMindOverrideClimate):
                 modes = state.attributes.get("hvac_modes", []) if state else []
                 resolved = resolve_hvac_mode("heat", modes)
                 if resolved is not None:
-                    await hass.services.async_call(
-                        "climate",
+                    await async_climate_call(
+                        hass,
                         "set_hvac_mode",
                         {"entity_id": entity_id, "hvac_mode": resolved},
                         blocking=True,
                     )
                     trv_target = quantize_temperature_for_entity(hass, entity_id, ha_heat, fallback_step=0.5)
-                    await hass.services.async_call(
-                        "climate",
+                    await async_climate_call(
+                        hass,
                         "set_temperature",
                         {"entity_id": entity_id, "temperature": trv_target},
                         blocking=True,
@@ -845,8 +847,8 @@ class RoomMindClimate(RoomMindOverrideClimate):
             resolved = resolve_hvac_mode(mode, supported)
             if resolved is None:
                 continue
-            await hass.services.async_call(
-                "climate",
+            await async_climate_call(
+                hass,
                 "set_hvac_mode",
                 {"entity_id": entity_id, "hvac_mode": resolved},
                 blocking=True,
@@ -867,8 +869,9 @@ class RoomMindClimate(RoomMindOverrideClimate):
                     data["temperature"] = quantize_temperature_for_entity(
                         hass, entity_id, celsius_to_ha_temp(hass, target), fallback_step=1.0
                     )
-                await hass.services.async_call("climate", "set_temperature", data, blocking=True)
-            compressor.update_member(entity_id, mode in ("heat", "cool", "dry"))
+                await async_climate_call(hass, "set_temperature", data, blocking=True)
+            if not is_held(entity_id):  # the gate blocked the commands above
+                compressor.update_member(entity_id, mode in ("heat", "cool", "dry"))
 
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         if fan_mode not in self._capabilities().fan_modes:
@@ -965,8 +968,8 @@ class RoomMindClimate(RoomMindOverrideClimate):
                     continue
                 if state.attributes.get(service_key) == value:
                     continue
-                await self.coordinator.hass.services.async_call(
-                    "climate", service, {"entity_id": entity_id, service_key: value}, blocking=True
+                await async_climate_call(
+                    self.coordinator.hass, service, {"entity_id": entity_id, service_key: value}, blocking=True
                 )
 
     async def _set_ac_option(self, key: str, service: str, service_key: str, value: str) -> None:
@@ -982,6 +985,6 @@ class RoomMindClimate(RoomMindOverrideClimate):
                 state = self.coordinator.hass.states.get(entity_id)
                 if state is not None and state.attributes.get(service_key) == value:
                     continue
-                await self.coordinator.hass.services.async_call(
-                    "climate", service, {"entity_id": entity_id, service_key: value}, blocking=True
+                await async_climate_call(
+                    self.coordinator.hass, service, {"entity_id": entity_id, service_key: value}, blocking=True
                 )

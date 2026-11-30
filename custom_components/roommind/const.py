@@ -291,6 +291,10 @@ DEFAULT_COMPRESSOR_MIN_OFF_MINUTES = 5
 # Direct valve control (#413): TRVs whose valve opening RoomMind sets through number entities
 VALVE_DWELL_SECONDS = 600  # Minimum time a valve position stays before a small correction moves the motor again
 VALVE_DEADBAND_PCT = 5  # Smaller position changes are not sent
+HOLD_STOP_TIMEOUT_SECONDS = 10  # Time limit of one command that turns off a held device
+HOLD_STOP_RETRY_SECONDS = 20  # Minimum time between those commands
+HOLD_STOP_MAX_ATTEMPTS = 3  # Afterwards the device is reported instead of commanded
+
 COMPRESSOR_STATE_SETTLE_SECONDS = (
     120  # An "off" reading this soon after our own start is state lag, not a manual switch-off
 )

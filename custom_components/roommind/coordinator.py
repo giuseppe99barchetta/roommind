@@ -7,6 +7,7 @@ import logging
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
+from dataclasses import dataclass
 from datetime import timedelta
 from functools import partial
 from typing import Any
@@ -15,6 +16,7 @@ from homeassistant.components.persistent_notification import async_create as asy
 from homeassistant.components.persistent_notification import async_dismiss as async_dismiss_notification
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
@@ -41,6 +43,9 @@ from .const import (
     HEATING_SYSTEM_RADIATOR,
     HISTORY_ROTATE_CYCLES,
     HISTORY_WRITE_CYCLES,
+    HOLD_STOP_MAX_ATTEMPTS,
+    HOLD_STOP_RETRY_SECONDS,
+    HOLD_STOP_TIMEOUT_SECONDS,
     MAX_PREDICTION_DELTA,
     MAX_SENSOR_STALENESS,
     MAX_TARGET_TEMP,
@@ -103,6 +108,7 @@ from .managers.compressor_group_manager import (
 )
 from .managers.cover_orchestrator import CoverOrchestrator, CoverResult
 from .managers.dehumidifier_manager import DehumidifierManager
+from .managers.device_hold_manager import DeviceHoldManager
 from .managers.ekf_training_manager import EkfTrainingManager
 from .managers.energy_manager import EnergyManager
 from .managers.head_offset_tracker import HeadOffsetTracker
@@ -127,6 +133,7 @@ from .managers.weather_manager import WeatherManager
 from .managers.window_impact_manager import WindowImpactManager
 from .managers.window_manager import WindowManager
 from .utils.area_utils import REST_SHUTDOWN_EXPIRED, REST_SWITCHED_OFF, has_area, rooms_with_area
+from .utils.climate_commands import async_climate_call, is_held
 from .utils.comfort_insights import active_profile, calculate_comfort_score
 from .utils.device_utils import (
     ac_is_in_mode,
@@ -292,6 +299,15 @@ def _match_room_entity(parts: str, rooms: dict) -> tuple[str, str] | None:
     return None
 
 
+@dataclass
+class _HoldStop:
+    """Progress of turning a held device off."""
+
+    state: str = "pending"  # pending, confirmed, waiting_min_run or stop_failed
+    attempts: int = 0
+    last_attempt: float | None = None
+
+
 class RoomMindCoordinator(DataUpdateCoordinator):
     """Central coordinator for RoomMind room data and state."""
 
@@ -366,6 +382,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._afterglow_reading = AfterglowReading()
         # Learns each AC's own-sensor offset from the room sensor (#461); applied only with the setting
         self._head_offsets = HeadOffsetTracker()
+        # External holds (load shedding); the stop progress per device is memory only
+        self._device_holds = DeviceHoldManager()
+        self._hold_stops: dict[str, _HoldStop] = {}
         # EKF training accumulation
         self._ekf_training = EkfTrainingManager(self._model_manager)
         # Cover/blind automatic control
@@ -482,6 +501,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 settings.get("dehumidifier_owned", [])
             )
             self._head_offsets.load_state(settings.get("ac_head_offsets", {}))
+            self._device_holds.load(settings.get("device_holds"), time.time())
+            for held_eid in self._device_holds.held_devices():
+                self._compressor_manager.assume_just_stopped(held_eid)
             # Merged, not replaced: a room deleted before the first cycle is already queued
             loaded = PendingShutdowns(settings.get("pending_shutdowns", {}))
             for _eid, entry in self._pending_shutdowns.open_entries():
@@ -489,6 +511,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     loaded.queue(area_id, [entry["device"]], entry["since"])
             self._pending_shutdowns = loaded
             self._model_loaded = True
+
+        # Before any other command of this cycle
+        await self._async_enforce_holds()
 
         # Initialize history store (once)
         if self._history_store is None:
@@ -861,6 +886,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             await store.async_save_settings({"valve_last_actuation": self._valve_manager.get_actuation_data()})
             self._valve_manager.actuation_dirty = False
 
+        await self._async_expire_holds()
+
         self.rooms = room_states
         from .repairs import async_sync_room_issues
 
@@ -1130,6 +1157,170 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 # Also invalidate a coordinator snapshot taken while this
                 # command was waiting for or holding the room lock.
                 self._manual_command_generations[area_id] += 1
+
+    def _ac_area(self, entity_id: str) -> str | None:
+        """Room that has *entity_id* configured as an AC."""
+        for area_id, room in self.hass.data[DOMAIN]["store"].get_rooms().items():
+            if entity_id in get_ac_eids(room.get("devices", [])):
+                return str(area_id)
+        return None
+
+    async def async_suspend_device(
+        self,
+        entity_id: str,
+        source: str,
+        reason: str,
+        *,
+        min_duration: float,
+        expires_in: float,
+        urgent: bool,
+        allow_fallback: bool,
+    ) -> dict[str, Any]:
+        """Hold one AC off without touching the room's mode, targets or overrides."""
+        area_id = self._ac_area(entity_id)
+        if area_id is None:
+            raise ServiceValidationError(f"{entity_id} is not an air conditioner configured in RoomMind")
+        state = self.hass.states.get(entity_id)
+        modes = (state.attributes.get("hvac_modes") or []) if state is not None else []
+        if modes and "off" not in modes:
+            raise ServiceValidationError(f"{entity_id} has no off mode, so it cannot be suspended")
+
+        # Before anything is awaited: from here on no start can pass the gate. The
+        # room lock is not taken, a slow command in the room must not delay the stop.
+        created = self._device_holds.suspend(
+            entity_id,
+            source,
+            reason,
+            min_duration=min_duration,
+            expires_in=expires_in,
+            urgent=urgent,
+            allow_fallback=allow_fallback,
+            heat_source=self._heat_source_states.get(area_id),
+            now=time.time(),
+        )
+        stop = self._hold_stops.setdefault(entity_id, _HoldStop())
+        if stop.state != "confirmed" or (state is not None and state.state != "off"):
+            self._hold_stops[entity_id] = _HoldStop()  # a new request gets new attempts
+        persisted, _ = await asyncio.gather(self._async_save_holds(), self._async_stop_held(entity_id, urgent=urgent))
+        await self.async_request_refresh()
+        if not persisted:
+            raise HomeAssistantError(
+                f"{entity_id} is suspended, but this could not be saved and will be lost at a restart"
+            )
+        return {
+            "entity_id": entity_id,
+            "status": "created" if created else "renewed",
+            "stop_state": self._hold_stops[entity_id].state if entity_id in self._hold_stops else "pending",
+            "persisted": True,
+            "holds": self.describe_holds(entity_id),
+        }
+
+    async def async_resume_device(self, entity_id: str, source: str, reason: str) -> dict[str, Any]:
+        """Remove one hold and let the next cycle decide. Never starts the device."""
+        before = self._device_holds.snapshot()
+        status = self._device_holds.release(entity_id, source, reason, time.time())
+        if status != "not_found" and not await self._async_save_holds():
+            await self._async_undo_release(before)
+            raise HomeAssistantError(f"The release of {entity_id} could not be saved, so it stays suspended")
+        await self.async_request_refresh()
+        pending = [
+            hold.min_until
+            for hold in self._device_holds.holds(entity_id)
+            if (hold.source, hold.reason) == (source, reason) and hold.release_requested
+        ]
+        return {
+            "entity_id": entity_id,
+            "status": status,
+            "pending_until": dt_util.utc_from_timestamp(pending[0]).isoformat() if pending else None,
+            "holds": self.describe_holds(entity_id),
+        }
+
+    def describe_holds(self, entity_id: str) -> list[dict[str, Any]]:
+        """Holds on a device for responses and entities. Fixed times only, so they are cheap to record."""
+        return [
+            {
+                "source": hold.source,
+                "reason": hold.reason,
+                "since": dt_util.utc_from_timestamp(hold.created_at).isoformat(),
+                "min_until": dt_util.utc_from_timestamp(hold.min_until).isoformat(),
+                "expires_at": dt_util.utc_from_timestamp(hold.expires_at).isoformat(),
+                "urgent": hold.urgent,
+                "allow_fallback": hold.allow_fallback,
+                "release_requested": hold.release_requested,
+            }
+            for hold in self._device_holds.holds(entity_id)
+        ]
+
+    async def _async_save_holds(self) -> bool:
+        try:
+            await self.hass.data[DOMAIN]["store"].async_save_settings({"device_holds": self._device_holds.dump()})
+        except Exception:
+            _LOGGER.exception("Saving the device holds failed")
+            return False
+        return True
+
+    async def _async_undo_release(self, before: dict) -> None:
+        """Keep devices on hold when their release could not be saved."""
+        self._device_holds.restore(before)
+        # The store already took over the released state in memory: give it the restored one.
+        await self._async_save_holds()
+
+    async def _async_expire_holds(self) -> None:
+        """End due holds after a full cycle, so the next one evaluates the device from scratch."""
+        if self._in_startup_grace_period():
+            return  # States are still arriving after a restart
+        before = self._device_holds.snapshot()
+        rooms = self.hass.data[DOMAIN]["store"].get_rooms()
+        known = {eid for room in rooms.values() for eid in get_ac_eids(room.get("devices", []))}
+        changed = self._device_holds.expire(time.time())
+        changed = self._device_holds.prune(known) or changed
+        if changed and not await self._async_save_holds():
+            await self._async_undo_release(before)
+
+    async def _async_enforce_holds(self) -> None:
+        """Turn off held devices that run, whether or not RoomMind controls their room."""
+        held = self._device_holds.held_devices()
+        for eid in set(self._hold_stops) - held:
+            del self._hold_stops[eid]
+        for eid in sorted(held):
+            room_state = self.rooms.get(self._ac_area(eid) or "", {})
+            await self._async_stop_held(
+                eid,
+                # The compressor's minimum run never outranks an open window or a forced off.
+                urgent=any(hold.urgent for hold in self._device_holds.holds(eid))
+                or bool(room_state.get("window_open") or room_state.get("force_off")),
+            )
+
+    async def _async_stop_held(self, entity_id: str, *, urgent: bool) -> None:
+        """Turn one held device off, with a time limit and a few spaced attempts."""
+        stop = self._hold_stops.setdefault(entity_id, _HoldStop())
+        state = self.hass.states.get(entity_id)
+        if state is None or state.state in ("unavailable", "unknown"):
+            stop.state = "pending"
+            return
+        if state.state != "off":
+            if not urgent and self._compressor_manager.check_must_stay_active(entity_id):
+                stop.state = "waiting_min_run"
+                return
+            now = time.monotonic()
+            if stop.last_attempt is not None and now - stop.last_attempt < HOLD_STOP_RETRY_SECONDS:
+                return
+            if stop.attempts >= HOLD_STOP_MAX_ATTEMPTS:
+                # Somebody or something keeps it on. Report it instead of fighting forever.
+                stop.state = "stop_failed"
+                return
+            stop.state = "pending"
+            stop.attempts += 1
+            stop.last_attempt = now
+            try:
+                async with asyncio.timeout(HOLD_STOP_TIMEOUT_SECONDS):
+                    await async_turn_off_climate(self.hass, entity_id, area_id="device_hold")
+            except TimeoutError:
+                _LOGGER.warning("Turning off held device '%s' timed out", entity_id)
+            state = self.hass.states.get(entity_id)
+        if state is not None and state.state == "off":
+            stop.state = "confirmed"
+            self._compressor_manager.update_member(entity_id, False)
 
     async def _async_process_room(
         self,
@@ -1961,7 +2152,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     already_running = False
                     for ac_eid in get_ac_eids(room.get("devices", [])):
                         ac_state = self.hass.states.get(ac_eid)
-                        if ac_state is None or "dry" not in (ac_state.attributes.get("hvac_modes") or []):
+                        if (
+                            ac_state is None
+                            or is_held(ac_eid)
+                            or "dry" not in (ac_state.attributes.get("hvac_modes") or [])
+                        ):
                             continue
                         is_running = ac_state.state not in ("off", "unknown", "unavailable", "fan_only")
                         already_running = already_running or is_running
@@ -1983,13 +2178,14 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                             ac_state = self.hass.states.get(ac_eid)
                             original_ac_mode = ac_state.state if ac_state is not None else None
                             if original_ac_mode != "dry":
-                                await self.hass.services.async_call(
-                                    "climate",
+                                if not await async_climate_call(
+                                    self.hass,
                                     "set_hvac_mode",
                                     {"entity_id": ac_eid, "hvac_mode": "dry"},
                                     blocking=True,
                                     context=make_roommind_context(),
-                                )
+                                ):
+                                    continue
                                 if original_ac_mode not in (None, "unknown", "unavailable"):
                                     self._mold_dry_original_modes.setdefault(area_id, {}).setdefault(
                                         ac_eid, (original_ac_mode, requested_hvac_mode)
@@ -1997,13 +2193,14 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                             mold_aux_activated.add(ac_eid)
                 elif mold_dry_restores:
                     for ac_eid, restore_mode in mold_dry_restores.items():
-                        await self.hass.services.async_call(
-                            "climate",
+                        if not await async_climate_call(
+                            self.hass,
                             "set_hvac_mode",
                             {"entity_id": ac_eid, "hvac_mode": restore_mode},
                             blocking=True,
                             context=make_roommind_context(),
-                        )
+                        ):
+                            continue
                         self._mold_dry_original_modes[area_id].pop(ac_eid, None)
                     if not self._mold_dry_original_modes.get(area_id):
                         self._mold_dry_original_modes.pop(area_id, None)
@@ -2022,8 +2219,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                         restore_already_running = False
                         for ac_eid in get_ac_eids(room.get("devices", [])):
                             ac_state = self.hass.states.get(ac_eid)
-                            if ac_state is None or mold_restore_mode not in (
-                                ac_state.attributes.get("hvac_modes") or []
+                            if (
+                                ac_state is None
+                                or is_held(ac_eid)
+                                or mold_restore_mode not in (ac_state.attributes.get("hvac_modes") or [])
                             ):
                                 continue
                             is_running = ac_state.state not in ("off", "unknown", "unavailable", "fan_only")
@@ -2047,13 +2246,14 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                             )
                         if budget_ok:
                             for ac_eid in restore_candidates:
-                                await self.hass.services.async_call(
-                                    "climate",
+                                if not await async_climate_call(
+                                    self.hass,
                                     "set_hvac_mode",
                                     {"entity_id": ac_eid, "hvac_mode": mold_restore_mode},
                                     blocking=True,
                                     context=make_roommind_context(),
-                                )
+                                ):
+                                    continue
                                 restored = True
                                 if mold_restore_mode == "dry":
                                     mold_aux_activated.add(ac_eid)
@@ -2062,7 +2262,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 elif comfort_dry_requested:
                     for ac_eid in get_ac_eids(room.get("devices", [])):
                         ac_state = self.hass.states.get(ac_eid)
-                        if ac_state is None or "dry" not in (ac_state.attributes.get("hvac_modes") or []):
+                        if (
+                            ac_state is None
+                            or is_held(ac_eid)
+                            or "dry" not in (ac_state.attributes.get("hvac_modes") or [])
+                        ):
                             continue
                         if ac_state.state == "off" and not self._compressor_manager.check_can_activate(ac_eid):
                             continue
@@ -2076,13 +2280,14 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                             continue
                         # Avoid repeating an already-applied comfort DRY mode.
                         if ac_state.state != "dry":
-                            await self.hass.services.async_call(
-                                "climate",
+                            if not await async_climate_call(
+                                self.hass,
                                 "set_hvac_mode",
                                 {"entity_id": ac_eid, "hvac_mode": "dry"},
                                 blocking=True,
                                 context=make_roommind_context(),
-                            )
+                            ):
+                                continue
                         self._humidity_dry_started.setdefault(area_id, time.monotonic())
                 elif requested_hvac_mode in ("dry", "fan_only"):
                     # Persisted auxiliary state is preservation-only; it must not
@@ -2103,7 +2308,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     continue
                 if eid in cycling_eids:
                     continue
-                if eid in device_forced_off:
+                if is_held(eid):
+                    # It may still be finishing its minimum run: count what it really does.
+                    self._compressor_manager.update_member(eid, is_compressor_active(self.hass.states.get(eid)))
+                elif eid in device_forced_off:
                     self._compressor_manager.update_member(eid, False)
                 elif eid in compressor_forced_on:
                     # Verify device is actually running before tracking as active.
@@ -2762,14 +2970,14 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             state = self.hass.states.get(entity_id)
             if state is None or desired not in (state.attributes.get("fan_modes") or []):
                 continue
-            await self.hass.services.async_call(
-                "climate",
+            if await async_climate_call(
+                self.hass,
                 "set_fan_mode",
                 {"entity_id": entity_id, "fan_mode": desired},
                 blocking=True,
                 context=make_roommind_context(),
-            )
-            applied = True
+            ):
+                applied = True
         if applied:
             self._night_fan_modes[area_id] = desired
 
@@ -2836,8 +3044,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 continue
             self._swing_attempts[attempt_key] = (now, desired)
             try:
-                await self.hass.services.async_call(
-                    "climate",
+                await async_climate_call(
+                    self.hass,
                     "set_swing_mode",
                     {"entity_id": eid, "swing_mode": desired},
                     blocking=True,
@@ -2962,8 +3170,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     continue
             self._adaptive_fan_attempts[key] = (now, desired, policy)
             try:
-                await self.hass.services.async_call(
-                    "climate",
+                await async_climate_call(
+                    self.hass,
                     "set_fan_mode",
                     {"entity_id": entity_id, "fan_mode": desired},
                     blocking=True,
@@ -4717,7 +4925,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 continue
             for dev in room.get("devices", []):
                 eid = dev.get("entity_id", "")
-                if eid not in member_set:
+                if eid not in member_set or is_held(eid):
                     continue
                 zone_state = self.hass.states.get(eid)
                 if zone_state and "fan_only" in (zone_state.attributes.get("hvac_modes") or []):
@@ -4728,6 +4936,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
         if not wake_eid:
             for eid in group.members:
+                if is_held(eid):
+                    continue
                 zone_state = self.hass.states.get(eid)
                 if zone_state and "fan_only" in (zone_state.attributes.get("hvac_modes") or []):
                     wake_eid = eid
@@ -4741,13 +4951,14 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             return None
 
         try:
-            await self.hass.services.async_call(
-                "climate",
+            if not await async_climate_call(
+                self.hass,
                 "set_hvac_mode",
                 {"entity_id": wake_eid, "hvac_mode": "fan_only"},
                 blocking=True,
                 context=make_roommind_context(),
-            )
+            ):
+                return None
             _LOGGER.debug(
                 "Master '%s' (group '%s'): pre-activated zone '%s' (fan_only)",
                 group.master_entity,
@@ -4868,8 +5079,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
                     # Send climate command
                     try:
-                        await self.hass.services.async_call(
-                            "climate",
+                        await async_climate_call(
+                            self.hass,
                             "set_hvac_mode",
                             {
                                 "entity_id": group.master_entity,

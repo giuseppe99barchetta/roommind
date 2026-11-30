@@ -8,6 +8,7 @@ from homeassistant.components.climate import ClimateEntityFeature
 from homeassistant.core import HomeAssistant
 
 from ..const import make_roommind_context
+from ..utils.climate_commands import async_climate_call
 from ..utils.device_utils import get_ac_eids, get_trv_eids
 
 _INVERTED_ULTRA_FAN_MODES = {"ultra_high": "quiet", "ultra_low": "turbo"}
@@ -143,8 +144,8 @@ async def async_apply_ac_auxiliary_mode(
         if state is not None and not supported & feature:
             continue
         if room.get(key) and (state is None or state.attributes.get(attribute) != room[key]):
-            await hass.services.async_call(
-                "climate",
+            await async_climate_call(
+                hass,
                 service,
                 {"entity_id": entity_id, attribute: room[key]},
                 blocking=True,

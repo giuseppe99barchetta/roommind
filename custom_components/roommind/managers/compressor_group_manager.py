@@ -151,6 +151,15 @@ class CompressorGroupManager:
             state.compressor_off_since = monotonic()
             state.compressor_on_since = None
 
+    def assume_just_stopped(self, entity_id: str) -> None:
+        """Start the minimum off time when the real stop is unknown (after a restart)."""
+        group_id = self._entity_to_group.get(entity_id)
+        if group_id is None:
+            return
+        state = self._states[group_id]
+        if not state.active_members and state.compressor_off_since is None:
+            state.compressor_off_since = monotonic()
+
     def recently_started(self, entity_id: str, within_seconds: float) -> bool:
         """True if this member was marked active less than *within_seconds* ago.
 

@@ -37,6 +37,7 @@ from ..const import (
     is_override_active,
     make_roommind_context,
 )
+from ..utils.climate_commands import async_climate_call, is_held
 from ..utils.device_utils import (
     DEFAULT_IDLE_SETBACK_OFFSET,
     IDLE_ACTION_FAN_ONLY,
@@ -247,14 +248,14 @@ async def _send_idle_setpoint(
             _setpoint_override_warned.add(entity_id)
 
     try:
-        await hass.services.async_call(
-            "climate",
+        if await async_climate_call(
+            hass,
             "set_temperature",
             {"entity_id": entity_id, "temperature": setpoint},
             blocking=True,
             context=make_roommind_context(),
-        )
-        _last_commands[entity_id] = _cache_entry("set_temperature", {"temperature": setpoint})
+        ):
+            _last_commands[entity_id] = _cache_entry("set_temperature", {"temperature": setpoint})
     except Exception:
         _LOGGER.warning(
             "Area '%s': climate.set_temperature(%.1f) failed on '%s'",
@@ -321,14 +322,14 @@ async def async_turn_off_climate(
             await _send_idle_setpoint(hass, entity_id, state, effective_setpoint, area_id=area_id)
 
         try:
-            await hass.services.async_call(
-                "climate",
+            if await async_climate_call(
+                hass,
                 "set_hvac_mode",
                 {"entity_id": entity_id, "hvac_mode": "off"},
                 blocking=True,
                 context=make_roommind_context(),
-            )
-            _last_commands[entity_id] = _cache_entry("set_hvac_mode", {"hvac_mode": "off"})
+            ):
+                _last_commands[entity_id] = _cache_entry("set_hvac_mode", {"hvac_mode": "off"})
         except Exception:
             _LOGGER.warning(
                 "Area '%s': climate.set_hvac_mode(off) failed on '%s'",
@@ -407,14 +408,14 @@ async def async_turn_off_climate(
         fallback_temp,
     )
     try:
-        await hass.services.async_call(
-            "climate",
+        if await async_climate_call(
+            hass,
             "set_temperature",
             svc_data,
             blocking=True,
             context=make_roommind_context(),
-        )
-        _last_commands[entity_id] = _cache_entry("set_temperature", svc_data)
+        ):
+            _last_commands[entity_id] = _cache_entry("set_temperature", svc_data)
     except Exception:
         _LOGGER.warning(
             "Area '%s': climate.set_temperature(%s) fallback failed on '%s'",
@@ -572,14 +573,14 @@ async def async_idle_device(
             ha_t,
         )
         try:
-            await hass.services.async_call(
-                "climate",
+            if await async_climate_call(
+                hass,
                 "set_temperature",
                 {"entity_id": entity_id, "temperature": ha_t},
                 blocking=True,
                 context=make_roommind_context(),
-            )
-            _last_commands[entity_id] = _cache_entry("set_temperature", {"temperature": ha_t})
+            ):
+                _last_commands[entity_id] = _cache_entry("set_temperature", {"temperature": ha_t})
         except Exception:
             _LOGGER.warning(
                 "Area '%s': climate.set_temperature(%.1f) failed on '%s'",
@@ -622,14 +623,14 @@ async def async_idle_device(
                 return
 
     try:
-        await hass.services.async_call(
-            "climate",
+        if await async_climate_call(
+            hass,
             "set_hvac_mode",
             {"entity_id": entity_id, "hvac_mode": "fan_only"},
             blocking=True,
             context=make_roommind_context(),
-        )
-        _last_commands[entity_id] = _cache_entry("set_hvac_mode", {"hvac_mode": "fan_only"})
+        ):
+            _last_commands[entity_id] = _cache_entry("set_hvac_mode", {"hvac_mode": "fan_only"})
     except Exception:
         _LOGGER.warning(
             "Area '%s': climate.set_hvac_mode(fan_only) failed on '%s'",
@@ -643,8 +644,8 @@ async def async_idle_device(
         fan_modes: list[str] = (state.attributes.get("fan_modes") or []) if state else []
         if idle_fan_mode in fan_modes:
             try:
-                await hass.services.async_call(
-                    "climate",
+                await async_climate_call(
+                    hass,
                     "set_fan_mode",
                     {"entity_id": entity_id, "fan_mode": idle_fan_mode},
                     blocking=True,
@@ -2284,6 +2285,10 @@ class MPCController:
             )
             return True
 
+        if eid and is_held(eid):
+            self.commanded_on.discard(eid)
+            return False
+
         # Resolve hvac_mode to a supported mode (handles auto-only devices)
         if service == "set_hvac_mode" and state:
             hvac_modes = state.attributes.get("hvac_modes") or []
@@ -2496,13 +2501,17 @@ class MPCController:
             return True
 
         try:
-            await self.hass.services.async_call(
-                "climate",
+            sent = await async_climate_call(
+                self.hass,
                 service,
                 data,
                 blocking=True,
                 context=make_roommind_context(),
             )
+            if not sent:
+                if eid:
+                    self.commanded_on.discard(eid)
+                return False
             if eid:
                 _last_commands[eid] = _cache_entry(service, data)
                 if deadband is not None and service == "set_temperature" and _carries_setpoint(data):

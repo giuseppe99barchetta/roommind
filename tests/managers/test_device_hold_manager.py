@@ -170,14 +170,27 @@ def test_prune_forgets_removed_devices():
     assert not is_held(OTHER)
 
 
-def test_replace_restores_a_previous_state():
+def test_undoing_a_release_never_drops_a_newer_hold():
     manager = DeviceHoldManager()
     suspend(manager)
     before = manager.snapshot()
     release(manager)
-    manager.replace(before)
-    assert is_held(AC)
+    suspend(manager, source="solar", now=T0 + 601)
+    manager.restore(before)
+    assert {h.source for h in manager.holds(AC)} == {"ha", "solar"}
+
+
+def test_undoing_a_pending_release_respects_a_renewal():
+    manager = DeviceHoldManager()
+    suspend(manager)
+    before = manager.snapshot()
+    release(manager, now=T0 + 60)
+    manager.restore(before)
     assert manager.holds(AC)[0].release_requested is False
+    before = manager.snapshot()
+    suspend(manager, now=T0 + 90, expires_in=7200.0)
+    manager.restore(before)
+    assert manager.holds(AC)[0].expires_at == T0 + 90 + 7200
 
 
 @pytest.mark.asyncio
