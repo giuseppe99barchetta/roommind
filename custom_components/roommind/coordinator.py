@@ -351,6 +351,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._adaptive_fan_trend = HeatingTrend()
         self._adaptive_fan_attempts: dict[tuple[str, str], tuple[float, str, str]] = {}
         self._adaptive_fan_manual_until: dict[str, float] = {}
+        self._swing_manual_until: dict[str, float] = {}
+        self._swing_attempts: dict[tuple[str, str], tuple[float, str]] = {}
         # Residual heat tracking (heating → idle transition)
         self._residual_tracker = ResidualHeatTracker()
         # Learns each radiator room's afterglow; control reads it only with the room's switch
@@ -1934,6 +1936,16 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     blocked=window_open or force_off or presence_away or mold_prevention_effective,
                     excluded_eids=cycling_eids | budget_blocked_acs | preserve_dry_acs | compressor_forced_off,
                 )
+                await self._async_apply_swing_policy(
+                    area_id,
+                    room,
+                    mode,
+                    night_progress > 0,
+                    demand=power_fraction,
+                    heating_acs=heating_acs,
+                    blocked=window_open or force_off or presence_away or mold_prevention_effective,
+                    excluded_eids=cycling_eids | budget_blocked_acs | preserve_dry_acs | compressor_forced_off,
+                )
                 if mold_prevention_effective and mold_prevention_strategy == "dry" and not window_open:
                     # Unlike a persisted user DRY mode, prevention is an explicit
                     # automatic activation request. Respect compressor min-off and
@@ -2751,6 +2763,79 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             applied = True
         if applied:
             self._night_fan_modes[area_id] = desired
+
+    def hold_swing_policy(self, area_id: str) -> None:
+        """Give an explicit RoomMind swing selection precedence for two hours."""
+        self._swing_manual_until[area_id] = time.monotonic() + MANUAL_HOLD_SECONDS
+
+    async def _async_apply_swing_policy(
+        self,
+        area_id: str,
+        room: dict,
+        mode: str,
+        night_active: bool,
+        *,
+        demand: float,
+        heating_acs: set[str],
+        blocked: bool,
+        excluded_eids: set[str],
+    ) -> None:
+        """Reconcile opt-in louver settings only during actual thermal operation."""
+        now = time.monotonic()
+        if (
+            blocked
+            or demand <= 0
+            or mode not in (MODE_HEATING, MODE_COOLING)
+            or now < self._swing_manual_until.get(area_id, 0)
+        ):
+            return
+        key = "heating_swing_mode" if mode == MODE_HEATING else "cooling_swing_mode"
+        devices = [
+            d
+            for d in room.get("devices", [])
+            if is_ac_type(d) and (d.get(key) or (night_active and d.get("night_swing_mode")))
+        ]
+        if not devices:
+            return
+        _, _, powers = self._energy_manager.read_power_breakdown(room)
+        for device in devices:
+            eid = device["entity_id"]
+            if eid in excluded_eids or (mode == MODE_HEATING and eid not in heating_acs):
+                continue
+            state = self.hass.states.get(eid)
+            physical_mode = "heat" if mode == MODE_HEATING else "cool"
+            if state is None or state.state != physical_mode:
+                continue
+            action = state.attributes.get("hvac_action")
+            if action is not None and action != ("heating" if mode == MODE_HEATING else "cooling"):
+                continue
+            # Hisense reports no hvac_action: use available power feedback to avoid
+            # fighting the firmware when the compressor is idle or defrosting.
+            if action is None and (
+                (eid in powers and powers[eid] < HEAD_OFFSET_RUNNING_W)
+                or (device.get("power_sensor_entity_id") and eid not in powers)
+            ):
+                continue
+            desired = (device.get("night_swing_mode") if night_active else None) or device.get(key)
+            if not desired or desired not in (state.attributes.get("swing_modes") or []):
+                continue
+            if state.attributes.get("swing_mode") == desired:
+                continue
+            attempt_key = (area_id, eid)
+            previous = self._swing_attempts.get(attempt_key)
+            if previous and now - previous[0] < MIN_CHANGE_SECONDS:
+                continue
+            self._swing_attempts[attempt_key] = (now, desired)
+            try:
+                await self.hass.services.async_call(
+                    "climate",
+                    "set_swing_mode",
+                    {"entity_id": eid, "swing_mode": desired},
+                    blocking=True,
+                    context=make_roommind_context(),
+                )
+            except Exception:
+                _LOGGER.warning("Swing policy command failed for %s", eid, exc_info=True)
 
     def hold_adaptive_fan(self, area_id: str) -> None:
         """An explicit RoomMind fan-speed selection pauses the adaptive policy."""
@@ -4304,6 +4389,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self.recent_temps.forget(area_id)
         self._adaptive_fan_trend.reset(area_id)
         self._adaptive_fan_manual_until.pop(area_id, None)
+        self._swing_manual_until.pop(area_id, None)
+        self._swing_attempts = {key: value for key, value in self._swing_attempts.items() if key[0] != area_id}
         self._adaptive_fan_attempts = {
             key: value for key, value in self._adaptive_fan_attempts.items() if key[0] != area_id
         }

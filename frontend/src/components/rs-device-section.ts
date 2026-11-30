@@ -593,7 +593,8 @@ export class RsDeviceSection extends LitElement {
         ${hasSensor ? nothing : html`<p class="note">${localize("devices.managed_note", l)}</p>`}
       </div>
 
-      ${hasSensor ? this._renderControlGroup(device) : nothing} ${this._renderIdleGroup(device)}
+      ${hasSensor ? this._renderControlGroup(device) : nothing} ${this._renderSwingGroup(device)}
+      ${this._renderIdleGroup(device)}
       ${isTrv && (showValve || this.valveProtectionEnabled)
         ? this._renderValveGroup(device)
         : nothing}
@@ -633,6 +634,34 @@ export class RsDeviceSection extends LitElement {
               )}
           ></rs-list-row>`
         : nothing}
+    </div>`;
+  }
+
+  private _renderSwingGroup(device: DeviceConfig) {
+    if (device.type !== "ac") return nothing;
+    const l = this.hass.language;
+    const modes = (this.hass.states[device.entity_id]?.attributes?.swing_modes ?? []) as string[];
+    if (!modes.length) return nothing;
+    const fields = ["heating_swing_mode", "cooling_swing_mode", "night_swing_mode"] as const;
+    return html`<div class="group">
+      <h4 class="group-title">
+        ${localize("devices.swing_policy", l)}
+        <rs-info-icon .text=${localize("devices.swing_policy_info", l)}></rs-info-icon>
+      </h4>
+      ${fields.map((key) =>
+        this._choice(
+          localize(`devices.${key}`, l),
+          [
+            { value: "", label: localize("devices.swing_keep", l) },
+            ...modes.map((mode) => ({ value: mode, label: mode })),
+          ],
+          device[key] ?? "",
+          (value) =>
+            this._fireDeviceChanged(
+              this.devices.map((d) => (d.entity_id === device.entity_id ? { ...d, [key]: value } : d)),
+            ),
+        ),
+      )}
     </div>`;
   }
 

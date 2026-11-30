@@ -886,6 +886,11 @@ class RoomMindClimate(RoomMindOverrideClimate):
     async def async_set_swing_mode(self, swing_mode: str) -> None:
         if swing_mode not in self._capabilities().swing_modes:
             raise ValueError(f"Unsupported swing mode: {swing_mode}")
+        if any(
+            is_ac_type(d) and any(d.get(k) for k in ("heating_swing_mode", "cooling_swing_mode", "night_swing_mode"))
+            for d in (self._room() or {}).get("devices", [])
+        ):
+            self.coordinator.hold_swing_policy(self._area_id)
         await self._set_ac_option("room_swing_mode", "set_swing_mode", "swing_mode", swing_mode)
         await self.coordinator.async_request_refresh()
 
