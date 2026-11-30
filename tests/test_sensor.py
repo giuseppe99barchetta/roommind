@@ -226,12 +226,14 @@ def test_ac_efficiency_sensor_exposes_diagnostic_context():
                 "ac_efficiency_outdoor_delta_c": 6.0,
                 "ac_efficiency_target_delta_c": 2.0,
                 "ac_efficiency_samples": 14,
+                "ac_efficiency_evidence": "sufficient",
             }
         }
     )
     attrs = RoomMindACEfficiencySensor(coordinator, "room_a").extra_state_attributes
     assert attrs["reason"] == "same_power_low_response"
     assert attrs["learning_samples"] == 14
+    assert attrs["ac_efficiency_evidence"] == "sufficient"
 
 
 def test_ac_efficiency_sensor_uses_live_status():

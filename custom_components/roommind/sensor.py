@@ -398,6 +398,7 @@ class RoomMindACEfficiencySensor(_RoomMindBaseSensor):
             "outdoor_delta_c": room.get("ac_efficiency_outdoor_delta_c"),
             "target_delta_c": room.get("ac_efficiency_target_delta_c"),
             "learning_samples": room.get("ac_efficiency_samples", 0),
+            "ac_efficiency_evidence": room.get("ac_efficiency_evidence"),
         }
 
 

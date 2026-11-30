@@ -12,6 +12,7 @@ from homeassistant.util import dt as dt_util
 
 from ..utils.device_utils import is_ac_type
 from ..utils.sensor_utils import power_to_watts
+from ..utils.temp_utils import ha_temp_to_celsius
 
 _MIN_ACTIVE_POWER_W = 10.0
 _MIN_SAMPLES_FOR_PREDICTION = 6
@@ -22,6 +23,18 @@ _BUDGET_PEAK_MARGIN = 1.30
 _BUDGET_MIN_LEARNED_W = 250.0
 _BUDGET_MIN_OBSERVATION_SECONDS = 300.0
 _POWER_SENSOR_MAX_AGE_SECONDS = 600.0
+# Thermal response is measured between room-sensor reports, never between
+# coordinator cycles. At least three reports no more than 15 minutes apart also
+# bound every window to 30 minutes.
+_THERMAL_WINDOW_MIN_SECONDS = 900.0
+_THERMAL_WINDOW_MIN_REPORTS = 3
+_THERMAL_REPORT_MAX_GAP_SECONDS = 900.0
+_THERMAL_CYCLE_MAX_GAP_SECONDS = 300.0
+_THERMAL_REPORT_MAX_FUTURE_SECONDS = 60.0
+_THERMAL_MIN_BASELINE_WINDOWS = 12
+_THERMAL_LOW_WINDOWS_FOR_ISSUE = 2
+# ponytail: assumes 0.1 C sensors; coarser ones need their own measured resolution.
+_THERMAL_SENSOR_RESOLUTION_C = 0.1
 
 
 @dataclass
@@ -86,6 +99,37 @@ class _RateStats:
 
 
 @dataclass
+class _ThermalWindow:
+    """Current observation window and the verdict of the last completed one."""
+
+    reset_ts: float
+    cycle_ts: float
+    context: tuple[str, float | None]
+    anchor_ts: float | None = None
+    anchor_temp: float = 0.0
+    report_ts: float = 0.0
+    reports: int = 0
+    cycles: int = 0
+    covered: bool = True
+    power_sum: float = 0.0
+    expected_sum: float = 0.0
+    outdoor_sum: float = 0.0
+    outdoor_cycles: int = 0
+    rate: float | None = None
+    low_windows: int = 0
+    sufficient: bool = False
+
+    def start(self, timestamp: float, temperature: float) -> None:
+        """Anchor a new window on a report, keeping the last verdict."""
+        self.anchor_ts = self.report_ts = timestamp
+        self.anchor_temp = temperature
+        self.reports = 1
+        self.cycles = self.outdoor_cycles = 0
+        self.covered = True
+        self.power_sum = self.expected_sum = self.outdoor_sum = 0.0
+
+
+@dataclass
 class _RoomEnergyState:
     models: dict[str, _LinearStats] = field(default_factory=dict)
     device_models: dict[str, dict[str, _LinearStats]] = field(default_factory=dict)
@@ -95,9 +139,7 @@ class _RoomEnergyState:
     energy_today_kwh: float = 0.0
     bootstrapped: bool = False
     rate_models: dict[str, _RateStats] = field(default_factory=dict)
-    last_temp: float | None = None
-    last_temp_ts: float | None = None
-    last_temp_mode: str = "idle"
+    thermal: _ThermalWindow | None = None
 
 
 class EnergyManager:
@@ -335,6 +377,116 @@ class EnergyManager:
         state.day_key = today.isoformat()
         state.bootstrapped = True
 
+    def _read_room_report(self, room: dict) -> tuple[float, float] | None:
+        """Return the external room sensor's (timestamp, Celsius) from one state.
+
+        A new timestamp proves a new write to Home Assistant, not a new physical
+        measurement: a cloud integration can republish an old value.
+        """
+        # A climate entity's state is never numeric, so its head sensor is excluded.
+        entity_id = str(room.get("temperature_sensor") or "")
+        state = self.hass.states.get(entity_id)
+        if state is None:
+            return None
+        value = self._safe_float(state.state)
+        reported = getattr(state, "last_reported", None) or getattr(state, "last_updated", None)
+        if value is None or not isinstance(reported, datetime):
+            return None
+        return reported.timestamp(), ha_temp_to_celsius(self.hass, value, entity_id=entity_id)
+
+    def _update_thermal_window(
+        self,
+        state: _RoomEnergyState,
+        room: dict,
+        room_state: dict,
+        *,
+        mode: str,
+        active: bool,
+        target: float | None,
+        power_w: float,
+        expected_w: float | None,
+        outdoor_delta: float | None,
+        now: float,
+    ) -> _ThermalWindow:
+        """Measure the room's thermal response (diagnostics only, never control).
+
+        *expected_w* is None when power is not measured for every AC. Any
+        contaminated cycle drops the window and its verdict, not the baseline.
+        """
+        context = (mode, target)
+        window = state.thermal
+        report = self._read_room_report(room)
+        defrosting = any(
+            (ac := self.hass.states.get(dev.get("entity_id", ""))) is not None
+            and ac.attributes.get("hvac_action") in ("defrost", "defrosting")
+            for dev in room.get("devices", [])
+            if is_ac_type(dev)
+        )
+        if (
+            window is None
+            or report is None
+            or not active
+            or mode not in ("heating", "cooling")
+            or defrosting
+            or window.context != context
+            or room_state.get("window_open")
+            or room_state.get("window_recovery_progress", 1) < 1
+            or not 0 <= now - window.cycle_ts <= _THERMAL_CYCLE_MAX_GAP_SECONDS
+            or not -_THERMAL_REPORT_MAX_FUTURE_SECONDS <= now - report[0] <= _THERMAL_REPORT_MAX_GAP_SECONDS
+            or (
+                window.anchor_ts is not None
+                and not 0 <= report[0] - window.report_ts <= _THERMAL_REPORT_MAX_GAP_SECONDS
+            )
+        ):
+            state.thermal = _ThermalWindow(reset_ts=now, cycle_ts=now, context=context)
+            return state.thermal
+
+        window.cycle_ts = now
+        timestamp, temperature = report
+        if window.anchor_ts is None:
+            if timestamp > window.reset_ts:
+                window.start(timestamp, temperature)
+            return window
+
+        window.cycles += 1
+        window.covered = window.covered and expected_w is not None
+        window.power_sum += power_w
+        window.expected_sum += expected_w or 0.0
+        if outdoor_delta is not None:
+            window.outdoor_sum += outdoor_delta
+            window.outdoor_cycles += 1
+        if timestamp == window.report_ts:
+            return window
+        window.report_ts = timestamp
+        window.reports += 1
+        duration = timestamp - window.anchor_ts
+        if duration < _THERMAL_WINDOW_MIN_SECONDS or window.reports < _THERMAL_WINDOW_MIN_REPORTS:
+            return window
+
+        hours = duration / 3600.0
+        change = temperature - window.anchor_temp
+        rate = (change if mode == "heating" else -change) / hours
+        power = window.power_sum / window.cycles
+        expected = window.expected_sum / window.cycles
+        outdoor = window.outdoor_sum / window.outdoor_cycles if window.outdoor_cycles else None
+        usable = window.covered and expected > 0 and power >= max(_MIN_ACTIVE_POWER_W, expected * 0.8)
+        baseline = state.rate_models.setdefault(mode, _RateStats())
+        window.rate = rate
+        window.sufficient = (
+            usable
+            and baseline.n >= _THERMAL_MIN_BASELINE_WINDOWS
+            and baseline.mean > 0
+            and (outdoor is None or abs(outdoor - baseline.mean_outdoor_delta) <= 4.0)
+        )
+        low = window.sufficient and rate + _THERMAL_SENSOR_RESOLUTION_C / hours < baseline.mean * 0.5
+        window.low_windows = window.low_windows + 1 if low else 0
+        # Judge against the earlier baseline, then learn once per window. Flat and
+        # negative responses count too, or the baseline drifts optimistic.
+        if usable:
+            baseline.add(rate, outdoor or 0.0)
+        window.start(timestamp, temperature)
+        return window
+
     def update_room(
         self,
         area_id: str,
@@ -372,26 +524,6 @@ class EnergyManager:
         outdoor_delta = abs(room_temp - outdoor_temp) if room_temp is not None and outdoor_temp is not None else None
         target_delta = abs(room_temp - target) if room_temp is not None and target is not None else None
         features = self._features(room_temp, target, outdoor_temp, humidity)
-        rate: float | None = None
-        if (
-            room_temp is not None
-            and state.last_temp is not None
-            and state.last_temp_ts is not None
-            and mode == state.last_temp_mode
-            and mode in ("heating", "cooling")
-        ):
-            hours = min(max(now_ts - state.last_temp_ts, 0.0), 300.0) / 3600.0
-            if hours > 0:
-                rate = (
-                    (room_temp - state.last_temp) / hours
-                    if mode == "heating"
-                    else (state.last_temp - room_temp) / hours
-                )
-                if rate > 0 and power_w >= _MIN_ACTIVE_POWER_W:
-                    state.rate_models.setdefault(mode, _RateStats()).add(rate, outdoor_delta or 0.0)
-        state.last_temp = room_temp
-        state.last_temp_ts = now_ts
-        state.last_temp_mode = mode
         if power_w >= _MIN_ACTIVE_POWER_W and can_learn_ac and configured == len(device_power):
             state.models.setdefault(mode, _LinearStats()).add(features, power_w, now_ts)
         if can_learn_ac:
@@ -413,20 +545,21 @@ class EnergyManager:
                 "samples": budget_samples,
             }
         confidence = self.prediction_confidence(prediction, samples)
+        metered = configured == len(device_power) == sum(map(is_ac_type, room.get("devices", [])))
+        thermal = self._update_thermal_window(
+            state,
+            room,
+            room_state,
+            mode=mode,
+            active=can_learn_ac,
+            target=target,
+            power_w=power_w,
+            expected_w=prediction if metered else None,
+            outdoor_delta=outdoor_delta,
+            now=now_ts,
+        )
         rate_model = state.rate_models.get(mode)
-        expected_power = prediction or 0.0
-        comparable_outdoor = outdoor_delta is None or (
-            rate_model is not None and abs(outdoor_delta - rate_model.mean_outdoor_delta) <= 4.0
-        )
-        inefficient = bool(
-            rate is not None
-            and rate_model is not None
-            and rate_model.n >= 12
-            and expected_power > 0
-            and power_w >= expected_power * 0.8
-            and rate < rate_model.mean * 0.5
-            and comparable_outdoor
-        )
+        inefficient = thermal.low_windows >= _THERMAL_LOW_WINDOWS_FOR_ISSUE
 
         return {
             "ac_power_w": round(power_w, 1) if configured else None,
@@ -440,8 +573,10 @@ class EnergyManager:
             "energy_learning_samples": samples,
             "power_budget_estimates": budget_estimates,
             "energy_prediction_confidence": confidence,
-            "ac_thermal_rate_c_per_h": round(rate, 2) if rate is not None else None,
+            "ac_thermal_rate_c_per_h": round(thermal.rate, 2) if thermal.rate is not None else None,
             "ac_efficiency_status": "possible_issue" if inefficient else "normal",
+            # "normal" also means "no verdict": this tells the two apart.
+            "ac_efficiency_evidence": "sufficient" if thermal.sufficient else "insufficient",
             "ac_efficiency_samples": rate_model.n if rate_model else 0,
             "ac_efficiency_reason": "same_power_low_response" if inefficient else None,
             "ac_efficiency_outdoor_delta_c": round(outdoor_delta, 1) if outdoor_delta is not None else None,
