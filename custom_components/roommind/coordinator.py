@@ -121,7 +121,6 @@ from .managers.room_climate import (
     async_apply_ac_auxiliary_mode,
     fan_mode_from_physical,
     fan_mode_to_physical,
-    room_fan_modes,
 )
 from .managers.valve_manager import ValveManager
 from .managers.weather_manager import WeatherManager
@@ -2924,17 +2923,16 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 continue
             if entity_id in eligible and temperature is not None and target is not None:
                 policy = "adaptive"
-                raw_speeds = tuple(speeds)
-                logical_speeds = list(room_fan_modes(raw_speeds))
-                logical = choose_heating_fan_mode(
-                    logical_speeds,
+                # Use the device's own names. The real ultra_low/ultra_high speeds
+                # are not confirmed, so adaptive and capped choices skip them.
+                desired = choose_heating_fan_mode(
+                    speeds,
                     temperature=temperature,
                     target=target,
                     demand=demand,
                     rise_per_hour=rate,
-                    previous=fan_mode_from_physical(raw_speeds, physical) if physical else None,
+                    previous=physical,
                 )
-                desired = fan_mode_to_physical(raw_speeds, logical) if logical else None
             else:
                 policy = "night" if night_active else "profile" if profile else "normal"
                 desired = (
@@ -2946,10 +2944,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     desired = fan_mode_to_physical(tuple(speeds), desired)
             maximum = opted_in[entity_id].get("max_fan_mode")
             if maximum:
-                raw_speeds = tuple(speeds)
-                logical = fan_mode_from_physical(raw_speeds, desired) if desired else None
-                limited = limit_fan_mode(list(room_fan_modes(raw_speeds)), logical, maximum)
-                desired = fan_mode_to_physical(raw_speeds, limited) if limited else None
+                logical = fan_mode_from_physical(tuple(speeds), desired) if desired else None
+                desired = limit_fan_mode(speeds, logical, maximum)
             if not desired or desired not in speeds or desired == physical:
                 continue
             # Night/profile transitions take precedence, while all adaptive
