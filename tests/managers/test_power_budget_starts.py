@@ -531,3 +531,22 @@ def test_a_small_unexplained_rest_is_not_reserved(heating):
     heating.cycle(both, after=601, watts=1900)
     heating.cycle({"studio": 1400}, after=60, watts=900)  # 300 W more than sala explains
     assert reserved(heating) == 0
+
+
+def test_restarting_a_paused_compressor_is_checked_although_its_ac_is_on(house):
+    house.cycle({"camera": 1300}, watts=3000)
+    assert house.budget.request_heat_pump("camera", 1300, True)  # On already: nothing to check
+    assert not house.budget.request_heat_pump("camera", 1300, True, restart=True)
+    assert house.budget.denial("camera") == "insufficient_power"
+    house.cycle({"camera": 1300}, watts=1000)
+    assert house.budget.request_heat_pump("camera", 1300, True, restart=True)
+    house.budget.start("camera")
+    house.cycle({"camera": 1300})
+    assert not house.budget.request_heat_pump("sala", 2000, False)
+
+
+def test_a_restart_needs_no_check_without_a_budget(monkeypatch):
+    house = House(monkeypatch, power_budget_enabled=False)
+    house.cycle({"camera": 1300}, watts=9000)
+    assert house.budget.request_heat_pump("camera", 1300, True, restart=True)
+    assert house.budget.status().reserved_watts == 0

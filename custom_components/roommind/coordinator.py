@@ -3654,9 +3654,22 @@ class RoomMindCoordinator(DataUpdateCoordinator):
     def _update_head_offset_recovery(
         self, room: dict, heating_acs: set[str], room_temp: float | None, target: float | None
     ) -> None:
-        """Detect thermostat stalls without changing HVAC mode or power-budget decisions."""
+        """Detect thermostat stalls without changing the HVAC mode. Far-gap steps need the power budget."""
         _, _, powers = self._energy_manager.read_power_breakdown(room) if heating_acs else (0.0, 0, {})
         direct = get_direct_setpoint_eids(room.get("devices", []))
+        report = self._energy_manager.read_room_report(room) if heating_acs else None
+        room_age = max(0.0, time.time() - report[0]) if report is not None else None
+
+        def admit_restart() -> bool:
+            """Reserve the power of a compressor that the next setpoint may restart."""
+            area_id = room["area_id"]
+            nominal_w = float(room.get("heat_pump_power_watts", 0) or 0)
+            watts = self._energy_manager.budget_power_w(area_id, "heating", nominal_w)
+            granted = self._power_budget_manager.request_heat_pump(area_id, watts, True, restart=True)
+            if granted:
+                self._power_budget_manager.start(area_id)
+            return granted
+
         for eid in get_ac_eids(room.get("devices", [])):
             state = self.hass.states.get(eid)
             eligible = eid in heating_acs and eid not in direct and state is not None and state.state == "heat"
@@ -3681,6 +3694,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 head_temp=head_temp,
                 head_setpoint=head_setpoint,
                 now=time.monotonic(),
+                room_age=room_age,
+                admit=admit_restart,
             )
 
     def _observe_head_offsets(self, room: dict, room_temp: float | None, room_mode: str) -> None:

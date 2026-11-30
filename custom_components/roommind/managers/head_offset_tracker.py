@@ -15,6 +15,8 @@ with the airflow.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
+from dataclasses import dataclass
 
 from ..const import (
     HEAD_OFFSET_ALPHA,
@@ -34,6 +36,31 @@ _HEAT_PROVISIONAL_MAX_K = 2.5
 _HEAT_RECOVERY_DWELL_S = 300
 _HEAT_RECOVERY_MAX_DELTA_K = 8.0
 _HEAT_RECOVERY_MAX_OFFSET_K = 6.0
+# Above _HEAT_RECOVERY_MAX_DELTA_K, 6 K can leave the setpoint at or below the
+# head reading. The AC's own restart threshold is unknown, so the offset rises
+# in steps until the compressor restarts or the setpoint passes the head
+# reading, and the room must respond.
+_FAR_MAX_DELTA_K = 12.0
+_FAR_MAX_OFFSET_K = 10.0
+_FAR_STEP_K = 2.0
+_FAR_MARGIN_K = 1.0  # The setpoint may pass the head reading by this much
+_FAR_DWELL_S = 600  # Two 5-minute cloud power updates
+# ponytail: fixed limits based on one home, where a 1 kW AC warmed the room 0.1 K per
+# 10-minute report. Derive them from the room's thermal model if slower rooms need it.
+_FAR_RESPONSE_K = 0.2
+_FAR_RESPONSE_S = 1800
+_FAR_JUDGE_S = 900  # A report this late in the response time shows that the room did not warm
+_FAR_PAUSE_S = 3600
+
+
+@dataclass
+class _FarRecovery:
+    """Supervision of a recovery that has been above the normal gap."""
+
+    temp: float  # Room temperature that has to rise
+    since: float
+    peak: float  # Highest offset that got its own response time
+    setpoint: float | None = None  # Before the last step, which must raise it
 
 
 class HeadOffsetTracker:
@@ -48,6 +75,8 @@ class HeadOffsetTracker:
         self._applied: dict[tuple[str, str], float] = {}
         self._recovery_since: dict[str, float] = {}
         self._recovery: dict[str, float] = {}
+        self._far: dict[str, _FarRecovery] = {}
+        self._far_paused_until: dict[str, float] = {}
         # {entity_id: (reason, head - room gap)} of the last recovery that ended, diagnostics only
         self._recovery_end: dict[str, tuple[str, float | None]] = {}
         self.dirty = False
@@ -120,12 +149,17 @@ class HeadOffsetTracker:
         head_temp: float | None,
         head_setpoint: float | None,
         now: float,
+        room_age: float | None = None,
+        admit: Callable[[], bool] = lambda: True,
     ) -> None:
         """Temporarily compensate a confirmed thermostat stall; never train on it.
 
         The coordinator only supplies eligible, already-on proportional ACs
         selected by its normal heat-source and safety gates. Hold the recovery
         during a resumed run to avoid causing another compressor stop.
+
+        *room_age* is the age in seconds of the last room sensor report. A
+        recovery above the normal gap needs it, and asks *admit* before each step.
         """
         if (
             not eligible
@@ -135,18 +169,36 @@ class HeadOffsetTracker:
             or head_setpoint is None
             or not all(math.isfinite(v) for v in (room_temp, target, head_temp, head_setpoint))
             or target - room_temp < 0.5
-            or not 0 <= head_temp - room_temp <= _HEAT_RECOVERY_MAX_DELTA_K
+            or not 0 <= round(head_temp - room_temp, 2) <= _FAR_MAX_DELTA_K
         ):
-            self._recovery_since.pop(entity_id, None)
-            if self._recovery.pop(entity_id, None) is not None:
-                self._recovery_end[entity_id] = self._describe_recovery_end(
-                    eligible, room_temp, target, head_temp, head_setpoint
-                )
+            self._end_recovery(
+                entity_id, *self._describe_recovery_end(eligible, room_temp, target, head_temp, head_setpoint)
+            )
+            return
+        gap = round(head_temp - room_temp, 2)
+        is_far = gap > _HEAT_RECOVERY_MAX_DELTA_K
+        if is_far and (room_age is None or now < self._far_paused_until.get(entity_id, now)):
+            self._end_recovery(entity_id, "gap_over_limit", round(gap, 1))
+            return
+        if entity_id in self._recovery:
+            if is_far and entity_id not in self._far:
+                self._far[entity_id] = _FarRecovery(room_temp, now, self._recovery[entity_id])
+            elif not is_far:
+                self._recovery[entity_id] = min(self._recovery[entity_id], _HEAT_RECOVERY_MAX_OFFSET_K)
+        far = self._far.get(entity_id)
+        if far is not None and (reason := self._missing_response(far, room_temp, room_age, now)) is not None:
+            if reason == "no_room_response":
+                self._far_paused_until[entity_id] = now + _FAR_PAUSE_S
+            self._end_recovery(entity_id, reason, round(gap, 1))
             return
         if not idle or target - room_temp < 1.0 or head_temp < head_setpoint:
             self._recovery_since.pop(entity_id, None)
             return
         since = self._recovery_since.setdefault(entity_id, now)
+        if is_far:
+            if now - since >= _FAR_DWELL_S and room_age is not None and room_age <= _FAR_RESPONSE_S:
+                self._step_far_recovery(entity_id, room_temp, head_temp, head_setpoint, now, admit)
+            return
         if now - since >= _HEAT_RECOVERY_DWELL_S:
             # A confirmed stall may need more compensation than is safe to
             # learn permanently. Retain the temporary correction during the
@@ -156,6 +208,50 @@ class HeadOffsetTracker:
                 math.floor((head_temp - room_temp) / HEAD_OFFSET_GRID_K) * HEAD_OFFSET_GRID_K,
             )
             self._recovery[entity_id] = max(self._recovery.get(entity_id, 0.0), offset)
+
+    def _step_far_recovery(
+        self,
+        entity_id: str,
+        room_temp: float,
+        head_temp: float,
+        head_setpoint: float,
+        now: float,
+        admit: Callable[[], bool],
+    ) -> None:
+        """Raise the offset by one step, until the setpoint is just above the head reading."""
+        far = self._far.get(entity_id)
+        if far is not None and far.setpoint is not None and head_setpoint <= far.setpoint:
+            return  # The last step did not reach the AC: another one would not help
+        current = self.offset(entity_id, "heat")
+        needed = min(_FAR_STEP_K, head_temp + _FAR_MARGIN_K - head_setpoint)
+        offset = min(_FAR_MAX_OFFSET_K, current + math.ceil(needed / HEAD_OFFSET_GRID_K) * HEAD_OFFSET_GRID_K)
+        if offset <= current or not admit():
+            return
+        if far is None:
+            far = self._far[entity_id] = _FarRecovery(room_temp, now, offset)
+        elif offset >= far.peak + _FAR_MARGIN_K:  # Smaller differences are only rounding
+            far.temp, far.since, far.peak = room_temp, now, offset
+        far.setpoint = head_setpoint
+        self._recovery[entity_id] = offset
+        self._recovery_since.pop(entity_id, None)  # The next step needs a new confirmation
+
+    @staticmethod
+    def _missing_response(far: _FarRecovery, room_temp: float, room_age: float | None, now: float) -> str | None:
+        """Why the recovery must end, or None while the room responds or still has time."""
+        if round(room_temp - far.temp, 2) >= _FAR_RESPONSE_K:
+            far.temp, far.since = room_temp, now
+            return None
+        if now - far.since < _FAR_RESPONSE_S:
+            return None
+        # A silent sensor says nothing about the room, so it is not a failed attempt
+        judged = room_age is not None and now - room_age - far.since >= _FAR_JUDGE_S
+        return "no_room_response" if judged else "room_sensor_silent"
+
+    def _end_recovery(self, entity_id: str, reason: str, gap: float | None) -> None:
+        self._recovery_since.pop(entity_id, None)
+        self._far.pop(entity_id, None)
+        if self._recovery.pop(entity_id, None) is not None:
+            self._recovery_end[entity_id] = (reason, gap)
 
     @staticmethod
     def _describe_recovery_end(
@@ -207,7 +303,7 @@ class HeadOffsetTracker:
             del self._state_since[eid]
         for key in [key for key in self._applied if key[0] not in known_eids]:
             del self._applied[key]
-        for mapping in (self._recovery_since, self._recovery):
+        for mapping in (self._recovery_since, self._recovery, self._far, self._far_paused_until):
             for eid in set(mapping) - known_eids:
                 del mapping[eid]
         for eid in set(self._recovery_end) - known_eids:
@@ -225,6 +321,8 @@ class HeadOffsetTracker:
         self._applied = {}
         self._recovery = {}
         self._recovery_since = {}
+        self._far = {}
+        self._far_paused_until = {}
         self._recovery_end = {}
         for eid, dirs in (data or {}).items():
             if not isinstance(dirs, dict):

@@ -377,7 +377,7 @@ class EnergyManager:
         state.day_key = today.isoformat()
         state.bootstrapped = True
 
-    def _read_room_report(self, room: dict) -> tuple[float, float] | None:
+    def read_room_report(self, room: dict) -> tuple[float, float] | None:
         """Return the external room sensor's (timestamp, Celsius) from one state.
 
         A new timestamp proves a new write to Home Assistant, not a new physical
@@ -415,7 +415,7 @@ class EnergyManager:
         """
         context = (mode, target)
         window = state.thermal
-        report = self._read_room_report(room)
+        report = self.read_room_report(room)
         defrosting = any(
             (ac := self.hass.states.get(dev.get("entity_id", ""))) is not None
             and ac.attributes.get("hvac_action") in ("defrost", "defrosting")

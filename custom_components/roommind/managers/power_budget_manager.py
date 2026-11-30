@@ -321,10 +321,13 @@ class PowerBudgetManager:
             self._meter_changed = changed if isinstance(changed, datetime) else None
             self._reading_is_new = True
 
-    def request_heat_pump(self, load: str, watts: float, already_running: bool) -> bool:
-        """Grant a requested start, without charging it twice."""
+    def request_heat_pump(self, load: str, watts: float, already_running: bool, *, restart: bool = False) -> bool:
+        """Grant a requested start, without charging it twice.
+
+        *restart*: the AC is on, but its paused compressor is about to start, so check it anyway.
+        """
         self._denied.pop(load, None)
-        if not self._enabled or already_running or load in self._already_running:
+        if not self._enabled or (not restart and (already_running or load in self._already_running)):
             return True
         watts = max(0.0, watts)
         reason: str | None = None

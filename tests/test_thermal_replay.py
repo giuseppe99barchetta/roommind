@@ -1,4 +1,4 @@
-"""Open-loop replay of two anonymised heating episodes recorded in November 2026.
+"""Open-loop replay of anonymised heating episodes recorded in November 2026.
 
 Times are seconds from the start of each excerpt. The recorder keeps only value
 changes, so identical sensor reports between them are missing and none were
@@ -124,3 +124,31 @@ def test_room_b_earlier_recovery_survives_the_gap_that_ended_it_in_1_14_4():
     )
     snapshot = tracker.recovery_snapshot(AC)
     assert (snapshot["state"], snapshot["offset_k"], snapshot["last_end_reason"]) == ("active", 4.5, None)
+
+
+def test_room_c_far_stall_takes_one_step_before_the_recording_ends():
+    """Room C started with a warm head. Home Assistant restarted 646 s later.
+
+    Head, room and setpoint were recorded. The power sensor kept publishing 0 W.
+    The eligible and idle flags, the report age and the learned offset are
+    annotations. The setpoint stays as recorded, so the AC's reaction to the
+    step is unknown. After the recording, the head fell to 25 C and the power
+    reading later rose to 1140 W without any recovery. This sequence therefore
+    does not show that a recovery was needed.
+    """
+    tracker = HeadOffsetTracker()
+    tracker.load_state({AC: {"heat": [2.5, 20]}})
+    for now in range(0, 646, 30):
+        tracker.update_heating_recovery(
+            AC,
+            eligible=True,
+            idle=True,
+            room_temp=18.0,
+            target=20.0,
+            head_temp=29.0 if now < 219 else 27.0,
+            head_setpoint=24.0,
+            now=now,
+            room_age=now % 600,
+        )
+        assert tracker.offset(AC, "heat") == (2.5 if now < 600 else 4.5)
+    assert tracker.recovery_snapshot(AC)["state"] == "active"

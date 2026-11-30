@@ -185,3 +185,56 @@ async def test_rooms_without_an_ac_publish_no_recovery(hass, mock_config_entry):
     hass.states.get = make_mock_states_get(temp="18.0")
     data = await _create_coordinator(hass, mock_config_entry)._async_update_data()
     assert "heating_recovery" not in data["rooms"][SAMPLE_ROOM["area_id"]]
+
+
+class _FarRoom:
+    """A room at 18 C with its AC on at 24 C, stopped, and its own sensor at 27 C."""
+
+    def __init__(self, hass, mock_config_entry, *, report_age=0.0, budget_watts=None):
+        self.now = 1_800_000_000.0
+        self.report_age = report_age
+        self.states = {
+            AC: _st("heat", current_temperature=27.0, temperature=24.0),
+            POWER: _st("0"),
+            SAMPLE_ROOM["temperature_sensor"]: _st("18.0"),
+        }
+        self.coordinator, self.room = _coord(hass, mock_config_entry, self.states)
+        self.room["heat_pump_power_watts"] = 1300
+        self.coordinator._head_offsets.load_state({AC: {"heat": [2.5, 20]}})
+        self.budget = self.coordinator._power_budget_manager
+        if budget_watts is not None:
+            self.budget._enabled = True
+            self.budget._available = budget_watts
+            self.budget._already_running = {self.room["area_id"]}
+
+    def run(self, seconds):
+        with patch(f"{COORD}.time") as clock:
+            for _ in range(int(seconds / 30) + 1):
+                self.now += 30
+                clock.time.return_value = clock.monotonic.return_value = self.now
+                self.states[SAMPLE_ROOM["temperature_sensor"]].last_reported = datetime.fromtimestamp(
+                    self.now - self.report_age, UTC
+                )
+                self.coordinator._update_head_offset_recovery(self.room, {AC}, 18.0, 20.0)
+        return self.coordinator._head_offsets.offset(AC, "heat")
+
+
+def test_a_far_stall_recovers_through_the_coordinator(hass, mock_config_entry):
+    assert _FarRoom(hass, mock_config_entry).run(600) == 4.5
+
+
+def test_a_far_stall_waits_for_a_recent_room_report(hass, mock_config_entry):
+    assert _FarRoom(hass, mock_config_entry, report_age=1801).run(900) == 2.5
+    room = _FarRoom(hass, mock_config_entry)
+    room.room["temperature_sensor"] = ""
+    assert room.run(900) == 2.5
+
+
+def test_a_far_step_must_fit_the_power_budget_and_is_reserved(hass, mock_config_entry):
+    blocked = _FarRoom(hass, mock_config_entry, budget_watts=1299)
+    assert blocked.run(900) == 2.5
+    assert blocked.budget.denial(blocked.room["area_id"]) == "insufficient_power"
+    room = _FarRoom(hass, mock_config_entry, budget_watts=1300)
+    assert room.run(600) == 4.5
+    room.budget.end_cycle()
+    assert room.budget.status().reserved_watts == 1300

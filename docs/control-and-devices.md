@@ -205,6 +205,30 @@ Thermal response is measured between reports from the external room sensor. Each
 | `ac_efficiency_evidence` | `sufficient` when the last window could be compared with at least 12 earlier ones. Otherwise `insufficient`. |
 | `heating_recovery` | For each AC: `state` (`inactive`, `confirming` or `active`), `offset_k`, and the reason and temperature gap when the last recovery ended. |
 
+### Heating Recovery
+
+If an AC stops because its own sensor is warmer than its setpoint while the room is still at least 1°C too cold, RoomMind can raise the setpoint for a while. This needs the `AC sensor offset` setting, an external room sensor, and either `hvac_action` or an AC power sensor. The temporary offset is never learned.
+
+- **Gap up to 8°C between the two sensors:** after 5 minutes, the offset follows the gap, up to 6°C.
+- **Gap above 8°C and up to 12°C:**
+  - The stall must last 10 minutes, and the room sensor must have reported in the last 30 minutes.
+  - The offset then rises by up to 2°C, and each further step needs another 10 minutes. It stops once the setpoint is about 1°C above the AC's sensor, and never exceeds 10°C in total.
+  - If the last step did not raise the AC's setpoint, there are no more steps.
+  - With the power budget on, each step must fit the available power, and that power is reserved like an AC start.
+- **Gap above 12°C:** there is no recovery.
+
+Once a recovery has gone above 8°C, the room must warm by 0.2°C within 30 minutes. Each such rise, and each step of at least 1°C beyond the offset that last got its own response time, gives it another 30 minutes. If the gap returns to 8°C or less, the offset is limited to 6°C again, but the check continues until the recovery ends.
+
+| `last_end_reason` | Meaning |
+| --- | --- |
+| `near_target` | The room is within 0.5°C of its target. |
+| `no_room_response` | The room sensor reported, but the room did not warm enough. Recovery above 8°C pauses for one hour; recovery up to 8°C is still allowed. |
+| `room_sensor_silent` | There were too few room reports to judge. There is no pause, but another step needs a recent report. |
+| `gap_over_limit` | The gap went above 12°C, or above 8°C during a pause or without a usable report time. |
+| `head_below_room`, `invalid_reading`, `ineligible` | The AC's sensor reads below the room, a reading is missing or invalid, or another RoomMind rule excludes the AC. |
+
+A report proves that Home Assistant received a value, not that it was measured again. Pauses and recoveries are lost on restart.
+
 The state stays `normal` when there is not enough evidence, so check `ac_efficiency_evidence` before reading it as a healthy AC. `possible_issue` needs two low windows in a row at comparable power. Low power alone never causes it.
 
 Limits:
