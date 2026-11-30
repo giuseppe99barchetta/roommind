@@ -389,7 +389,7 @@ class RoomMindACEfficiencySensor(_RoomMindBaseSensor):
         super().__init__(coordinator, area_id, "ac_efficiency", "AC Efficiency")
 
     @property
-    def extra_state_attributes(self) -> dict[str, float | int | str | None]:
+    def extra_state_attributes(self) -> dict[str, Any]:
         """Expose the comparable operating conditions behind the diagnosis."""
         room = self.coordinator.data.get("rooms", {}).get(self._area_id, {})
         return {
@@ -399,6 +399,7 @@ class RoomMindACEfficiencySensor(_RoomMindBaseSensor):
             "target_delta_c": room.get("ac_efficiency_target_delta_c"),
             "learning_samples": room.get("ac_efficiency_samples", 0),
             "ac_efficiency_evidence": room.get("ac_efficiency_evidence"),
+            "heating_recovery": room.get("heating_recovery"),
         }
 
 

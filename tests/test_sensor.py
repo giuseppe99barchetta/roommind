@@ -227,6 +227,7 @@ def test_ac_efficiency_sensor_exposes_diagnostic_context():
                 "ac_efficiency_target_delta_c": 2.0,
                 "ac_efficiency_samples": 14,
                 "ac_efficiency_evidence": "sufficient",
+                "heating_recovery": {"climate.ac": {"state": "active", "offset_k": 4.5}},
             }
         }
     )
@@ -234,6 +235,7 @@ def test_ac_efficiency_sensor_exposes_diagnostic_context():
     assert attrs["reason"] == "same_power_low_response"
     assert attrs["learning_samples"] == 14
     assert attrs["ac_efficiency_evidence"] == "sufficient"
+    assert attrs["heating_recovery"] == {"climate.ac": {"state": "active", "offset_k": 4.5}}
 
 
 def test_ac_efficiency_sensor_uses_live_status():

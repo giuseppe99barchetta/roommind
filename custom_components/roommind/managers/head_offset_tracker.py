@@ -48,6 +48,8 @@ class HeadOffsetTracker:
         self._applied: dict[tuple[str, str], float] = {}
         self._recovery_since: dict[str, float] = {}
         self._recovery: dict[str, float] = {}
+        # {entity_id: (reason, head - room gap)} of the last recovery that ended, diagnostics only
+        self._recovery_end: dict[str, tuple[str, float | None]] = {}
         self.dirty = False
 
     def observe(
@@ -136,7 +138,10 @@ class HeadOffsetTracker:
             or not 0 <= head_temp - room_temp <= _HEAT_RECOVERY_MAX_DELTA_K
         ):
             self._recovery_since.pop(entity_id, None)
-            self._recovery.pop(entity_id, None)
+            if self._recovery.pop(entity_id, None) is not None:
+                self._recovery_end[entity_id] = self._describe_recovery_end(
+                    eligible, room_temp, target, head_temp, head_setpoint
+                )
             return
         if not idle or target - room_temp < 1.0 or head_temp < head_setpoint:
             self._recovery_since.pop(entity_id, None)
@@ -152,6 +157,47 @@ class HeadOffsetTracker:
             )
             self._recovery[entity_id] = max(self._recovery.get(entity_id, 0.0), offset)
 
+    @staticmethod
+    def _describe_recovery_end(
+        eligible: bool,
+        room_temp: float | None,
+        target: float | None,
+        head_temp: float | None,
+        head_setpoint: float | None,
+    ) -> tuple[str, float | None]:
+        """Name the condition that ended a recovery, and the head gap when known.
+
+        "ineligible" covers every coordinator gate, so it is not a root cause.
+        """
+        gap = None
+        if room_temp is not None and head_temp is not None and math.isfinite(head_temp - room_temp):
+            gap = round(head_temp - room_temp, 1)
+        if not eligible:
+            return "ineligible", gap
+        if (
+            room_temp is None
+            or target is None
+            or head_temp is None
+            or head_setpoint is None
+            or not all(math.isfinite(v) for v in (room_temp, target, head_temp, head_setpoint))
+        ):
+            return "invalid_reading", gap
+        if target - room_temp < 0.5:
+            return "near_target", gap
+        return ("head_below_room" if head_temp < room_temp else "gap_over_limit"), gap
+
+    def recovery_snapshot(self, entity_id: str) -> dict[str, float | str | None]:
+        """Read-only view of the stall recovery.
+
+        "active" means an offset is held here. It does not prove that the AC
+        setpoint changed or that the compressor restarted. It has no elapsed
+        times, so it changes only on events and stays cheap to record.
+        """
+        offset = self._recovery.get(entity_id)
+        state = "active" if offset is not None else "confirming" if entity_id in self._recovery_since else "inactive"
+        reason, gap = self._recovery_end.get(entity_id, (None, None))
+        return {"state": state, "offset_k": offset or 0.0, "last_end_reason": reason, "last_end_gap_k": gap}
+
     def prune(self, known_eids: set[str]) -> None:
         """Drop offsets of devices that are no longer configured anywhere."""
         stale = [eid for eid in self._offsets if eid not in known_eids]
@@ -164,6 +210,8 @@ class HeadOffsetTracker:
         for mapping in (self._recovery_since, self._recovery):
             for eid in set(mapping) - known_eids:
                 del mapping[eid]
+        for eid in set(self._recovery_end) - known_eids:
+            del self._recovery_end[eid]
         if stale:
             self.dirty = True
 
@@ -177,6 +225,7 @@ class HeadOffsetTracker:
         self._applied = {}
         self._recovery = {}
         self._recovery_since = {}
+        self._recovery_end = {}
         for eid, dirs in (data or {}).items():
             if not isinstance(dirs, dict):
                 continue

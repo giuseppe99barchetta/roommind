@@ -151,3 +151,37 @@ async def test_learned_offsets_are_saved_and_pruned(hass, mock_config_entry):
     await coordinator._async_update_data()
     saved = [c.args[0] for c in store.async_save_settings.call_args_list if "ac_head_offsets" in c.args[0]]
     assert saved and set(saved[-1]["ac_head_offsets"]) == {AC}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("power_sensor", [POWER, ""])
+async def test_recovery_is_published_with_and_without_a_power_sensor(hass, mock_config_entry, power_sensor):
+    room = _room()
+    room["devices"] = [{**room["devices"][0], "power_sensor_entity_id": power_sensor}]
+    store = _make_store_mock(rooms={room["area_id"]: room}, settings={"climate_control_active": True})
+    hass.data = {"roommind": {"store": store}}
+    hass.services.async_call = AsyncMock()
+    hass.states.get = make_mock_states_get(temp="18.0")
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    data = await coordinator._async_update_data()
+    assert data["rooms"][room["area_id"]]["heating_recovery"] == {
+        AC: {"state": "inactive", "offset_k": 0.0, "last_end_reason": None, "last_end_gap_k": None}
+    }
+
+
+@pytest.mark.asyncio
+async def test_rooms_without_an_ac_publish_no_recovery(hass, mock_config_entry):
+    store = _make_store_mock(
+        rooms={
+            SAMPLE_ROOM["area_id"]: {
+                **SAMPLE_ROOM,
+                "acs": [],
+                "devices": [{"entity_id": "climate.trv", "type": "trv", "role": "auto"}],
+            }
+        }
+    )
+    hass.data = {"roommind": {"store": store}}
+    hass.services.async_call = AsyncMock()
+    hass.states.get = make_mock_states_get(temp="18.0")
+    data = await _create_coordinator(hass, mock_config_entry)._async_update_data()
+    assert "heating_recovery" not in data["rooms"][SAMPLE_ROOM["area_id"]]
