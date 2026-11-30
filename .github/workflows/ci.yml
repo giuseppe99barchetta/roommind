@@ -5,6 +5,8 @@ on:
     branches: [main, feature/native-hybrid-heating]
   pull_request:
     branches: [main]
+  # release.yml runs every job below on the exact commit it publishes.
+  workflow_call:
 
 jobs:
   test:
@@ -30,6 +32,8 @@ jobs:
         run: pytest tests/ -v --cov=custom_components/roommind --cov-report=term --cov-fail-under=90
 
       - name: Coverage badge
+        # A release run (manual) only verifies; it must not update the badge.
+        if: github.event_name != 'workflow_dispatch'
         uses: py-cov-action/python-coverage-comment-action@v3
         with:
           GITHUB_TOKEN: ${{ github.token }}
@@ -105,11 +109,15 @@ jobs:
         working-directory: frontend
         run: npm run build
 
-      - name: Verify packaged panel artifact
+      - name: Verify packaged frontend artifacts
+        working-directory: custom_components/roommind/frontend
         run: |
-          test -s custom_components/roommind/frontend/roommind-panel.js
-          git ls-files --error-unmatch custom_components/roommind/frontend/roommind-panel.js
-          git diff --exit-code -- custom_components/roommind/frontend/roommind-panel.js
+          test -s roommind-panel.js
+          test -s roommind-card.js
+          git ls-files --error-unmatch roommind-panel.js roommind-panel.js.gz roommind-card.js
+          git diff --exit-code -- roommind-panel.js roommind-card.js
+          # Compressed bytes depend on the zlib version, so compare the content.
+          git show HEAD:./roommind-panel.js.gz | gunzip | cmp - roommind-panel.js
 
   lint:
     name: Lint

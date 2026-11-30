@@ -1,35 +1,68 @@
 name: Release
 
+# Run by hand on main. It never formats, builds into, or commits to the repo:
+# it publishes the commit it was started on, after every CI job passes on it.
 on:
-  release:
-    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to publish, without "v". It must match manifest.json.
+        required: true
+        type: string
+      notes:
+        description: Release notes
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: roommind-release
+  cancel-in-progress: false
 
 jobs:
-  build-and-upload:
-    name: Build and upload release asset
+  verify:
+    name: Verify
+    if: github.ref == 'refs/heads/main'
+    # A called workflow cannot hold more permissions than its caller, and the
+    # CI test job declares these two.
+    permissions:
+      contents: write
+      pull-requests: write
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    name: Publish the verified commit
+    needs: verify
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+      NOTES: ${{ inputs.notes }}
     steps:
       - uses: actions/checkout@v7.0.1
-
-      - name: Set up Node
-        uses: actions/setup-node@v7.0.0
         with:
-          node-version: "20"
+          ref: ${{ github.sha }}
 
-      - name: Install frontend dependencies
-        working-directory: frontend
-        run: npm ci
+      - name: Check the version and that nothing is published yet
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(jq -r .version custom_components/roommind/manifest.json)" = "$VERSION"
+          # With an existing tag, gh would ignore --target and release that commit.
+          existing=$(git ls-remote --tags origin "refs/tags/v$VERSION")
+          if [ -n "$existing" ]; then
+            echo "::error::Tag v$VERSION already exists; refusing to replace it."
+            exit 1
+          fi
 
-      - name: Build frontend
-        working-directory: frontend
-        run: npm run build
+      - name: Package the committed files
+        run: |
+          git archive --format=zip --output=roommind.zip "${GITHUB_SHA}:custom_components/roommind"
+          sha256sum roommind.zip | tee roommind.zip.sha256
 
-      - name: Create release zip
-        run: cd custom_components/roommind && zip -r ../../roommind.zip . -x "__pycache__/*"
-
-      - name: Upload release asset
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" roommind.zip --clobber
+      - name: Publish
+        run: |
+          gh release create "v$VERSION" roommind.zip roommind.zip.sha256 \
+            --target "$GITHUB_SHA" --title "v$VERSION" --notes "$NOTES"
