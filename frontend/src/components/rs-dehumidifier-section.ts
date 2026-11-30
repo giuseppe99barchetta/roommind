@@ -569,6 +569,25 @@ export class RsDehumidifierSection extends LitElement {
                 (mode) => this._deviceChanged({ ...config, mode }),
               )}
               ${this._startModePicker(config)}
+              ${config.mode === "auto" && config.fan_entity
+                ? html`<ha-select
+                      .label=${this._label("dehumidifier.max_fan_speed")}
+                      .value=${config.max_fan_speed ?? "high"}
+                      .options=${["low", "medium", "high"].map((value) => ({ value, label: value }))}
+                      @selected=${(e: Event) => {
+                        const value = getSelectValue(e);
+                        if (
+                          (value === "low" || value === "medium" || value === "high") &&
+                          value !== (config.max_fan_speed ?? "high")
+                        )
+                          this._deviceChanged({ ...config, max_fan_speed: value });
+                      }}
+                      @closed=${(e: Event) => e.stopPropagation()}
+                      fixedMenuPosition
+                      style="width: 100%;"
+                    ></ha-select>
+                    <p class="hint">${this._label("dehumidifier.max_fan_speed_hint")}</p>`
+                : nothing}
             `
           : nothing}
       </section>

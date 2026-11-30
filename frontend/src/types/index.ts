@@ -150,11 +150,13 @@ export interface DehumidifierConfig {
   min_off_minutes: number;
   power_watts: number;
   tank_full_entity?: string;
-  /** Optional select entity for the fan: low at night, auto by day. */
+  /** Optional fan select: low at night, adaptive by day. */
   fan_entity?: string;
+  /** Upper limit for automatic fan commands, including mold protection. */
+  max_fan_speed?: "low" | "medium" | "high";
   /** Optional power sensor (W or kW): replaces the nominal power in forecasts. */
   power_entity?: string;
-  /** Mode applied when RoomMind starts a native dehumidifier; empty keeps it. */
+  /** Native mode during RoomMind-owned runs; empty keeps it. */
   start_mode?: string;
 }
 

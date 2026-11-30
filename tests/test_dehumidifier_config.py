@@ -47,6 +47,7 @@ async def test_registration_defaults_roundtrip_and_old_room_compatibility(regist
         "min_off_minutes": 5,
         "power_watts": 0,
         "start_mode": "",
+        "max_fan_speed": "high",
     }
     assert store.get_room("bath")["dehumidifier"] is None
     await save(registration, display_name="Bedroom")
@@ -109,7 +110,14 @@ async def test_missing_or_outdoor_beneficiary_rejected(registration, served):
 
 
 @pytest.mark.parametrize(
-    "field,value", [("mode", "bogus"), ("min_off_minutes", -1), ("min_run_minutes", 1441), ("power_watts", -10)]
+    "field,value",
+    [
+        ("mode", "bogus"),
+        ("min_off_minutes", -1),
+        ("min_run_minutes", 1441),
+        ("power_watts", -10),
+        ("max_fan_speed", "auto"),
+    ],
 )
 def test_invalid_settings_fail_schema(field, value):
     with pytest.raises(vol.Invalid):
@@ -205,12 +213,13 @@ async def test_start_mode_and_season_targets_roundtrip(registration):
     await store.async_load()
     await save(
         registration,
-        dehumidifier={"entity_id": "humidifier.dryer", "start_mode": "auto"},
+        dehumidifier={"entity_id": "humidifier.dryer", "start_mode": "auto", "max_fan_speed": "medium"},
         humidity_season_targets={"winter": 48, "summer": None},
     )
     conn.send_error.assert_not_called()
     room = store.get_room("bed")
     assert room["dehumidifier"]["start_mode"] == "auto"
+    assert room["dehumidifier"]["max_fan_speed"] == "medium"
     assert room["humidity_season_targets"] == {"winter": 48.0, "summer": None}
 
 

@@ -58,6 +58,12 @@ def fan_level(gap: float, previous: int) -> int:
     return level if level > previous else min(previous, sum(gap >= step - FAN_HYSTERESIS for step in FAN_STEPS))
 
 
+def max_fan_level(config: dict) -> int:
+    """Keep existing registrations unrestricted; never exceed an explicit cap."""
+    cap = config.get("max_fan_speed", "high")
+    return FAN_LEVELS.index(cap) if cap in FAN_LEVELS else len(FAN_LEVELS) - 1
+
+
 def valid_humidity(value: Any) -> float | None:
     """Reject missing, non-finite and impossible humidity readings."""
     try:
@@ -84,6 +90,7 @@ class DeviceRuntime:
     available: bool = True
     owned_on: bool = False
     user_off_until: float = -math.inf
+    mode_at: float = -math.inf
     fan_at: float = -math.inf
     fan_sent: tuple[str, str] | None = None  # (option sent, state read back right after)
     fan_level: int = 1
@@ -392,7 +399,7 @@ class DehumidifierManager:
                     level = max(
                         level, wall, fan_level(humidities[area] - target, self.runtime[d["entity_id"]].fan_level)
                     )
-                self.runtime[d["entity_id"]].fan_level = level
+                self.runtime[d["entity_id"]].fan_level = min(level, max_fan_level(d["config"]))
             self._learn_and_forecast(d, rooms, humidities, molds, season)
             if d["night"] and not d["requested"] and d["reason"] is None:
                 d["reason"] = "night"
@@ -472,7 +479,11 @@ class DehumidifierManager:
             level = FAN_LEVELS.index(speed) if speed in FAN_LEVELS else 0 if d["night"] else runtime.fan_level
         d["learn_level"] = level
         # Forecast at the speed the unit is about to run at, not the one it still reads back.
-        plan_level = 0 if not d["config"].get("fan_entity") or d["night"] else runtime.fan_level
+        plan_level = (
+            0
+            if not d["config"].get("fan_entity") or d["night"]
+            else min(runtime.fan_level, max_fan_level(d["config"]))
+        )
         now = monotonic()
         running = d["state"] == "on" and d["reason"] is None and d["requested"]
         for area in d["served_area_ids"]:
@@ -648,6 +659,7 @@ class DehumidifierManager:
             if desired:
                 runtime.owned_on = True
                 runtime.fan_sent = None
+                runtime.mode_at = now
                 runtime.on_since = now
                 await self._apply_start_mode(device)
             else:
@@ -655,6 +667,12 @@ class DehumidifierManager:
         # Only once the unit reports "on": Midea's fan write sends the whole cached
         # state, so right after turn_on it would switch the unit straight back off.
         if desired and device["state"] == "on":
+            # Reconcile the configured native mode after startup, adoption or firmware reset.
+            # Only owned automatic runs reach this path; manual/laundry runs returned above.
+            if now - runtime.mode_at >= 60:
+                if await self._apply_start_mode(device):
+                    runtime.mode_at = now
+                    runtime.fan_sent = None
             await self._apply_fan(device, runtime, now)
         device["commanded"] = desired
 
@@ -670,20 +688,33 @@ class DehumidifierManager:
         if device is None or runtime is None or device["reason"] != "manual" or device["mode"] == "manual":
             return False
         runtime.owned_on = True
+        runtime.mode_at = -math.inf
+        runtime.fan_sent = None
         return True
 
     async def _apply_fan(self, device: dict, runtime: DeviceRuntime, now: float) -> None:
         """Quiet fan at night, by day sized to the humidity gap and wall risk, via the fan select."""
         fan = str(device["config"].get("fan_entity") or "")
         state = self.hass.states.get(fan) if fan.startswith("select.") else None
-        speed = FAN_NIGHT if device["night"] else FAN_LEVELS[runtime.fan_level]
+        cap = max_fan_level(device["config"])
+        level = 0 if device["night"] else min(runtime.fan_level, cap)
+        speed = FAN_NIGHT if device["night"] else FAN_LEVELS[level]
+        options = state.attributes.get("options") or [] if state is not None else []
+        # With an explicit cap, try a supported lower speed, never a higher one.
+        if cap < len(FAN_LEVELS) - 1 and speed not in options:
+            speed = next((candidate for candidate in reversed(FAN_LEVELS[: level + 1]) if candidate in options), speed)
+        above_cap = (
+            state is not None
+            and (state.state == "auto" or (state.state in FAN_LEVELS and FAN_LEVELS.index(state.state) > cap))
+            and cap < len(FAN_LEVELS) - 1
+        )
         if (
             state is None
             or state.state == speed
             or speed not in (state.attributes.get("options") or [])
             or now - runtime.fan_at < 60
             # Midea reads "auto" back as "high": don't resend while the readback is what we got last time.
-            or runtime.fan_sent == (speed, state.state)
+            or (not above_cap and runtime.fan_sent == (speed, state.state))
         ):
             return
         runtime.fan_at = now
@@ -697,19 +728,19 @@ class DehumidifierManager:
         after = self.hass.states.get(fan)
         runtime.fan_sent = (speed, after.state if after is not None else state.state)
 
-    async def _apply_start_mode(self, device: dict) -> None:
-        """Switch to the configured mode when RoomMind itself starts the device.
+    async def _apply_start_mode(self, device: dict) -> bool:
+        """Apply the configured native mode during RoomMind-owned runs.
 
-        Only on our own start: a run the user started by hand keeps its mode
-        (e.g. a laundry program), and an unsupported mode is ignored.
+        Manual runs keep their mode; an unsupported mode is ignored.
+        Return whether a command was sent.
         """
         mode = str(device["config"].get("start_mode") or "")
         eid = device["entity_id"]
         state = self.hass.states.get(eid)
         if not mode or not eid.startswith("humidifier.") or state is None:
-            return
+            return False
         if mode not in (state.attributes.get("available_modes") or []) or state.attributes.get("mode") == mode:
-            return
+            return False
         await self.hass.services.async_call(
             "humidifier",
             "set_mode",
@@ -717,6 +748,7 @@ class DehumidifierManager:
             blocking=True,
             context=make_roommind_context(),
         )
+        return True
 
     def room_status(self, area_id: str) -> dict:
         """Public data never confuses a command with an observed action."""

@@ -658,6 +658,37 @@ def test_wall_risk_sets_a_minimum_fan_level(control, risk, surface_rh, expected)
     assert manager.runtime["switch.dryer"].fan_level == expected
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("cap", "expected"), [("low", "low"), ("medium", "medium")])
+async def test_fan_cap_respected_even_for_critical_mold(control, cap, expected):
+    manager, rooms, states, _ = control
+    rooms["bed"]["dehumidifier"].update(fan_entity="select.fan", max_fan_speed=cap)
+    states["select.fan"] = SimpleNamespace(state="high", attributes={"options": ["low", "medium", "high"]})
+    mold = {"bed": ("critical", 90, True, "dehumidifier", 45)}
+    prepare(control, molds=mold)
+    await manager.apply(PowerBudgetManager())
+    states["switch.dryer"].state = "on"
+    prepare(control, molds=mold)
+    await manager.apply(PowerBudgetManager())
+    assert _fan_calls(manager) == [("select", "select_option", {"entity_id": "select.fan", "option": expected})]
+
+
+@pytest.mark.asyncio
+async def test_adoption_reconciles_native_mode_but_manual_run_is_untouched(control):
+    manager, rooms, states, _ = control
+    rooms["bed"]["dehumidifier"].update(entity_id="humidifier.native", served_area_ids=[], start_mode="continuous")
+    _native(states, mode="auto", state="on")
+    prepare(control, {"bed": 70, "bath": 55})
+    await manager.apply(PowerBudgetManager())
+    manager.hass.services.async_call.assert_not_awaited()
+    assert manager.adopt("humidifier.native")
+    prepare(control, {"bed": 70, "bath": 55})
+    await manager.apply(PowerBudgetManager())
+    assert ("humidifier", "set_mode", {"entity_id": "humidifier.native", "mode": "continuous"}) in [
+        c.args for c in manager.hass.services.async_call.call_args_list
+    ]
+
+
 @pytest.mark.parametrize(
     ("gap", "previous", "expected"),
     [(1, 0, 0), (4, 0, 1), (9, 0, 2), (12, 2, 2), (8, 2, 2), (6, 2, 1), (3, 1, 1), (1.5, 1, 0), (-5, 2, 0)],
