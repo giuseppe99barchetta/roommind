@@ -8,7 +8,7 @@
 | custom\_components/roommind/binary\_sensor.py                      |      101 |        1 |     99% |        87 |
 | custom\_components/roommind/climate.py                             |      612 |       88 |     86% |187, 260-261, 359, 372, 378-382, 408, 410, 447, 454, 465, 487-489, 491-493, 503-505, 519-534, 547, 551, 555, 559, 563, 570, 587, 594, 597, 599, 605, 607, 652-653, 657, 662, 664, 707-711, 732, 734, 785-786, 788, 816-829, 837, 840, 847, 857, 875, 877, 887-890, 893-898, 901, 907, 910-911, 954, 958-960, 967 |
 | custom\_components/roommind/config\_flow.py                        |       11 |       11 |      0% |      3-23 |
-| custom\_components/roommind/const.py                               |      178 |        0 |    100% |           |
+| custom\_components/roommind/const.py                               |      180 |        0 |    100% |           |
 | custom\_components/roommind/control/\_\_init\_\_.py                |        0 |        0 |    100% |           |
 | custom\_components/roommind/control/adaptive\_fan.py               |       51 |        2 |     96% |     76-77 |
 | custom\_components/roommind/control/analytics\_simulator.py        |      208 |        2 |     99% |    53, 85 |
@@ -70,7 +70,7 @@
 | custom\_components/roommind/utils/sensor\_utils.py                 |       36 |        2 |     94% |    20, 35 |
 | custom\_components/roommind/utils/temp\_utils.py                   |       67 |        9 |     87% |72-73, 84, 111-112, 118-121 |
 | custom\_components/roommind/websocket\_api.py                      |      474 |       12 |     97% |362, 376, 842-845, 877-878, 1164-1169, 1450-1451 |
-| **TOTAL**                                                          | **12084** |  **621** | **95%** |           |
+| **TOTAL**                                                          | **12086** |  **621** | **95%** |           |
 
 
 ## Setup coverage badge
