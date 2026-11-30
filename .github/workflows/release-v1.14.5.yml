@@ -33,7 +33,7 @@ jobs:
 
       - name: Run backend checks
         run: |
-          ruff format custom_components/roommind/control/adaptive_fan.py custom_components/roommind/coordinator.py custom_components/roommind/climate.py tests/coordinator/test_adaptive_fan.py tests/coordinator/test_swing_policy.py
+          ruff format custom_components/roommind/control/adaptive_fan.py custom_components/roommind/coordinator.py custom_components/roommind/climate.py custom_components/roommind/managers/head_offset_tracker.py tests/coordinator/test_adaptive_fan.py tests/coordinator/test_swing_policy.py tests/managers/test_head_offset_tracker.py
           ruff check custom_components/ tests/
           ruff format --check custom_components/ tests/
           mypy custom_components/roommind/
@@ -58,7 +58,7 @@ jobs:
         run: |
           git fetch origin main
           test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
-          git add custom_components/roommind/frontend frontend/src/components/rs-device-section.ts custom_components/roommind/control/adaptive_fan.py custom_components/roommind/coordinator.py custom_components/roommind/climate.py tests/coordinator/test_adaptive_fan.py tests/coordinator/test_swing_policy.py
+          git add custom_components/roommind/frontend frontend/src/components/rs-device-section.ts custom_components/roommind/control/adaptive_fan.py custom_components/roommind/coordinator.py custom_components/roommind/climate.py custom_components/roommind/managers/head_offset_tracker.py tests/coordinator/test_adaptive_fan.py tests/coordinator/test_swing_policy.py tests/managers/test_head_offset_tracker.py
           if ! git diff --cached --quiet; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -76,4 +76,4 @@ jobs:
             exit 1
           fi
           (cd custom_components/roommind && zip -r ../../roommind.zip . -x "__pycache__/*" "*/__pycache__/*" "*.pyc")
-          gh release create v1.14.5 roommind.zip --target "$RELEASE_SHA" --title "v1.14.5" --notes "Opt-in per-device swing preferences and configurable automatic AC fan speed ceilings, with manual hold and throttled retries."
+          gh release create v1.14.5 roommind.zip --target "$RELEASE_SHA" --title "v1.14.5" --notes "Opt-in per-device swing preferences and configurable automatic AC fan speed ceilings, with manual hold and throttled retries. Stabilize temporary heating stall recovery when the AC head sensor warms."

@@ -178,11 +178,11 @@ def test_thermostat_stall_recovery_is_bounded_transient_and_not_learned():
     tracker.update_heating_recovery(AC, now=299, **args)
     assert tracker.offset(AC, "heat") == 0.0
     tracker.update_heating_recovery(AC, now=300, **args)
-    assert tracker.offset(AC, "heat") == 4.0
+    assert tracker.offset(AC, "heat") == 4.5
     assert tracker.offset(AC, "cool") == 0.0
     assert tracker.get_state() == {}
     tracker.update_heating_recovery(AC, now=330, **{**args, "idle": False})
-    assert tracker.offset(AC, "heat") == 4.0
+    assert tracker.offset(AC, "heat") == 4.5
     tracker.update_heating_recovery(AC, now=360, **{**args, "room_temp": 19.6})
     assert tracker.offset(AC, "heat") == 0.0
 
@@ -201,4 +201,28 @@ def test_recovery_ignores_ineligible_and_unreliable_measurements(change):
     }
     tracker.update_heating_recovery(AC, now=0, **args)
     tracker.update_heating_recovery(AC, now=600, **args)
+    assert tracker.offset(AC, "heat") == 0.0
+
+
+def test_studio_stall_recovery_survives_head_warming_and_clears_near_target():
+    tracker = HeadOffsetTracker()
+    args = {
+        "eligible": True,
+        "idle": True,
+        "room_temp": 19.4,
+        "target": 21.0,
+        "head_temp": 24.0,
+        "head_setpoint": 22.0,
+    }
+    tracker.update_heating_recovery(AC, now=0, **args)
+    tracker.update_heating_recovery(AC, now=300, **args)
+    assert tracker.offset(AC, "heat") == 4.5
+    tracker.update_heating_recovery(AC, now=330, **{**args, "idle": False, "head_temp": 26.0})
+    assert tracker.offset(AC, "heat") == 4.5
+    stalled_again = {**args, "room_temp": 19.6, "head_temp": 26.0, "head_setpoint": 26.0}
+    tracker.update_heating_recovery(AC, now=360, **stalled_again)
+    tracker.update_heating_recovery(AC, now=660, **stalled_again)
+    assert tracker.offset(AC, "heat") == 6.0
+    assert tracker.get_state() == {}
+    tracker.update_heating_recovery(AC, now=690, **{**stalled_again, "room_temp": 20.6})
     assert tracker.offset(AC, "heat") == 0.0

@@ -32,7 +32,8 @@ STATES = ("heat", "cool", "idle")
 _HEAT_PROVISIONAL_SAMPLES = 3
 _HEAT_PROVISIONAL_MAX_K = 2.5
 _HEAT_RECOVERY_DWELL_S = 300
-_HEAT_RECOVERY_MAX_DELTA_K = 6.0
+_HEAT_RECOVERY_MAX_DELTA_K = 8.0
+_HEAT_RECOVERY_MAX_OFFSET_K = 6.0
 
 
 class HeadOffsetTracker:
@@ -142,10 +143,12 @@ class HeadOffsetTracker:
             return
         since = self._recovery_since.setdefault(entity_id, now)
         if now - since >= _HEAT_RECOVERY_DWELL_S:
-            # A half-degree grid keeps commands stable, with the same hard
-            # compensation limit as learned offsets.
+            # A confirmed stall may need more compensation than is safe to
+            # learn permanently. Retain the temporary correction during the
+            # resumed run, even as the head sensor warms further.
             offset = min(
-                HEAD_OFFSET_MAX_K, math.floor((head_temp - room_temp) / HEAD_OFFSET_GRID_K) * HEAD_OFFSET_GRID_K
+                _HEAT_RECOVERY_MAX_OFFSET_K,
+                math.floor((head_temp - room_temp) / HEAD_OFFSET_GRID_K) * HEAD_OFFSET_GRID_K,
             )
             self._recovery[entity_id] = max(self._recovery.get(entity_id, 0.0), offset)
 
