@@ -226,3 +226,88 @@ def test_studio_stall_recovery_survives_head_warming_and_clears_near_target():
     assert tracker.get_state() == {}
     tracker.update_heating_recovery(AC, now=690, **{**stalled_again, "room_temp": 20.6})
     assert tracker.offset(AC, "heat") == 0.0
+
+
+_STALLED = {
+    "eligible": True,
+    "idle": True,
+    "room_temp": 19.4,
+    "target": 21.0,
+    "head_temp": 24.0,
+    "head_setpoint": 22.0,
+}
+_NEVER_RECOVERED = {"state": "inactive", "offset_k": 0.0, "last_end_reason": None, "last_end_gap_k": None}
+
+
+def _active_recovery():
+    tracker = HeadOffsetTracker()
+    tracker.update_heating_recovery(AC, now=0, **_STALLED)
+    tracker.update_heating_recovery(AC, now=300, **_STALLED)
+    return tracker
+
+
+def test_recovery_snapshot_reports_confirming_and_active():
+    tracker = HeadOffsetTracker()
+    assert tracker.recovery_snapshot(AC) == _NEVER_RECOVERED
+    tracker.update_heating_recovery(AC, now=0, **_STALLED)
+    assert tracker.recovery_snapshot(AC) == {**_NEVER_RECOVERED, "state": "confirming"}
+    tracker.update_heating_recovery(AC, now=300, **_STALLED)
+    assert tracker.recovery_snapshot(AC) == {**_NEVER_RECOVERED, "state": "active", "offset_k": 4.5}
+    # A renewed stall keeps the timer running, but the held offset takes precedence.
+    tracker.update_heating_recovery(AC, now=330, **{**_STALLED, "idle": False})
+    tracker.update_heating_recovery(AC, now=360, **_STALLED)
+    assert tracker.recovery_snapshot(AC)["state"] == "active"
+
+
+@pytest.mark.parametrize(
+    ("change", "reason", "gap"),
+    [
+        ({"eligible": False, "head_temp": None, "head_setpoint": None}, "ineligible", None),
+        ({"head_temp": None}, "invalid_reading", None),
+        ({"head_setpoint": float("nan")}, "invalid_reading", 4.6),
+        ({"room_temp": float("inf")}, "invalid_reading", None),
+        ({"room_temp": 20.6}, "near_target", 3.4),
+        ({"head_temp": 19.0}, "head_below_room", -0.4),
+        ({"room_temp": 19.9, "head_temp": 28.0}, "gap_over_limit", 8.1),
+    ],
+)
+def test_recovery_snapshot_explains_why_an_active_recovery_ended(change, reason, gap):
+    tracker = _active_recovery()
+    tracker.update_heating_recovery(AC, now=330, **{**_STALLED, **change})
+    assert tracker.offset(AC, "heat") == 0.0
+    ended = {"state": "inactive", "offset_k": 0.0, "last_end_reason": reason, "last_end_gap_k": gap}
+    assert tracker.recovery_snapshot(AC) == ended
+    # Later cycles without a recovery must not overwrite what ended the last one.
+    tracker.update_heating_recovery(AC, now=360, **{**_STALLED, "eligible": False})
+    assert tracker.recovery_snapshot(AC) == ended
+
+
+def test_an_unconfirmed_stall_has_no_end_reason():
+    tracker = HeadOffsetTracker()
+    tracker.update_heating_recovery(AC, now=0, **_STALLED)
+    tracker.update_heating_recovery(AC, now=30, **{**_STALLED, "eligible": False})
+    assert tracker.recovery_snapshot(AC) == _NEVER_RECOVERED
+
+
+def test_recovery_holds_at_the_studio_gap_of_6_6():
+    tracker = _active_recovery()
+    tracker.update_heating_recovery(AC, now=330, **{**_STALLED, "idle": False, "head_temp": 26.0})
+    assert tracker.recovery_snapshot(AC)["state"] == "active"
+    assert tracker.offset(AC, "heat") == 4.5
+
+
+def test_recovery_end_data_is_transient():
+    for forget in (lambda t: t.prune(set()), lambda t: t.load_state({})):
+        tracker = _active_recovery()
+        tracker.update_heating_recovery(AC, now=330, **{**_STALLED, "eligible": False})
+        assert tracker.get_state() == {}
+        assert not tracker.dirty
+        forget(tracker)
+        assert tracker.recovery_snapshot(AC) == _NEVER_RECOVERED
+
+
+def test_reading_the_recovery_snapshot_changes_nothing():
+    tracker = HeadOffsetTracker()
+    for _ in range(3):
+        tracker.recovery_snapshot(AC)
+    assert not (tracker._recovery or tracker._recovery_since or tracker._recovery_end or tracker.dirty)

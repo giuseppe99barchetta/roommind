@@ -689,6 +689,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         # consumption forecasts to each room before entities/history consume it.
         for area_id, room_state in room_states.items():
             room = rooms.get(area_id, {})
+            if ac_eids := get_ac_eids(room.get("devices", [])):
+                room_state["heating_recovery"] = {eid: self._head_offsets.recovery_snapshot(eid) for eid in ac_eids}
             if not _room_has_power_sensor(room):
                 continue
             room_state.update(self._energy_manager.update_room(area_id, room, room_state, self.outdoor_temp_effective))

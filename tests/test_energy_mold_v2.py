@@ -1,10 +1,11 @@
 import time
+from datetime import UTC, datetime
 from unittest.mock import MagicMock
 
 import pytest
 
 from custom_components.roommind.const import MOLD_RISK_WARNING
-from custom_components.roommind.managers.energy_manager import EnergyManager
+from custom_components.roommind.managers.energy_manager import EnergyManager, _RateStats
 from custom_components.roommind.managers.mold_manager import MoldManager
 
 
@@ -183,50 +184,395 @@ def test_energy_prediction_confidence_is_unavailable_without_a_prediction():
     assert EnergyManager.prediction_confidence(None, 42) is None
 
 
-def test_energy_manager_flags_sustained_low_thermal_response_at_expected_power():
-    states = {
-        "sensor.ac_power": _State("500", {"unit_of_measurement": "W"}),
-        "climate.ac": _State("cool", {"hvac_modes": ["off", "cool"]}),
-    }
-    manager = EnergyManager(_hass(states))
-    room = {"devices": [{"entity_id": "climate.ac", "type": "ac", "power_sensor_entity_id": "sensor.ac_power"}]}
-    now = 1_700_000_000.0
-    for index in range(14):
-        manager.update_room(
-            "studio",
-            room,
-            {"current_temp": 28 - index * 0.1, "target_temp": 24, "mode": "cooling"},
-            32,
-            now=now + index * 60,
-        )
-    result = manager.update_room(
-        "studio", room, {"current_temp": 26.69, "target_temp": 24, "mode": "cooling"}, 32, now=now + 14 * 60
-    )
+_T0 = 1_700_000_000.0
+
+
+class _ThermalRig:
+    """Drive EnergyManager with 30 s cycles and independent room-sensor reports."""
+
+    def __init__(self, mode="heating", power="500"):
+        self.mode = mode
+        self.ac = _State({"heating": "heat", "cooling": "cool"}[mode])
+        self.power = _State(power, {"unit_of_measurement": "W"})
+        self.sensor = _State("unknown", {"unit_of_measurement": "°C"})
+        self.states = {"climate.ac": self.ac, "sensor.ac_power": self.power, "sensor.room": self.sensor}
+        self.manager = EnergyManager(_hass(self.states))
+        self.room = {
+            "temperature_sensor": "sensor.room",
+            "heat_pump_power_watts": 500,
+            "devices": [{"entity_id": "climate.ac", "type": "ac", "power_sensor_entity_id": "sensor.ac_power"}],
+        }
+        self.room_state = {"current_temp": 20.0, "target_temp": 21.0, "mode": mode}
+        self.outdoor = 10.0
+        self.now = _T0
+        self.report(20.0)
+        self.result = self.cycle(0)
+
+    def report(self, temp, ts=None):
+        self.sensor.state = str(temp)
+        self.sensor.last_reported = datetime.fromtimestamp(self.now if ts is None else ts, UTC)
+
+    def cycle(self, seconds=30):
+        self.now += seconds
+        self.result = self.manager.update_room("studio", self.room, self.room_state, self.outdoor, now=self.now)
+        return self.result
+
+    def report_after(self, seconds, temp):
+        """Cycle every 30 s up to a new sensor report, then process that report."""
+        end = self.now + seconds
+        while self.now + 30 < end:
+            self.cycle()
+        self.now = end
+        self.report(temp)
+        return self.cycle(0)
+
+    def anchor(self, temp=20.0):
+        return self.report_after(30, temp)
+
+    def window(self, delta, *, step=300):
+        """One closed window with three more reports that rises or falls by *delta*."""
+        start = float(self.sensor.state)
+        for index in range(1, 4):
+            self.report_after(step, round(start + delta * index / 3, 4))
+        return self.result
+
+    def seed(self, *, n=12, mean=2.0, outdoor_delta=10.0):
+        self.manager._rooms["studio"].rate_models[self.mode] = _RateStats(n, mean, outdoor_delta)
+
+    @property
+    def samples(self):
+        model = self.manager._rooms["studio"].rate_models.get(self.mode)
+        return model.n if model else 0
+
+
+def test_thermal_rate_uses_sensor_reports_not_coordinator_cycles():
+    rig = _ThermalRig()
+    rig.anchor(19.7)
+    start = rig.now
+    for seconds, temp in ((300, 19.8), (300, 20.0), (280, 20.1), (444, 20.4)):
+        assert rig.result["ac_thermal_rate_c_per_h"] is None
+        rig.report_after(seconds, temp)
+    assert rig.now - start == 1324
+    assert rig.result["ac_thermal_rate_c_per_h"] == pytest.approx(1.90, abs=0.01)
+    assert rig.samples == 1
+    for _ in range(10):
+        rig.cycle()
+    assert rig.samples == 1
+    assert rig.result["ac_thermal_rate_c_per_h"] == pytest.approx(1.90, abs=0.01)
+
+
+@pytest.mark.parametrize(
+    ("mode", "delta", "expected"),
+    [
+        ("heating", 0.0, 0.0),
+        ("heating", -0.3, -1.2),
+        ("heating", 0.3, 1.2),
+        ("cooling", -0.3, 1.2),
+        ("cooling", 0.3, -1.2),
+    ],
+)
+def test_thermal_window_learns_flat_negative_and_mode_signed_rates(mode, delta, expected):
+    rig = _ThermalRig(mode)
+    rig.anchor()
+    assert rig.window(delta)["ac_thermal_rate_c_per_h"] == pytest.approx(expected)
+    assert rig.samples == 1
+    assert rig.manager._rooms["studio"].rate_models[mode].mean == pytest.approx(expected)
+
+
+def test_thermal_windows_do_not_overlap():
+    rig = _ThermalRig()
+    rig.anchor()
+    rig.window(0.3)
+    assert rig.samples == 1
+    rig.report_after(300, 20.4)
+    assert rig.samples == 1
+    rig.report_after(300, 20.5)
+    rig.report_after(300, 20.6)
+    assert rig.samples == 2
+
+
+def test_slow_reports_close_within_26_minutes():
+    rig = _ThermalRig()
+    rig.anchor()
+    start = rig.now
+    rig.report_after(660, 20.1)
+    assert rig.result["ac_thermal_rate_c_per_h"] is None
+    rig.report_after(660, 20.2)
+    assert rig.result["ac_thermal_rate_c_per_h"] is not None
+    assert rig.now - start <= 26 * 60
+
+
+def test_two_reports_are_not_enough_evidence():
+    rig = _ThermalRig()
+    rig.seed()
+    rig.anchor()
+    result = rig.report_after(900, 20.0)
+    assert result["ac_thermal_rate_c_per_h"] is None
+    assert result["ac_efficiency_evidence"] == "insufficient"
+    assert result["ac_efficiency_status"] == "normal"
+
+
+def test_silence_over_15_minutes_is_missing_evidence_not_a_flat_room():
+    rig = _ThermalRig()
+    rig.seed()
+    rig.anchor()
+    rig.window(0.5)
+    assert rig.result["ac_efficiency_evidence"] == "sufficient"
+    for _ in range(31):
+        rig.cycle()
+    assert rig.result["ac_thermal_rate_c_per_h"] is None
+    assert rig.result["ac_efficiency_evidence"] == "insufficient"
+    assert rig.result["ac_efficiency_status"] == "normal"
+    assert rig.samples == 13
+
+
+def test_report_gap_between_cycles_restarts_the_window():
+    rig = _ThermalRig()
+    rig.anchor()
+    rig.report_after(300, 20.1)
+    while rig.now < rig.sensor.last_reported.timestamp() + 900:
+        rig.cycle()
+    rig.now += 10
+    rig.report(20.2)
+    rig.cycle(0)
+    assert rig.result["ac_thermal_rate_c_per_h"] is None
+    assert rig.manager._rooms["studio"].thermal.anchor_ts is None
+
+
+def _change_mode(rig):
+    rig.ac.state = "cool"
+
+
+def _change_target(rig):
+    rig.room_state["target_temp"] = 22.0
+
+
+def _physical_mismatch(rig):
+    rig.ac.state = "off"
+
+
+def _defrost(rig):
+    rig.ac.attributes["hvac_action"] = "defrosting"
+
+
+def _open_window(rig):
+    rig.room_state["window_open"] = True
+
+
+def _window_recovery(rig):
+    rig.room_state["window_recovery_progress"] = 0.5
+
+
+def _unavailable(rig):
+    rig.sensor.state = "unavailable"
+
+
+def _non_finite(rig):
+    rig.sensor.state = "nan"
+
+
+def _backwards(rig):
+    rig.report(20.5, rig.now - 120)
+
+
+def _future(rig):
+    rig.report(20.5, rig.now + 120)
+
+
+def _no_timestamp(rig):
+    rig.sensor.last_reported = None
+
+
+def _cycle_gap(rig):
+    rig.now += 301
+    rig.report(20.5)
+
+
+@pytest.mark.parametrize(
+    "disturb",
+    [
+        _change_mode,
+        _change_target,
+        _physical_mismatch,
+        _defrost,
+        _open_window,
+        _window_recovery,
+        _unavailable,
+        _non_finite,
+        _backwards,
+        _future,
+        _no_timestamp,
+        _cycle_gap,
+    ],
+)
+def test_contaminated_windows_reset_the_verdict_but_keep_the_baseline(disturb):
+    rig = _ThermalRig()
+    rig.seed()
+    rig.anchor()
+    rig.window(0.0)
+    rig.window(0.0)
+    assert rig.result["ac_efficiency_status"] == "possible_issue"
+    samples = rig.samples
+    disturb(rig)
+    result = rig.cycle()
+    assert result["ac_thermal_rate_c_per_h"] is None
+    assert result["ac_efficiency_status"] == "normal"
+    assert result["ac_efficiency_reason"] is None
+    assert result["ac_efficiency_evidence"] == "insufficient"
+    assert rig.samples == samples
+
+
+def test_report_from_before_a_reset_never_anchors_a_window():
+    rig = _ThermalRig()
+    rig.anchor()
+    rig.room_state["target_temp"] = 22.0
+    rig.cycle()
+    for _ in range(3):
+        rig.cycle()
+    assert rig.manager._rooms["studio"].thermal.anchor_ts is None
+    rig.report_after(60, 20.2)
+    assert rig.manager._rooms["studio"].thermal.anchor_ts == rig.now
+
+
+@pytest.mark.parametrize("sensor", ["", "climate.ac", "sensor.missing"])
+def test_thermal_rate_needs_an_external_room_sensor(sensor):
+    rig = _ThermalRig()
+    rig.room["temperature_sensor"] = sensor
+    rig.ac.last_reported = datetime.fromtimestamp(rig.now, UTC)
+    rig.anchor()
+    assert rig.window(0.3)["ac_thermal_rate_c_per_h"] is None
+    assert rig.samples == 0
+
+
+def test_thermal_rate_falls_back_to_last_updated_and_converts_fahrenheit():
+    rig = _ThermalRig()
+    rig.sensor.attributes["unit_of_measurement"] = "°F"
+    rig.anchor(68.0)
+    for _ in range(3):
+        rig.report_after(300, float(rig.sensor.state) + 0.18)
+    assert rig.result["ac_thermal_rate_c_per_h"] == pytest.approx(1.2)
+
+    rig = _ThermalRig()
+    del rig.sensor.last_reported
+    rig.sensor.last_updated = datetime.fromtimestamp(rig.now, UTC)
+    rig.cycle()
+    for index in range(4):
+        rig.cycle(300)
+        rig.sensor.state = str(20.0 + index / 10)
+        rig.sensor.last_updated = datetime.fromtimestamp(rig.now, UTC)
+        rig.cycle(0)
+    assert rig.result["ac_thermal_rate_c_per_h"] == pytest.approx(1.2)
+
+
+def test_efficiency_needs_two_low_windows_and_a_normal_one_clears_it():
+    rig = _ThermalRig()
+    rig.seed()
+    rig.anchor()
+    result = rig.window(0.0)
+    assert result["ac_efficiency_status"] == "normal"
+    assert result["ac_efficiency_evidence"] == "sufficient"
+    result = rig.window(0.0)
     assert result["ac_efficiency_status"] == "possible_issue"
     assert result["ac_efficiency_reason"] == "same_power_low_response"
-
-
-def test_energy_manager_compares_efficiency_at_similar_outdoor_conditions():
-    states = {
-        "sensor.ac_power": _State("500", {"unit_of_measurement": "W"}),
-        "climate.ac": _State("cool", {"hvac_modes": ["off", "cool"]}),
-    }
-    manager = EnergyManager(_hass(states))
-    room = {"devices": [{"entity_id": "climate.ac", "type": "ac", "power_sensor_entity_id": "sensor.ac_power"}]}
-    now = 1_700_000_000.0
-    for index in range(14):
-        manager.update_room(
-            "studio",
-            room,
-            {"current_temp": 28 - index * 0.1, "target_temp": 24, "mode": "cooling"},
-            32,
-            now=now + index * 60,
-        )
-    result = manager.update_room(
-        "studio", room, {"current_temp": 26.69, "target_temp": 24, "mode": "cooling"}, 10, now=now + 14 * 60
-    )
+    result = rig.window(0.5)
     assert result["ac_efficiency_status"] == "normal"
-    assert result["ac_efficiency_outdoor_delta_c"] == pytest.approx(16.7)
+    assert result["ac_efficiency_reason"] is None
+
+
+def test_quantization_margin_protects_a_borderline_window():
+    rig = _ThermalRig()
+    rig.seed(mean=2.0)
+    rig.anchor()
+    # 0.2 C in 15 min is 0.8 C/h: below half the mean, but within sensor resolution of it.
+    for _ in range(2):
+        assert rig.window(0.2)["ac_efficiency_status"] == "normal"
+
+
+def test_quantization_margin_covers_sensors_that_report_in_0_2_steps():
+    rig = _ThermalRig()
+    rig.seed(mean=3.9)
+    rig.anchor()
+    # 0.3 C in 15 min is 1.2 C/h. One hidden 0.2 C step would lift it above half the mean (1.95).
+    for _ in range(2):
+        assert rig.window(0.3)["ac_efficiency_status"] == "normal"
+
+
+@pytest.mark.parametrize("case", ["low_power", "partial", "unmetered_ac", "outdoor", "baseline_mean", "baseline_n"])
+def test_non_comparable_windows_never_raise_an_issue(case):
+    rig = _ThermalRig()
+    rig.seed()
+    if case == "low_power":
+        rig.manager.predict_power = MagicMock(return_value=(500.0, 10))
+        rig.power.state = "200"
+    elif case == "partial":
+        rig.room["devices"].append(
+            {"entity_id": "climate.ac2", "type": "ac", "power_sensor_entity_id": "sensor.unavailable"}
+        )
+    elif case == "unmetered_ac":
+        rig.room["devices"].append({"entity_id": "climate.ac2", "type": "ac"})
+    elif case == "outdoor":
+        rig.outdoor = 0.0
+    elif case == "baseline_mean":
+        rig.seed(mean=-1.0)
+    else:
+        rig.seed(n=11)
+        rig.manager._rooms["studio"].rate_models["heating"].add = MagicMock()
+    rig.anchor()
+    for _ in range(3):
+        result = rig.window(0.0)
+        assert result["ac_efficiency_status"] == "normal"
+        assert result["ac_efficiency_evidence"] == "insufficient"
+
+
+def test_one_unmeasured_cycle_makes_the_whole_window_non_comparable():
+    rig = _ThermalRig()
+    rig.seed()
+    rig.anchor()
+    rig.power.state = "unavailable"
+    rig.cycle()
+    rig.power.state = "500"
+    assert rig.window(0.0)["ac_efficiency_evidence"] == "insufficient"
+    assert rig.samples == 12
+    assert rig.window(0.0)["ac_efficiency_status"] == "normal"
+
+
+def test_outdoor_mismatch_still_updates_the_baseline():
+    rig = _ThermalRig()
+    rig.seed()
+    rig.outdoor = 0.0
+    rig.anchor()
+    rig.window(0.5)
+    assert rig.samples == 13
+
+
+def test_low_power_windows_do_not_train_the_baseline():
+    rig = _ThermalRig()
+    rig.manager.predict_power = MagicMock(return_value=(500.0, 10))
+    rig.power.state = "200"
+    rig.anchor()
+    assert rig.window(0.5)["ac_thermal_rate_c_per_h"] == pytest.approx(2.0)
+    assert rig.samples == 0
+
+
+def test_republished_stale_value_cannot_be_told_from_a_flat_room():
+    """Known limit: a cloud poll that rewrites an old value looks like a fresh report."""
+    rig = _ThermalRig()
+    rig.anchor(20.0)
+    for _ in range(3):
+        rig.report_after(300, 20.0)
+    assert rig.result["ac_thermal_rate_c_per_h"] == 0.0
+
+
+def test_restart_forgets_the_efficiency_baseline():
+    rig = _ThermalRig()
+    rig.seed()
+    rig.anchor()
+    rig.window(0.5)
+    rig.manager = EnergyManager(rig.manager.hass)
+    result = rig.cycle()
+    assert result["ac_efficiency_samples"] == 0
+    assert result["ac_thermal_rate_c_per_h"] is None
+    assert result["ac_efficiency_evidence"] == "insufficient"
 
 
 @pytest.mark.asyncio
