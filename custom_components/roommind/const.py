@@ -1,13 +1,16 @@
 """Constants for the RoomMind integration."""
 
+import json
 import time
+from pathlib import Path
 from typing import NamedTuple
 
 from homeassistant.const import Platform
 from homeassistant.core import Context
 
 DOMAIN = "roommind"
-VERSION = "1.14.1"
+# Read once at import, so an on-disk update can still be detected until restart.
+VERSION: str = json.loads(Path(__file__).with_name("manifest.json").read_text(encoding="utf-8"))["version"]
 
 # Platforms
 PLATFORMS = [

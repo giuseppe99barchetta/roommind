@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
+import json
 import time
+from pathlib import Path
 
 from custom_components.roommind.const import (
+    VERSION,
     build_override_live,
     is_override_active,
     is_override_suppressed,
 )
+
+
+def test_version_matches_manifest():
+    """The running version must match the installed manifest at import."""
+    manifest = Path(__file__).resolve().parents[1] / "custom_components" / "roommind" / "manifest.json"
+    assert VERSION == json.loads(manifest.read_text(encoding="utf-8"))["version"]
 
 
 class TestIsOverrideActive:
