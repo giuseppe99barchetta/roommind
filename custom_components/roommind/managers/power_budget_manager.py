@@ -30,6 +30,7 @@ _START_CONFIRM_SECONDS = 120.0
 _DROP_WATTS = 400.0
 _DROP_WINDOW_SECONDS = 180.0
 _DROP_RESERVATION_SECONDS = 600.0
+_PRIORITY_SECONDS = 1800.0
 _DEHUMIDIFIER = "dehumidifier:"
 
 # Device power readings of a load: watts and when the value last changed
@@ -111,6 +112,15 @@ class _Drop:
     since: float
 
 
+@dataclass
+class _Priority:
+    """A room a person asked for, which goes before other new starts."""
+
+    choice: tuple  # The room settings that make up the request
+    since: float
+    waiting: bool = True  # Holds back other starts. Until its first check, it counts as waiting
+
+
 class PowerBudgetManager:
     """Admit new starts against the house headroom.
 
@@ -137,6 +147,9 @@ class PowerBudgetManager:
         self._stopped: list[tuple[float, float]] = []  # Monotonic time and watts not yet seen as a drop
         self._grants: dict[str, float] = {}
         self._starts: dict[str, _Start] = {}
+        # Not available since the first reading, so it is unknown whether they were on
+        self._never_seen: set[str] = set()
+        self._priorities: dict[str, _Priority] = {}  # Oldest request first
         self._denied: dict[str, str] = {}
         self._already_running: set[str] = set()
         self._reading_is_new = False
@@ -185,17 +198,55 @@ class PowerBudgetManager:
         self._one_at_a_time = one_at_a_time
         self._already_running = set(running_loads)
         self._read_meter(hass, settings)
+        now = monotonic()
+        self._priorities = {
+            load: priority
+            for load, priority in self._priorities.items()
+            if self._enabled and load not in running_loads and now - priority.since < _PRIORITY_SECONDS
+        }
         if not self._enabled:
             self._starts.clear()
             self._running = None
             self._forget_readings()
             return
         before = self._running
+        if before is None:
+            self._never_seen = set(unknown)
         still_unknown = {load: watts for load, watts in (before or {}).items() if load in unknown}
         self._running = {**still_unknown, **running_loads}
         # Starts first: their rise must not use up a drop
         self._update_starts(running_loads, before, measured or {}, headroom_before)
         self._update_drops(before or {}, self._running)
+        self._never_seen &= set(unknown)
+
+    def prioritize(self, load: str, choice: tuple) -> None:
+        """Put a person's request first. Repeating it keeps its place. An AC that is on needs none."""
+        if self._enabled and load not in self._already_running:
+            self._priorities[load] = _Priority(choice, monotonic())
+
+    def priorities(self) -> list[str]:
+        """Loads with a person's request, the oldest first."""
+        return list(self._priorities)
+
+    def priority_choice(self, load: str) -> tuple | None:
+        priority = self._priorities.get(load)
+        return priority.choice if priority is not None else None
+
+    def set_priority_waiting(self, load: str, waiting: bool) -> None:
+        """Hold back other starts only while this load waits for power."""
+        if load in self._priorities:
+            self._priorities[load].waiting = waiting
+
+    def release_priority(self, load: str) -> None:
+        self._priorities.pop(load, None)
+
+    def _must_wait_for_priority(self, load: str) -> bool:
+        for other, priority in self._priorities.items():
+            if other == load:
+                return False
+            if priority.waiting:
+                return True
+        return False
 
     def _forget_readings(self) -> None:
         self._readings.clear()
@@ -254,7 +305,8 @@ class PowerBudgetManager:
         now = monotonic()
         for load, watts in running_loads.items():
             start = self._starts.get(load)
-            if before is not None and load not in before and (start is None or start.seen):
+            turned_on = before is not None and load not in before and load not in self._never_seen
+            if turned_on and (start is None or start.seen):
                 start = self._starts[load] = _Start(max(0.0, watts), headroom_before, utcnow(), now, now)
             if start is not None:
                 start.seen = True
@@ -335,6 +387,8 @@ class PowerBudgetManager:
             # An unknown AC rating is never a free zero-watt reservation.
             # The owner must supply a nominal power or enough learned samples.
             reason = "estimate_missing"
+        elif self._must_wait_for_priority(load):
+            reason = "manual_priority"
         elif self._available is None:
             if not self._conservative:
                 return True

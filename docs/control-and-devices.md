@@ -260,6 +260,7 @@ With the power budget on, RoomMind starts an AC or dehumidifier only if the hous
 | Value | Meaning |
 | --- | --- |
 | `insufficient_power` | Not enough free power after all reservations, including drops |
+| `manual_priority` | A room that a person changed is waiting for power and goes first |
 | `start_in_progress` | The meter's value has not changed since another start |
 | `reading_stale` | The meter has not reported for more than 3 minutes |
 | `reading_missing` | The meter has no valid value |
@@ -267,7 +268,18 @@ With the power budget on, RoomMind starts an AC or dehumidifier only if the hous
 
 `sensor.roommind_reserved_power` now shows only the power subtracted from the available power. Before 1.17.0 it also included running devices, which the meter already counts. Check any template or automation that uses it.
 
-**Room order:** the room furthest from its target, in the direction it needs, goes first. A warm room no longer goes before a cold one when both need heat. Occupied rooms still come first. A refused room slowly moves up, by at most as much as 1 °C of extra difference. The order also applies without the power budget. It can then change the order of commands and, with compressor groups, which room starts first.
+**Manual requests:** with the power budget on, a room goes before all others, occupied rooms included, when a person:
+
+- changes its temperature in `auto` mode, or turns it on from `off` to `auto`;
+- sets an override in the RoomMind panel or through the older override climate entity.
+
+If the room must wait for power, other new starts wait too, dehumidifiers and heating recovery increases included, even if they need less power. Devices that are already on keep running, and every power, window, suspension and compressor limit still applies. The earliest request goes first.
+
+The priority ends when the room's AC is on, the request is changed or cancelled, or the room needs no heating or cooling. It lasts at most 30 minutes after the latest request, and is lost on restart. A room that cannot start for another reason, such as an open window or compressor protection, does not hold back the others.
+
+Home Assistant must know which user made the change. Automations that run by themselves have no user, and neither do changes made in Apple Home through HomeKit, so these get no priority. An external tool that signs in as a user counts as that user. Choosing `heat`, `cool` or `dry` directly still starts the AC at once or fails with an error, so it creates no waiting request. That direct start must also wait behind an earlier request.
+
+**Room order:** after manual requests, the room furthest from its target, in the direction it needs, goes first. A warm room no longer goes before a cold one when both need heat. Occupied rooms still come first. A refused room slowly moves up, by at most as much as 1 °C of extra difference. The order also applies without the power budget. It can then change the order of commands and, with compressor groups, which room starts first.
 
 **Limits**
 

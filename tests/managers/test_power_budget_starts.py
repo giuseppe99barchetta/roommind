@@ -550,3 +550,95 @@ def test_a_restart_needs_no_check_without_a_budget(monkeypatch):
     house.cycle({"camera": 1300}, watts=9000)
     assert house.budget.request_heat_pump("camera", 1300, True, restart=True)
     assert house.budget.status().reserved_watts == 0
+
+
+def test_an_ac_that_was_unavailable_at_startup_and_returns_on_is_not_a_start(monkeypatch):
+    home = House(monkeypatch)
+    home.cycle(watts=1000, unknown={"camera"})
+    home.cycle({"camera": 1700})
+    assert home.budget.status().reserved_watts == 0
+    assert home.budget.request_heat_pump("sala", 2000, False)
+
+
+def test_a_later_start_of_an_ac_unavailable_at_startup_is_reserved(monkeypatch):
+    home = House(monkeypatch)
+    home.cycle(watts=1000, unknown={"camera"})
+    home.cycle(unknown={"camera"})
+    home.cycle()  # Available and off
+    home.cycle({"camera": 1700})
+    assert home.budget.status().reserved_watts == 1700
+
+
+def test_a_sent_start_of_an_ac_unavailable_at_startup_stays_reserved(monkeypatch):
+    home = House(monkeypatch)
+    home.cycle(watts=1000, unknown={"camera"})
+    home.start("camera", 1700)
+    home.cycle({"camera": 1700})
+    assert home.budget.status().reserved_watts == 1700
+
+
+def test_a_waiting_manual_request_goes_before_smaller_starts(house):
+    house.budget.prioritize("studio", ("21",))
+    house.cycle(watts=3000)
+    assert not house.budget.request_heat_pump("camera", 300, False)
+    assert house.budget.denial("camera") == "manual_priority"
+    assert not house.budget.request_heat_pump("camera", 300, True, restart=True)
+    assert not house.budget.request_heat_pump("dehumidifier:switch.x", 250, False)
+    assert house.budget.request_heat_pump("sala", 1300, True)  # On already
+    assert not house.budget.request_heat_pump("studio", 1400, False)
+    assert house.budget.denial("studio") == "insufficient_power"
+    house.cycle(watts=1000)
+    assert house.budget.request_heat_pump("studio", 1400, False)
+
+
+def test_a_manual_request_never_bypasses_the_budget(house):
+    house.start("sala", 2000)
+    house.budget.prioritize("studio", ())
+    house.cycle({"sala": 2000})
+    assert not house.budget.request_heat_pump("studio", 1400, False)
+
+
+def test_a_manual_request_that_is_not_waiting_blocks_nobody(house):
+    house.budget.prioritize("studio", ())
+    house.budget.set_priority_waiting("studio", False)
+    assert house.budget.request_heat_pump("camera", 300, False)
+    assert house.budget.priorities() == ["studio"]
+
+
+def test_manual_requests_queue_in_order_and_repeating_one_keeps_its_place(house):
+    house.budget.prioritize("studio", ("20",))
+    house.budget.prioritize("sala", ())
+    house.budget.prioritize("studio", ("21",))
+    assert house.budget.priorities() == ["studio", "sala"]
+    assert not house.budget.request_heat_pump("sala", 300, False)
+    assert house.budget.denial("sala") == "manual_priority"
+    assert house.budget.request_heat_pump("studio", 300, False)
+    house.budget.release_priority("studio")
+    assert house.budget.request_heat_pump("sala", 300, False)
+
+
+def test_a_manual_request_ends_when_its_ac_is_on_or_after_30_minutes(house):
+    house.budget.prioritize("studio", ())
+    house.cycle({"studio": 1400})
+    assert house.budget.priorities() == []
+    house.budget.prioritize("studio", ())  # On already: it needs no priority
+    assert house.budget.priorities() == []
+    house.cycle()
+    house.budget.prioritize("studio", ())
+    house.cycle(after=1799)
+    assert house.budget.priorities() == ["studio"]
+    house.cycle(after=1)
+    assert house.budget.priorities() == []
+
+
+def test_without_a_budget_there_is_no_manual_priority(monkeypatch):
+    home = House(monkeypatch, power_budget_enabled=False)
+    home.cycle()
+    home.budget.prioritize("studio", ())
+    assert home.budget.priorities() == []
+    home.settings["power_budget_enabled"] = True
+    home.cycle(watts=1001)
+    home.budget.prioritize("studio", ())
+    home.settings["power_budget_enabled"] = False
+    home.cycle()
+    assert home.budget.priorities() == []

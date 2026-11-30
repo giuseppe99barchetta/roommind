@@ -189,6 +189,12 @@ def _get_room_display_name(hass: HomeAssistant, area_id: str) -> str:
     return name[:1].upper() + name[1:]
 
 
+def _manual_choice(room: dict) -> tuple:
+    """The room settings that a person's request sets. The request ends when they change."""
+    keys = ("override_type", "override_heat", "override_cool", "override_until", "room_hvac_mode")
+    return tuple(room.get(key) for key in keys)
+
+
 def _coordination_priority(live: dict) -> float:
     """Score a room's next-cycle admission priority for shared AC capacity.
 
@@ -613,6 +619,13 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     except Exception:
                         _LOGGER.warning("Mold exposure history failed for '%s'", area_id)
 
+        for area_id in self._power_budget_manager.priorities():
+            # Live: the request may be newer than this cycle's snapshot
+            live_room = store.get_room(area_id)
+            choice = self._power_budget_manager.priority_choice(area_id)
+            if area_id not in rooms or live_room is None or _manual_choice(live_room) != choice:
+                self._power_budget_manager.release_priority(area_id)
+
         # Bootstrap before building budget reservations: the first coordinator
         # cycle after a restart can use historical AC peaks without waiting for
         # live samples. Running loads are already included by the house meter.
@@ -679,7 +692,15 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         await self._async_process_pending_shutdowns()
 
         priorities = {area_id: _coordination_priority(self.rooms.get(area_id, {})) for area_id in rooms}
-        room_order = sorted(rooms, key=lambda area_id: (-priorities[area_id], area_id))
+        manual = self._power_budget_manager.priorities()
+        room_order = sorted(
+            rooms,
+            key=lambda area_id: (
+                manual.index(area_id) if area_id in manual else len(manual),
+                -priorities[area_id],
+                area_id,
+            ),
+        )
         for rank, area_id in enumerate(room_order, start=1):
             room = rooms[area_id]
             # Live, not this cycle's snapshot: a room deleted or resting since the cycle began
@@ -687,8 +708,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 self._model_inputs.unusable(area_id)
                 continue
             room_began = time.monotonic()
+            processed: dict | None = None
             try:
-                room_state = await self._async_process_room(
+                processed = room_state = await self._async_process_room(
                     room,
                     settings,
                     outdoor_forecast,
@@ -715,6 +737,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             finally:
                 if any(activated_since(eid, room_began) for eid in get_ac_eids(room.get("devices", []))):
                     self._power_budget_manager.start(area_id)
+                self._update_manual_priority(area_id, room, processed)
 
         self._humidity_sensor_snapshot = {}
         self._humidity_mold_snapshot = {}
@@ -1197,6 +1220,37 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 # Also invalidate a coordinator snapshot taken while this
                 # command was waiting for or holding the room lock.
                 self._manual_command_generations[area_id] += 1
+
+    def prioritize_manual_request(self, area_id: str) -> None:
+        """Let the room a person has just changed go first. Call after saving the change."""
+        room = self.hass.data[DOMAIN]["store"].get_room(area_id)
+        if room is not None:
+            self._power_budget_manager.prioritize(area_id, _manual_choice(room))
+
+    def _update_manual_priority(self, area_id: str, room: dict, state: dict | None) -> None:
+        """After processing, keep a request in front only while the room needs it.
+
+        It holds back other starts only while power is all that its AC waits for.
+        """
+        budget = self._power_budget_manager
+        if budget.priority_choice(area_id) != _manual_choice(room):
+            return  # None, or newer than this cycle's snapshot
+        # A failed room, an open window or a missing temperature says nothing about the need
+        ready = state is not None and state.get("current_temp") is not None and not state.get("window_open")
+        if ready and state is not None and state.get("requested_mode", MODE_IDLE) == MODE_IDLE:
+            budget.release_priority(area_id)
+            return
+        controlled = self._live_climate_control_active() and room.get("climate_control_enabled", True)
+        can_start = controlled and any(
+            not is_held(eid)
+            and (ac := self.hass.states.get(eid)) is not None
+            and ac.state not in ("unknown", "unavailable")
+            and self._compressor_manager.check_can_activate(eid)
+            for eid in get_ac_eids(room.get("devices", []))
+        )
+        # Without an estimate, the AC cannot start however much power is free
+        refused = budget.denial(area_id) not in (None, "estimate_missing")
+        budget.set_priority_waiting(area_id, ready and can_start and refused)
 
     def _ac_area(self, entity_id: str) -> str | None:
         """Room that has *entity_id* configured as an AC."""

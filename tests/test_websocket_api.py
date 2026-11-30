@@ -738,6 +738,18 @@ async def test_override_set_boost(ws_hass, store, connection):
 
 
 @pytest.mark.asyncio
+async def test_override_from_the_panel_is_a_manual_request(ws_hass, store, connection):
+    await store.async_load()
+    await _save_room(ws_hass, connection, {"id": 2, "type": "roommind/rooms/save", "area_id": "living"})
+    coordinator = MagicMock(async_request_refresh=AsyncMock())
+    coordinator.prioritize_manual_request.side_effect = lambda area_id: store.get_room(area_id)["override_heat"] / 1
+    with patch("custom_components.roommind.websocket_api._get_coordinator", return_value=coordinator):
+        msg = {"id": 3, "type": "roommind/override/set", "area_id": "living", "override_type": "custom", "heat": 22.0}
+        await _override_set(ws_hass, connection, msg)
+    coordinator.prioritize_manual_request.assert_called_once_with("living")  # After the change was saved
+
+
+@pytest.mark.asyncio
 async def test_override_set_eco(ws_hass, store, connection):
     """Setting an eco override uses the room's eco_temp."""
     await store.async_load()

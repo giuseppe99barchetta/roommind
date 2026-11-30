@@ -225,7 +225,16 @@ class RoomMindOverrideClimate(CoordinatorEntity, ClimateEntity):
                 "override_type": OVERRIDE_CUSTOM,
             },
         )
+        self._prioritize_user_request()
         await self.coordinator.async_request_refresh()
+
+    def _prioritize_user_request(self) -> None:
+        """Put the room first if Home Assistant knows that a person made this call.
+
+        Automations have no user. HomeKit calls have none either, so they look the same.
+        """
+        if self._context is not None and self._context.user_id is not None:
+            self.coordinator.prioritize_manual_request(self._area_id)
 
     def _manual_activation_guard(self, mode: str) -> None:
         """Reject manual thermal activation when a hard safety blocks it."""
@@ -288,6 +297,8 @@ class RoomMindOverrideClimate(CoordinatorEntity, ClimateEntity):
             updates = None
         if updates is not None:
             await store.async_update_room(self._area_id, updates)
+            if hvac_mode != HVACMode.OFF:
+                self._prioritize_user_request()
         await self.coordinator.async_request_refresh()
 
 
@@ -673,6 +684,7 @@ class RoomMindClimate(RoomMindOverrideClimate):
                 "override_type": OVERRIDE_CUSTOM,
             },
         )
+        self._prioritize_user_request()
         await self.coordinator.async_request_refresh()
 
     async def _async_apply_manual_temperature(self, selected: HVACMode, heat: float, cool: float) -> None:
@@ -767,6 +779,9 @@ class RoomMindClimate(RoomMindOverrideClimate):
             await self.coordinator.hass.data[DOMAIN]["store"].async_update_room(self._area_id, updates)
             if mode != "off":
                 await self._async_apply_stored_ac_options(defer_adaptive_fan=mode in ("auto", "heat"))
+        if mode == "auto" and previous == "off":
+            # Turned on. Other modes start the AC directly, or are refused and not saved.
+            self._prioritize_user_request()
         await self.coordinator.async_request_refresh()
 
     async def async_exit_auxiliary_mode(self) -> None:

@@ -8,8 +8,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from homeassistant.components.climate import HVACMode
+from homeassistant.core import Context
 
-from custom_components.roommind.climate import RoomMindClimate
+from custom_components.roommind.climate import RoomMindClimate, RoomMindOverrideClimate
 from custom_components.roommind.coordinator import _coordination_priority
 from custom_components.roommind.managers.energy_manager import EnergyManager
 from custom_components.roommind.managers.power_budget_manager import read_loads
@@ -293,3 +295,179 @@ def test_waiting_raises_the_priority_up_to_one_degree():
     assert base < _coordination_priority(_live(19.5, power_budget_waiting_since=now - 600)) < base + 10
     assert _coordination_priority(_live(19.5, power_budget_waiting_since=now - 86400)) == base + 10
     assert _coordination_priority(_live(19.5, power_budget_waiting_since=now + 3600)) == base
+
+
+class ManualHome(TwoRooms):
+    """The studio is less cold than the other room, so only a manual request puts it first."""
+
+    def __init__(self, hass, entry, *, studio=20.5, **kwargs):
+        super().__init__(hass, entry, studio=studio, **kwargs)
+
+        async def update(area_id, changes):
+            self.rooms[area_id].update(changes)
+
+        self.store.async_update_room = AsyncMock(side_effect=update)
+        self.budget = self.coordinator._power_budget_manager
+
+    async def ask(self, area_id=STUDIO, *, user="person", temperature=22.0, cls=RoomMindClimate):
+        entity = cls(self.coordinator, area_id)
+        entity.hass = self.hass
+        entity.async_set_context(Context(user_id=user))
+        await entity.async_set_temperature(temperature=temperature)
+        return entity
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cls", [RoomMindClimate, RoomMindOverrideClimate])
+async def test_a_manual_request_starts_before_a_colder_room(hass, mock_config_entry, cls):
+    home = ManualHome(hass, mock_config_entry)
+    home.meter(3900)
+    data = await home.cycle()
+    assert data["rooms"][AREA]["coordination_priority"] >= data["rooms"][STUDIO]["coordination_priority"]
+    await home.ask(cls=cls)
+    data = await home.cycle()
+    assert data["rooms"][STUDIO]["coordination_rank"] == 1
+    assert data["rooms"][STUDIO]["power_budget_reason"] == "insufficient_power"
+    assert data["rooms"][AREA]["power_budget_reason"] == "manual_priority"
+    home.meter(500)
+    await home.cycle()
+    assert home.started(OTHER) and not home.started(AC)
+    home.meter(501)
+    data = await home.cycle()
+    assert home.budget.priorities() == []
+    assert data["rooms"][AREA]["power_budget_reason"] == "insufficient_power"
+
+
+@pytest.mark.asyncio
+async def test_an_automation_gets_no_priority(hass, mock_config_entry):
+    home = ManualHome(hass, mock_config_entry)
+    await home.cycle()
+    home.states[OTHER].state = "off"
+    await home.ask(user=None)
+    assert home.budget.priorities() == []
+
+
+@pytest.mark.asyncio
+async def test_only_turning_a_room_on_to_auto_is_a_request(hass, mock_config_entry):
+    home = ManualHome(hass, mock_config_entry)
+    home.meter(3900)
+    await home.cycle()
+    entity = home.entity(STUDIO)
+    entity.async_set_context(Context(user_id="person"))
+    await entity.async_set_hvac_mode(HVACMode.AUTO)
+    assert home.budget.priorities() == []
+    await entity.async_set_hvac_mode(HVACMode.OFF)
+    assert home.budget.priorities() == []
+    await entity.async_set_hvac_mode(HVACMode.AUTO)
+    assert home.budget.priorities() == [STUDIO]
+
+
+@pytest.mark.asyncio
+async def test_a_legacy_override_turned_on_is_a_request(hass, mock_config_entry):
+    home = ManualHome(hass, mock_config_entry)
+    home.meter(3900)
+    await home.cycle()
+    entity = RoomMindOverrideClimate(home.coordinator, STUDIO)
+    entity.hass = hass
+    entity.async_set_context(Context(user_id="person"))
+    await entity.async_set_hvac_mode(HVACMode.OFF)
+    assert home.budget.priorities() == []
+    await entity.async_set_hvac_mode(HVACMode.HEAT)
+    assert home.budget.priorities() == [STUDIO]
+
+
+@pytest.mark.asyncio
+async def test_a_request_ends_when_it_is_cancelled_or_replaced(hass, mock_config_entry):
+    home = ManualHome(hass, mock_config_entry)
+    home.meter(3900)
+    await home.cycle()
+    for change in ({"override_heat": None, "override_cool": None}, {"override_heat": 20.0}):
+        await home.ask()
+        home.studio.update(change)
+        await home.cycle()
+        assert home.budget.priorities() == []
+
+
+@pytest.mark.asyncio
+async def test_a_request_ends_when_its_room_is_gone_or_warm_enough(hass, mock_config_entry):
+    home = ManualHome(hass, mock_config_entry)
+    home.meter(3900)
+    await home.cycle()
+    await home.ask()
+    home.states[STUDIO_TEMP].state = "23"
+    await home.cycle()
+    assert home.budget.priorities() == []
+    home.states[STUDIO_TEMP].state = "20.5"
+    await home.ask()
+    del home.rooms[STUDIO]
+    await home.cycle()
+    assert home.budget.priorities() == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("blocker", [None, "compressor", "unavailable", "held", "estimate", "control", "failure"])
+async def test_a_request_that_waits_for_something_else_blocks_nobody(hass, mock_config_entry, blocker):
+    """The studio needs more power than there is, so only the blocker decides."""
+    home = ManualHome(hass, mock_config_entry, watts=1000)
+    home.studio["heat_pump_power_watts"] = 9000
+    home.meter(3900)
+    await home.cycle()
+    await home.ask()
+    process = home.coordinator._async_process_room
+
+    async def fail(room, *args, **kwargs):
+        if room["area_id"] == STUDIO:
+            raise RuntimeError("broken")
+        return await process(room, *args, **kwargs)
+
+    patches = {
+        "compressor": patch.object(
+            home.coordinator._compressor_manager, "check_can_activate", side_effect=lambda eid: eid != OTHER
+        ),
+        "held": patch("custom_components.roommind.coordinator.is_held", side_effect=lambda eid: eid == OTHER),
+        "failure": patch.object(home.coordinator, "_async_process_room", fail),
+    }
+    if blocker == "unavailable":
+        home.states[OTHER].state = "unavailable"
+    elif blocker == "estimate":
+        home.studio["heat_pump_power_watts"] = 0
+    elif blocker == "control":
+        home.studio["climate_control_enabled"] = False
+    with patches.get(blocker, patch("time.tzset", create=True)):
+        home.meter(500)
+        await home.cycle()
+        assert bool(home.started(AC)) == (blocker is not None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("blocker", [None, "window", "temperature", "held"])
+async def test_a_refused_request_that_cannot_start_is_kept_but_blocks_nobody(hass, mock_config_entry, blocker):
+    home = ManualHome(hass, mock_config_entry)
+    home.meter(3900)
+    await home.cycle()
+    await home.ask()
+    budget = home.budget
+    assert budget.denial(STUDIO) == "insufficient_power"
+    state = {"requested_mode": "heating", "current_temp": 20.5, "window_open": False}
+    if blocker == "window":
+        state.update(requested_mode="idle", window_open=True)
+    elif blocker == "temperature":
+        state.update(requested_mode="idle", current_temp=None)
+    with patch("custom_components.roommind.coordinator.is_held", return_value=blocker == "held"):
+        home.coordinator._update_manual_priority(STUDIO, home.studio, state)
+    assert budget.priorities() == [STUDIO]
+    assert not budget.request_heat_pump(AREA, 50, False)
+    assert budget.denial(AREA) == ("insufficient_power" if blocker else "manual_priority")
+
+
+@pytest.mark.asyncio
+async def test_a_request_newer_than_the_cycle_is_left_alone(hass, mock_config_entry):
+    home = ManualHome(hass, mock_config_entry)
+    home.meter(3900)
+    await home.cycle()
+    snapshot = dict(home.studio)
+    await home.ask()
+    home.coordinator._update_manual_priority(STUDIO, snapshot, {"requested_mode": "idle", "current_temp": 20.5})
+    assert home.budget.priorities() == [STUDIO]
+    assert not home.budget.request_heat_pump(AREA, 50, False)
+    assert home.budget.denial(AREA) == "manual_priority"
