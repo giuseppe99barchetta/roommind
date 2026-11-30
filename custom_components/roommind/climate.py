@@ -229,11 +229,9 @@ class RoomMindOverrideClimate(CoordinatorEntity, ClimateEntity):
         await self.coordinator.async_request_refresh()
 
     def _prioritize_user_request(self) -> None:
-        """Put the room first if Home Assistant knows that a person made this call.
-
-        Automations have no user. HomeKit calls have none either, so they look the same.
-        """
-        if self._context is not None and self._context.user_id is not None:
+        """Put the room first if a user or HomeKit made this call. Automations have neither."""
+        context = self._context
+        if context is not None and (context.user_id is not None or context.id in self.coordinator.homekit_calls):
             self.coordinator.prioritize_manual_request(self._area_id)
 
     def _manual_activation_guard(self, mode: str) -> None:

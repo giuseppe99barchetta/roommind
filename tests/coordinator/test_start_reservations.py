@@ -9,8 +9,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.components.climate import HVACMode
-from homeassistant.core import Context
+from homeassistant.core import Context, Event
 
+from custom_components.roommind import async_setup_entry, async_track_homekit_calls
 from custom_components.roommind.climate import RoomMindClimate, RoomMindOverrideClimate
 from custom_components.roommind.coordinator import _coordination_priority
 from custom_components.roommind.managers.energy_manager import EnergyManager
@@ -345,6 +346,45 @@ async def test_an_automation_gets_no_priority(hass, mock_config_entry):
     home.states[OTHER].state = "off"
     await home.ask(user=None)
     assert home.budget.priorities() == []
+
+
+@pytest.mark.asyncio
+async def test_a_homekit_call_is_a_request_but_an_automation_it_triggers_is_not(hass, mock_config_entry):
+    home = ManualHome(hass, mock_config_entry)
+    home.meter(3900)
+    await home.cycle()
+    hass.bus.async_listen = MagicMock()
+    unsub = async_track_homekit_calls(hass, home.coordinator)
+    assert unsub is hass.bus.async_listen.return_value
+    event_type, listener = hass.bus.async_listen.call_args.args
+    assert event_type == "homekit_state_change"
+
+    call = Context()  # HomeKit fires its event and calls the service with one context
+    listener(Event(event_type, {}, context=call))
+    entity = home.entity(STUDIO)
+    entity.async_set_context(Context(parent_id=call.id))
+    await entity.async_set_temperature(temperature=22.0)
+    assert home.budget.priorities() == []
+    entity.async_set_context(call)
+    await entity.async_set_temperature(temperature=22.0)
+    assert home.budget.priorities() == [STUDIO]
+
+
+@pytest.mark.asyncio
+async def test_setup_listens_for_homekit_calls_until_unload(hass, mock_config_entry):
+    hass.data = {"roommind": {"store": MagicMock()}}
+    hass.bus.async_listen = MagicMock(side_effect=lambda event_type, _listener: event_type)
+    hass.config_entries.async_forward_entry_setups = AsyncMock()
+    mock_config_entry.async_on_unload = MagicMock()
+    module = "custom_components.roommind."
+    with (
+        patch(f"{module}RoomMindCoordinator", return_value=MagicMock(async_config_entry_first_refresh=AsyncMock())),
+        patch(f"{module}_async_register_panel", AsyncMock()),
+        patch(f"{module}_async_register_card", AsyncMock()),
+        patch(f"{module}_async_check_version_mismatch", AsyncMock()),
+    ):
+        assert await async_setup_entry(hass, mock_config_entry)
+    mock_config_entry.async_on_unload.assert_any_call("homekit_state_change")
 
 
 @pytest.mark.asyncio

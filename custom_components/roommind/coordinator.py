@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections import deque
 from collections.abc import AsyncIterator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
@@ -486,6 +487,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         # command from the canonical climate entity.
         self._room_command_locks: dict[str, asyncio.Lock] = {}
         self._manual_command_generations: dict[str, int] = {}
+        self.homekit_calls: deque[str] = deque(maxlen=50)  # Context IDs of recent HomeKit calls
         # Per-entity cache of schedule blocks; fallback when schedule.get_schedule fails (#308)
         self._schedule_blocks_cache: dict[str, dict] = {}
         # Entity platform callbacks, set by platform async_setup_entry

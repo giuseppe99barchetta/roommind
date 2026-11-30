@@ -15,7 +15,7 @@ from homeassistant.components.frontend import (
 )
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import Event, HomeAssistant
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import issue_registry as ir
@@ -60,6 +60,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Before the first refresh: an area created or deleted during setup is not missed (#494);
     # events arriving before the coordinator is stored are reconciled by its cycle
     entry.async_on_unload(async_track_area_changes(hass))
+    entry.async_on_unload(async_track_homekit_calls(hass, coordinator))
     await coordinator.async_config_entry_first_refresh()
 
     hass.data[DOMAIN][entry.entry_id] = coordinator
@@ -94,6 +95,20 @@ def async_track_area_changes(hass: HomeAssistant) -> Callable[[], None]:
             await coordinator.async_room_resumed(area_id)
 
     unsub: Callable[[], None] = hass.bus.async_listen(ar.EVENT_AREA_REGISTRY_UPDATED, _async_area_updated)
+    return unsub
+
+
+def async_track_homekit_calls(hass: HomeAssistant, coordinator: RoomMindCoordinator) -> Callable[[], None]:
+    """Remember the calls HomeKit makes, which have no user.
+
+    HomeKit fires this event just before each service call, with the same context.
+    """
+
+    @callback
+    def _homekit_call(event: Event) -> None:
+        coordinator.homekit_calls.append(event.context.id)
+
+    unsub: Callable[[], None] = hass.bus.async_listen("homekit_state_change", _homekit_call)
     return unsub
 
 
