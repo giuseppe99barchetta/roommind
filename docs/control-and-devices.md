@@ -216,6 +216,37 @@ Limits:
 
 Before 1.15.0, `thermal_rate_c_per_h` compared two control cycles and `learning_samples` counted only rising readings. Review any template or automation that uses either attribute.
 
+## Power Budget And AC Starts
+
+With the power budget on, RoomMind starts an AC or dehumidifier only if the house has enough free power. House meters and AC power readings lag behind, so RoomMind keeps the expected power of each new start reserved.
+
+- **When it begins:** when RoomMind sends a start command that the budget admitted, or sees the device turn on by itself, for example from a remote control. An AC that becomes unavailable and comes back is not a new start.
+- **When it shrinks:** when the AC's own power reading changes after the start, and a later house meter reading also shows the rise. This needs an AC power sensor, and only works while there is one open start. With several, RoomMind cannot tell whose power the meter shows, so all of them stay fully reserved.
+- **When it ends:** after 10 minutes at most. It ends after 2 minutes if the device never turns on, or 2 minutes after RoomMind last saw it on.
+- **After a suspension:** while an AC is suspended and for 10 minutes afterwards, each new start waits for a meter reading newer than the previous start. Manual starts through RoomMind wait too. At other times, several devices can start together if they fit.
+
+`power_budget_reason`, an attribute of the room's comfort score sensor, shows why a start was refused in the latest control cycle. It is empty when none was refused:
+
+| Value | Meaning |
+| --- | --- |
+| `insufficient_power` | Not enough free power after the reservations |
+| `start_in_progress` | Another start is waiting for a newer meter reading |
+| `reading_stale` | The meter has not reported for more than 3 minutes |
+| `reading_missing` | The meter has no valid value |
+| `estimate_missing` | The AC has no nominal power and not enough history |
+
+`sensor.roommind_reserved_power` now shows only the power subtracted from the available power. Before 1.17.0 it also included running devices, which the meter already counts. Check any template or automation that uses it.
+
+**Room order:** the room furthest from its target, in the direction it needs, goes first. A warm room no longer goes before a cold one when both need heat. Occupied rooms still come first. A refused room slowly moves up, by at most as much as 1 °C of extra difference. The order also applies without the power budget. It can then change the order of commands and, with compressor groups, which room starts first.
+
+**Limits**
+
+- The budget limits new starts. It does not turn off running devices or limit their power.
+- Each room counts as one load. A second AC in a room that is already running is not checked, and neither is a running AC whose compressor stops and starts again.
+- Direct starts from a remote control, the AC's app or another automation are reserved only once RoomMind sees them. It cannot refuse them.
+- Reservations are not saved. After a restart, devices that are already on are not counted as new starts, even if they have just started.
+- If the stored setting `power_budget_unavailable_behavior` is `allow`, starts are not limited while the meter has no valid reading. The default, `boiler`, refuses them.
+
 ## Suspending An AC (Load Shedding)
 
 `roommind.suspend_device` keeps one AC off until it is resumed or the suspension expires. It does not change the room's mode, targets, schedule or overrides. Other devices in the room keep working.
@@ -279,5 +310,5 @@ If a suspension cannot be saved, the action fails. RoomMind still tries to turn 
 - A remote control, the AC's own app or another automation can still turn the AC on. RoomMind tries to turn it off a few times, then reports it.
 - A compressor group action script can also start devices. RoomMind cannot check what it does.
 - Without the power budget, RoomMind has no power limit when a suspension ends.
-- Releasing several ACs at once can start them before the meter shows the first one. Release them one at a time, a few minutes apart.
+- Starting one AC at a time after a suspension needs the power budget. Without it, release the ACs one at a time, a few minutes apart.
 - Versions before 1.16.0 ignore saved suspensions. Resume every AC before you downgrade.

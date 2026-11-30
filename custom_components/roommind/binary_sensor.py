@@ -208,7 +208,7 @@ class RoomMindEnergySuspendedSensor(CoordinatorEntity, BinarySensorEntity):
                 "energy_hold": devices,
                 "window": live.get("window_open"),
                 "forced_off": live.get("force_off"),
-                "power_budget": live.get("power_budget_blocked"),
+                "power_budget": live.get("power_budget_blocked") or live.get("power_budget_reason"),
                 "compressor_min_off": live.get("compressor_protection_reason") == "min_off",
             }
             blocked_by = [reason for reason, active in reasons.items() if active]

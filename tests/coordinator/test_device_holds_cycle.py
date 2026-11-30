@@ -58,6 +58,7 @@ class Cycle(Home):
     async def cycle(self):
         self.calls.clear()
         data = await self.coordinator._async_update_data()
+        self.reserved_power = data["reserved_power"]  # Grants end with the cycle
         return data["rooms"][AREA]
 
     def started(self, entity_id):
@@ -273,7 +274,7 @@ async def test_a_held_device_reserves_no_power(hass, mock_config_entry, native):
     _meter(home, 500)
     await home.suspend()
     state = await home.cycle()
-    assert home.coordinator._power_budget_manager.status().reserved_watts == 0
+    assert home.reserved_power == 0
     assert state["power_budget_blocked"] is False
 
 
@@ -287,7 +288,7 @@ async def test_radiators_need_no_power_for_a_held_ac(hass, mock_config_entry):
     await home.suspend()
     state = await home.cycle()
     assert home.states[TRV].state == "heat"
-    assert home.coordinator._power_budget_manager.status().reserved_watts == 0
+    assert home.reserved_power == 0
     assert state["power_budget_blocked"] is False
 
 
@@ -302,7 +303,7 @@ async def test_drying_reserves_no_power_for_a_held_device(hass, mock_config_entr
     await home.suspend()
     with _drying(home, strategy):
         await home.cycle()
-    assert home.coordinator._power_budget_manager.status().reserved_watts == 0
+    assert home.reserved_power == 0
 
 
 @pytest.mark.asyncio

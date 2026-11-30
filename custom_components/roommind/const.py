@@ -293,6 +293,7 @@ VALVE_DWELL_SECONDS = 600  # Minimum time a valve position stays before a small 
 VALVE_DEADBAND_PCT = 5  # Smaller position changes are not sent
 HOLD_STOP_TIMEOUT_SECONDS = 10  # Time limit of one command that turns off a held device
 HOLD_STOP_RETRY_SECONDS = 20  # Minimum time between those commands
+HOLD_RECOVERY_SECONDS = 600  # After a hold ends, ACs start one at a time
 HOLD_STOP_MAX_ATTEMPTS = 3  # Afterwards the device is reported instead of commanded
 
 COMPRESSOR_STATE_SETTLE_SECONDS = (

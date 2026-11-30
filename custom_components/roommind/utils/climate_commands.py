@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable
+from time import monotonic
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -15,6 +16,7 @@ from homeassistant.core import HomeAssistant
 _LOGGER = logging.getLogger(__name__)
 
 _held: set[str] = set()
+_activated: dict[str, float] = {}
 
 
 def set_held_devices(entity_ids: Iterable[str]) -> None:
@@ -28,6 +30,11 @@ def is_held(entity_id: str) -> bool:
     return entity_id in _held
 
 
+def activated_since(entity_id: str, moment: float) -> bool:
+    """Whether a command that can start this device was sent at or after a monotonic time."""
+    return _activated.get(entity_id, -1.0) >= moment
+
+
 async def async_climate_call(hass: HomeAssistant, service: str, data: dict[str, Any], **kwargs: Any) -> bool:
     """Call a climate service. Returns False when a hold blocked it; service errors propagate."""
     entity_id = data.get("entity_id")
@@ -35,5 +42,8 @@ async def async_climate_call(hass: HomeAssistant, service: str, data: dict[str, 
     if isinstance(entity_id, str) and is_held(entity_id) and not turns_off:
         _LOGGER.debug("climate.%s not sent to '%s': the device is on hold", service, entity_id)
         return False
+    if isinstance(entity_id, str) and data.get("hvac_mode") not in (None, "off", "fan_only"):
+        # Before the call: it can be slow, or fail after the device got the command
+        _activated[entity_id] = monotonic()
     await hass.services.async_call("climate", service, data, **kwargs)
     return True

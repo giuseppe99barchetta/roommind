@@ -205,6 +205,7 @@ class RoomMindComfortScoreSensor(_RoomMindBaseSensor):
                     "compressor_protection_active",
                     "compressor_protection_reason",
                     "power_budget_blocked",
+                    "power_budget_reason",
                     "boiler_wait",
                     "preconditioning_active",
                     "airing_recommended",

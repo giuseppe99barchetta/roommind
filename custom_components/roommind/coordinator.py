@@ -43,6 +43,7 @@ from .const import (
     HEATING_SYSTEM_RADIATOR,
     HISTORY_ROTATE_CYCLES,
     HISTORY_WRITE_CYCLES,
+    HOLD_RECOVERY_SECONDS,
     HOLD_STOP_MAX_ATTEMPTS,
     HOLD_STOP_RETRY_SECONDS,
     HOLD_STOP_TIMEOUT_SECONDS,
@@ -120,7 +121,7 @@ from .managers.heat_source_orchestrator import (
 from .managers.model_inputs import ModelInputs
 from .managers.mold_manager import MoldManager
 from .managers.pending_shutdowns import PendingShutdowns
-from .managers.power_budget_manager import PowerBudgetManager
+from .managers.power_budget_manager import PowerBudgetManager, read_loads
 from .managers.recent_temps import RECENT_WINDOW_S, RecentTemps
 from .managers.residual_heat_tracker import AfterglowReading, ResidualHeatLearner, ResidualHeatTracker
 from .managers.room_climate import (
@@ -133,7 +134,7 @@ from .managers.weather_manager import WeatherManager
 from .managers.window_impact_manager import WindowImpactManager
 from .managers.window_manager import WindowManager
 from .utils.area_utils import REST_SHUTDOWN_EXPIRED, REST_SWITCHED_OFF, has_area, rooms_with_area
-from .utils.climate_commands import async_climate_call, is_held
+from .utils.climate_commands import activated_since, async_climate_call, is_held
 from .utils.comfort_insights import active_profile, calculate_comfort_score
 from .utils.device_utils import (
     ac_is_in_mode,
@@ -189,15 +190,29 @@ def _get_room_display_name(hass: HomeAssistant, area_id: str) -> str:
 
 
 def _coordination_priority(live: dict) -> float:
-    """Score a room's next-cycle admission priority for shared AC capacity."""
-    current = live.get("current_temp")
-    target = live.get("target_temp")
-    predicted = live.get("predicted_temp")
-    gap = abs(float(current) - float(target)) if current is not None and target is not None else 0.0
-    predicted_gap = abs(float(predicted) - float(target)) if predicted is not None and target is not None else 0.0
+    """Score a room's next-cycle admission priority for shared AC capacity.
+
+    Only a gap in the requested direction counts: a warm room needs no heating.
+    """
+    mode = live.get("requested_mode")
+    target = live.get("heat_target" if mode == MODE_HEATING else "cool_target")
+    if target is None:
+        target = live.get("target_temp")
+
+    def missing(temp: float | None) -> float:
+        if temp is None or target is None or mode not in (MODE_HEATING, MODE_COOLING):
+            return 0.0
+        gap = float(target) - float(temp)
+        return max(0.0, gap if mode == MODE_HEATING else -gap)
+
+    gap = missing(live.get("current_temp"))
+    predicted_gap = missing(live.get("predicted_temp"))
+    # A refused room moves up slowly, by at most as much as a gap of 1 degree
+    waiting_since = live.get("power_budget_waiting_since")
+    waited = min(10.0, max(0.0, time.time() - waiting_since) / 120) if waiting_since else 0.0
     presence = 1.0 if live.get("q_occupancy", 0) else 0.0
     expected_power = float(live.get("predicted_power_w") or 0)
-    return round(presence * 100 + gap * 10 + predicted_gap * 5 - min(expected_power / 1000, 5), 2)
+    return round(presence * 100 + gap * 10 + predicted_gap * 5 + waited - min(expected_power / 1000, 5), 2)
 
 
 # Authoritative inventory of RoomMind-owned entity unique IDs. Per-room IDs use
@@ -454,6 +469,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._binary_sensor_entity_areas: set[str] = set()
         self._air_quality_entity_areas: set[str] = set()
         self._energy_hold_entity_areas: set[str] = set()
+        self._hold_recovery_until = 0.0
         # Air quality per room (CO2/VOC with hysteresis) and the ventilation RoomMind runs for it (#267)
         self._air_quality = AirQualityTracker()
         self._ventilation = VentilationController(hass)
@@ -600,23 +616,12 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         # Bootstrap before building budget reservations: the first coordinator
         # cycle after a restart can use historical AC peaks without waiting for
         # live samples. Running loads are already included by the house meter.
-        running_loads: dict[str, float] = {}
-        for area_id, room in rooms.items():
-            nominal_w = float(room.get("heat_pump_power_watts", 0) or 0)
-            physical_mode = self._energy_manager._physical_mode(self.hass, room, "idle")
-            if physical_mode in ("heating", "cooling", "dry"):
-                running_loads[area_id] = self._energy_manager.budget_power_w(area_id, physical_mode, nominal_w)
-            elif any(is_compressor_active(self.hass.states.get(eid)) for eid in get_ac_eids(room.get("devices", []))):
-                # Physically running in a mode _physical_mode can't classify
-                # (e.g. heat_cool/auto); routing history alone never pre-admits.
-                running_loads[area_id] = self._energy_manager.budget_power_w(area_id, "heating", nominal_w)
-        for room in rooms.values():
-            device = room.get("dehumidifier") or {}
-            eid = device.get("entity_id")
-            state = self.hass.states.get(eid) if eid else None
-            if state is not None and state.state == "on":
-                running_loads[f"dehumidifier:{eid}"] = float(device.get("power_watts", 0))
-        self._power_budget_manager.begin_cycle(self.hass, settings, running_loads)
+        self._power_budget_manager.begin_cycle(
+            self.hass,
+            settings,
+            **read_loads(self.hass, self._energy_manager, rooms),
+            one_at_a_time=self.starts_one_at_a_time(),
+        )
 
         room_states: dict[str, dict] = {}
 
@@ -673,16 +678,15 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
         await self._async_process_pending_shutdowns()
 
-        room_order = sorted(
-            rooms,
-            key=lambda area_id: (-_coordination_priority(self.rooms.get(area_id, {})), area_id),
-        )
+        priorities = {area_id: _coordination_priority(self.rooms.get(area_id, {})) for area_id in rooms}
+        room_order = sorted(rooms, key=lambda area_id: (-priorities[area_id], area_id))
         for rank, area_id in enumerate(room_order, start=1):
             room = rooms[area_id]
             # Live, not this cycle's snapshot: a room deleted or resting since the cycle began
             if not self._room_still_runs(area_id):
                 self._model_inputs.unusable(area_id)
                 continue
+            room_began = time.monotonic()
             try:
                 room_state = await self._async_process_room(
                     room,
@@ -696,13 +700,21 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     if store.get_room(area_id) is not None:
                         self._forget_room(area_id)
                     continue
-                room_state["coordination_priority"] = _coordination_priority(self.rooms.get(area_id, {}))
+                refusal = self._power_budget_manager.denial(area_id)
+                room_state["power_budget_reason"] = refusal
+                room_state["power_budget_waiting_since"] = (
+                    self.rooms.get(area_id, {}).get("power_budget_waiting_since") or time.time() if refusal else None
+                )
+                room_state["coordination_priority"] = priorities[area_id]
                 room_state["coordination_rank"] = rank
                 room_states[area_id] = room_state
             except Exception:
                 _LOGGER.exception("Room '%s': processing failed, skipping", area_id)
                 # A cycle without training: this interval's model inputs are not replayable
                 self._model_inputs.unusable(area_id)
+            finally:
+                if any(activated_since(eid, room_began) for eid in get_ac_eids(room.get("devices", []))):
+                    self._power_budget_manager.start(area_id)
 
         self._humidity_sensor_snapshot = {}
         self._humidity_mold_snapshot = {}
@@ -920,6 +932,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
         await async_sync_room_issues(self.hass, room_states, rooms)
         budget = self._power_budget_manager.status()
+        self._power_budget_manager.end_cycle()
         return {
             "rooms": room_states,
             "boiler_demand": self._boiler_manager.demand_count,
@@ -1245,6 +1258,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
     async def async_resume_device(self, entity_id: str, source: str, reason: str) -> dict[str, Any]:
         """Remove one hold and let the next cycle decide. Never starts the device."""
+        self.starts_one_at_a_time()  # Begin the recovery now: no cycle may have seen this hold
         before = self._device_holds.snapshot()
         status = self._device_holds.release(entity_id, source, reason, time.time())
         if status != "not_found" and not await self._async_save_holds():
@@ -1282,6 +1296,12 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 return  # Still heating or cooling with another device
         self._previous_modes[area_id] = MODE_IDLE
         self._mode_on_since.pop(area_id, None)
+
+    def starts_one_at_a_time(self) -> bool:
+        """Whether an AC is held, or was in the last minutes: starts then wait for the meter."""
+        if self._device_holds.held_devices():
+            self._hold_recovery_until = time.monotonic() + HOLD_RECOVERY_SECONDS
+        return time.monotonic() < self._hold_recovery_until
 
     def describe_holds(self, entity_id: str) -> list[dict[str, Any]]:
         """Holds on a device for responses and entities. Fixed times only, so they are cheap to record."""

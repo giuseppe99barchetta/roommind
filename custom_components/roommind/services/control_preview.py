@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from typing import Any
 
 from homeassistant.core import HomeAssistant
 
-from ..managers.power_budget_manager import PowerBudgetManager
+from ..managers.power_budget_manager import read_loads
 from ..utils.device_utils import get_ac_eids
 from ..utils.room_insights import build_decision_reasons
 
@@ -22,20 +23,12 @@ def build_control_preview(
     if mode not in ("heating", "cooling", "dry"):
         raise ValueError("Unsupported preview mode")
     energy = coordinator._energy_manager
-    running_loads = {}
-    running_rooms = set()
-    for area_id, room in rooms.items():
-        acs = get_ac_eids(room.get("devices", []))
-        if any((state := hass.states.get(eid)) is not None and state.state in ("heat", "cool", "dry") for eid in acs):
-            running_rooms.add(area_id)
-            physical = energy._physical_mode(hass, room, "idle")
-            running_loads[area_id] = energy.budget_power_w(
-                area_id, physical, float(room.get("heat_pump_power_watts", 0) or 0)
-            )
+    loads = read_loads(hass, energy, rooms)
+    running_rooms = set(loads["running_loads"])
 
-    # Independent manager: never alter the coordinator's live reservations.
-    budget = PowerBudgetManager()
-    budget.begin_cycle(hass, settings, running_loads)
+    # A copy, so open starts count but the live reservations never change.
+    budget = deepcopy(coordinator._power_budget_manager)
+    budget.begin_cycle(hass, settings, **loads, one_at_a_time=coordinator.starts_one_at_a_time())
     simulated_rooms = {}
     preview_order = sorted(
         rooms,

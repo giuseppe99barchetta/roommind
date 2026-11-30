@@ -625,6 +625,8 @@ class DehumidifierManager:
         ):
             device["reason"] = "power_budget"
             desired = False
+        if desired and not on:
+            budget.start(f"dehumidifier:{eid}")  # The start command follows
         domain = eid.split(".", 1)[0]
         if desired and domain == "humidifier":
             target = device["target_humidity"]

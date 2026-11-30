@@ -32,6 +32,7 @@ from .const import (
 )
 from .control.mpc_controller import async_turn_off_climate, resolve_hvac_mode
 from .coordinator import RoomMindCoordinator, _get_room_display_name
+from .managers.power_budget_manager import read_loads
 from .managers.room_climate import (
     RoomClimateCapabilities,
     _shared_ac_modes,
@@ -251,23 +252,10 @@ class RoomMindOverrideClimate(CoordinatorEntity, ClimateEntity):
         if not settings.get("power_budget_enabled", False):
             return
 
-        running_loads: dict[str, float] = {}
-        for area_id, other in rooms_with_area(self.hass, store.get_rooms()).items():
-            other_acs = get_ac_eids(other.get("devices", []))
-            if any(
-                (state := hass.states.get(entity_id))
-                and state.state not in ("off", "unknown", "unavailable", "fan_only")
-                for entity_id in other_acs
-            ):
-                physical_mode = self.coordinator._energy_manager._physical_mode(hass, other, "idle")
-                running_loads[area_id] = self.coordinator._energy_manager.budget_power_w(
-                    area_id,
-                    physical_mode,
-                    float(other.get("heat_pump_power_watts", 0) or 0),
-                )
-
         budget = self.coordinator._power_budget_manager
-        budget.begin_cycle(hass, settings, running_loads)
+        # Not a new cycle: the grants of one already under way must still count
+        loads = read_loads(hass, self.coordinator._energy_manager, rooms_with_area(hass, store.get_rooms()))
+        budget.refresh(hass, settings, **loads, one_at_a_time=self.coordinator.starts_one_at_a_time())
         if not budget.request_heat_pump(
             self._area_id,
             self.coordinator._energy_manager.budget_power_w(
@@ -275,9 +263,11 @@ class RoomMindOverrideClimate(CoordinatorEntity, ClimateEntity):
                 {"heat": "heating", "cool": "cooling", "dry": "dry"}[mode],
                 float(room.get("heat_pump_power_watts", 0) or 0),
             ),
-            self._area_id in running_loads,
+            False,
         ):
-            raise ValueError("RoomMind power budget blocks this climate activation")
+            reason = budget.denial(self._area_id)
+            raise ValueError(f"RoomMind power budget blocks this climate activation ({reason})")
+        budget.start(self._area_id)  # The start command follows
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Legacy override endpoint behaviour retained for automations."""
