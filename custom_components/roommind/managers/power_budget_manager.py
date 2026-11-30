@@ -24,6 +24,14 @@ _START_RESERVATION_SECONDS = 600.0
 # How long a start waits for its device to report on, or stays after it stops
 _START_CONFIRM_SECONDS = 120.0
 
+# While an AC is on, its compressor may pause and start again. A drop of at least this
+# size between meter readings this close together stays reserved for a while.
+# ponytail: fixed size, above the usual steps of one home's meter; make it a setting if needed
+_DROP_WATTS = 400.0
+_DROP_WINDOW_SECONDS = 180.0
+_DROP_RESERVATION_SECONDS = 600.0
+_DEHUMIDIFIER = "dehumidifier:"
+
 # Device power readings of a load: watts and when the value last changed
 Measurements = Mapping[str, list[tuple[float, datetime]]]
 
@@ -58,10 +66,14 @@ def read_loads(hass: HomeAssistant, energy: EnergyManager, rooms: dict[str, dict
         if eid := device.get("entity_id"):
             state = hass.states.get(eid)
             if state is not None and state.state == "on":
-                running[f"dehumidifier:{eid}"] = float(device.get("power_watts", 0))
+                running[f"{_DEHUMIDIFIER}{eid}"] = float(device.get("power_watts", 0))
             elif is_unknown(eid):
-                unknown.add(f"dehumidifier:{eid}")
+                unknown.add(f"{_DEHUMIDIFIER}{eid}")
     return {"running_loads": running, "unknown": unknown, "measured": measured}
+
+
+def _is_ac(load: str) -> bool:
+    return not load.startswith(_DEHUMIDIFIER)
 
 
 @dataclass(frozen=True)
@@ -90,24 +102,44 @@ class _Start:
         return self.watts - self.shown
 
 
+@dataclass
+class _Drop:
+    """Power that became free while an AC was on, and that it may soon use again."""
+
+    watts: float
+    headroom: float  # Before the drop
+    since: float
+
+
 class PowerBudgetManager:
     """Admit new starts against the house headroom.
 
     A grant lasts for one cycle. Once its command is sent, or a device turns on
     by itself, it becomes a start. A start stays reserved across cycles, because
-    the meter and the device's power readings lag behind.
+    the meter and the device's power readings lag behind. A sudden drop while an
+    AC is on is reserved too, because a paused compressor can start again.
 
     Requests are synchronous, so two rooms cannot use the same headroom.
     """
 
     def __init__(self) -> None:
         self._available: float | None = None
-        self._meter_at: datetime | None = None
+        self._headroom: float | None = None  # Like available, but below zero above the limit
+        self._meter_value: float | None = None
+        # When the value last changed. A report time is no proof of a new measurement:
+        # an integration can publish an old value again.
+        self._meter_changed: datetime | None = None
+        self._meter_config: tuple = ()
+        self._readings: list[tuple[float, float]] = []  # Recent values: when each last held (monotonic) and headroom
+        self._drops: list[_Drop] = []
+        # Including unavailable loads that were on. None until the first reading.
+        self._running: dict[str, float] | None = None
+        self._stopped: list[tuple[float, float]] = []  # Monotonic time and watts not yet seen as a drop
         self._grants: dict[str, float] = {}
         self._starts: dict[str, _Start] = {}
         self._denied: dict[str, str] = {}
         self._already_running: set[str] = set()
-        self._known_running: set[str] | None = None  # None until the first reading
+        self._reading_is_new = False
         self._one_at_a_time = False
         self._enabled = False
         self._conservative = True
@@ -155,45 +187,97 @@ class PowerBudgetManager:
         self._read_meter(hass, settings)
         if not self._enabled:
             self._starts.clear()
-            self._known_running = None
+            self._running = None
+            self._forget_readings()
             return
-        self._update_starts(running_loads, unknown, measured or {}, headroom_before)
+        before = self._running
+        still_unknown = {load: watts for load, watts in (before or {}).items() if load in unknown}
+        self._running = {**still_unknown, **running_loads}
+        # Starts first: their rise must not use up a drop
+        self._update_starts(running_loads, before, measured or {}, headroom_before)
+        self._update_drops(before or {}, self._running)
+
+    def _forget_readings(self) -> None:
+        self._readings.clear()
+        self._drops.clear()
+        self._stopped.clear()
+
+    def _update_drops(self, before: dict[str, float], running: dict[str, float]) -> None:
+        now = monotonic()
+        self._stopped = [(at, watts) for at, watts in self._stopped if now - at <= _DROP_WINDOW_SECONDS]
+        self._stopped += [(now, watts) for load, watts in before.items() if load not in running]
+        self._drops = [drop for drop in self._drops if now - drop.since < _DROP_RESERVATION_SECONDS]
+        if not any(_is_ac(load) for load in running):
+            self._drops.clear()
+
+        headroom = self._headroom
+        if headroom is None:
+            return
+        if not self._starts:  # Otherwise the meter cannot tell which of them it shows
+            for drop in self._drops:
+                drop.watts = min(drop.watts, max(0.0, headroom - drop.headroom))
+            self._drops = [drop for drop in self._drops if drop.watts > 0]
+
+        if not self._reading_is_new:
+            if self._readings:
+                self._readings[-1] = (now, headroom)  # An unchanged value still holds
+            return
+        self._readings = [(at, room) for at, room in self._readings if now - at <= _DROP_WINDOW_SECONDS]
+        lowest = min((room for _, room in self._readings), default=headroom)
+        self._readings.append((now, headroom))
+        freed = headroom - lowest
+        if freed < _DROP_WATTS:
+            return
+        self._readings = [(now, headroom)]  # Count this drop once
+        stopped, self._stopped = self._stopped, []
+        for at, watts in stopped:
+            explained = min(freed, watts)
+            freed -= explained
+            if watts > explained:
+                self._stopped.append((at, watts - explained))
+        # An AC that has only just turned on did not cause it
+        acs = [watts for load, watts in running.items() if _is_ac(load) and load in before]
+        if freed < _DROP_WATTS:
+            return
+        if all(acs):  # Without an estimate, there is no upper limit
+            freed = min(freed, sum(acs) - sum(drop.watts for drop in self._drops))
+        if freed > 0:
+            self._drops.append(_Drop(freed, headroom - freed, now))
 
     def _update_starts(
         self,
         running_loads: dict[str, float],
-        unknown: Collection[str],
+        before: dict[str, float] | None,
         measured: Measurements,
         headroom_before: float | None,
     ) -> None:
         now = monotonic()
-        known = self._known_running
         for load, watts in running_loads.items():
             start = self._starts.get(load)
-            if known is not None and load not in known and (start is None or start.seen):
+            if before is not None and load not in before and (start is None or start.seen):
                 start = self._starts[load] = _Start(max(0.0, watts), headroom_before, utcnow(), now, now)
             if start is not None:
                 start.seen = True
-        self._known_running = set(running_loads) | ((known or set()) & set(unknown))
         for load, start in list(self._starts.items()):
-            if load in self._known_running:
+            if self._running and load in self._running:
                 start.last_seen = now
             if now - start.since >= _START_RESERVATION_SECONDS or now - start.last_seen >= _START_CONFIRM_SECONDS:
                 del self._starts[load]
 
-        # Several open starts: the meter cannot tell whose load it shows, so all stay reserved
-        if len(self._starts) != 1 or self._available is None or self._meter_at is None:
+        # With several starts or a drop, the meter cannot tell whose load it shows: all stay reserved
+        if len(self._starts) != 1 or self._drops or self._available is None or self._meter_changed is None:
             return
         load, start = next(iter(self._starts.items()))
         if start.headroom is None:
             return
         # A cloud reading can be minutes old. It counts only if its value changed after
-        # the start, and the meter reported after that.
-        drawn = sum(watts for watts, changed in measured.get(load, []) if start.at < changed < self._meter_at)
+        # the start, and the meter value changed after that.
+        drawn = sum(watts for watts, changed in measured.get(load, []) if start.at < changed < self._meter_changed)
         start.shown = max(start.shown, min(start.watts, drawn, start.headroom - self._available))
 
     def _read_meter(self, hass: HomeAssistant, settings: dict) -> None:
-        self._meter_at = None
+        self._headroom = None
+        self._reading_is_new = False
         self._sensor_age_seconds = None
         self._sensor_healthy = True
         if not self._enabled:
@@ -204,7 +288,6 @@ class PowerBudgetManager:
         if state is not None:
             reported = getattr(state, "last_reported", None) or getattr(state, "last_updated", None)
             if isinstance(reported, datetime):
-                self._meter_at = reported.astimezone(UTC)
                 age = (utcnow() - reported.astimezone(UTC)).total_seconds()
                 self._sensor_age_seconds = max(0.0, age)
                 if age > _MAX_POWER_READING_AGE_SECONDS or age < -60:
@@ -224,9 +307,19 @@ class PowerBudgetManager:
             return
         max_power = float(settings.get("power_budget_max_watts", 0) or 0)
         reserve = float(settings.get("power_budget_reserve_watts", 0) or 0)
-        self._available = max(
-            0.0, (max_power - value if settings.get("power_sensor_mode") == "consumption" else value) - reserve
-        )
+        mode = settings.get("power_sensor_mode")
+        self._headroom = (max_power - value if mode == "consumption" else value) - reserve
+        self._available = max(0.0, self._headroom)
+
+        config = (sensor, mode, max_power, reserve)
+        if config != self._meter_config:
+            self._meter_config = config
+            self._forget_readings()
+        if value != self._meter_value:
+            changed = getattr(state, "last_changed", None)
+            self._meter_value = value
+            self._meter_changed = changed if isinstance(changed, datetime) else None
+            self._reading_is_new = True
 
     def request_heat_pump(self, load: str, watts: float, already_running: bool) -> bool:
         """Grant a requested start, without charging it twice."""
@@ -244,13 +337,13 @@ class PowerBudgetManager:
                 return True
             reason = "reading_stale" if self._reading_is_old() else "reading_missing"
         elif self._one_at_a_time and any(
-            self._meter_at is None or self._meter_at <= start.at
+            self._meter_changed is None or self._meter_changed <= start.at
             for other, start in self._starts.items()
             if other != load
         ):
             reason = "start_in_progress"
-        # The meter already includes running loads. Only grants and recent starts
-        # still need to be subtracted.
+        # The meter already includes running loads. Only grants, recent starts and
+        # recent drops still need to be subtracted.
         elif self._available - self._pending(load) < watts:
             reason = "insufficient_power"
         if reason is not None:
@@ -275,9 +368,11 @@ class PowerBudgetManager:
         return age is not None and age > _MAX_POWER_READING_AGE_SECONDS
 
     def _pending(self, excluded: str | None = None) -> float:
-        return sum(watts for load, watts in self._grants.items() if load != excluded) + sum(
+        grants = sum(watts for load, watts in self._grants.items() if load != excluded)
+        starts = sum(
             start.reserved for load, start in self._starts.items() if load != excluded and load not in self._grants
         )
+        return grants + starts + sum(drop.watts for drop in self._drops)
 
     def status(self) -> PowerBudgetStatus:
         return PowerBudgetStatus(

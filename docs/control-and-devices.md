@@ -221,16 +221,21 @@ Before 1.15.0, `thermal_rate_c_per_h` compared two control cycles and `learning_
 With the power budget on, RoomMind starts an AC or dehumidifier only if the house has enough free power. House meters and AC power readings lag behind, so RoomMind keeps the expected power of each new start reserved.
 
 - **When it begins:** when RoomMind sends a start command that the budget admitted, or sees the device turn on by itself, for example from a remote control. An AC that becomes unavailable and comes back is not a new start.
-- **When it shrinks:** when the AC's own power reading changes after the start, and a later house meter reading also shows the rise. This needs an AC power sensor, and only works while there is one open start. With several, RoomMind cannot tell whose power the meter shows, so all of them stay fully reserved.
+- **When it shrinks:** when the AC's own power reading changes after the start, the house meter's value changes after that, and the house power has risen since the start. A meter that only publishes the same value again does not count. This needs an AC power sensor. With several open starts, or a reserved drop (see below), RoomMind cannot tell whose power the meter shows, so each start keeps what is still reserved.
 - **When it ends:** after 10 minutes at most. It ends after 2 minutes if the device never turns on, or 2 minutes after RoomMind last saw it on.
-- **After a suspension:** while an AC is suspended and for 10 minutes afterwards, each new start waits for a meter reading newer than the previous start. Manual starts through RoomMind wait too. At other times, several devices can start together if they fit.
+- **After a suspension:** while an AC is suspended and for 10 minutes afterwards, each new start waits until the meter's value changes after the previous start. If the value stays the same, the wait ends when the previous start's reservation ends. Manual starts through RoomMind wait too. At other times, several devices can start together if they fit.
+- **When a running AC pauses:** its compressor can stop and start again while the AC stays on. If the house power suddenly drops while an AC stays on, the freed power stays reserved for up to 10 minutes. It is released sooner if all ACs turn off.
+  - A drop is at least 400 W, measured against the last 3 minutes. Power explained by a device that RoomMind manages and that turned off in those 3 minutes is left out.
+  - If all those ACs have a power estimate, no more than their total is reserved.
+  - If the house power rises again and there are no open starts, the reserved drop shrinks by the same amount.
+  - Slow declines are not reserved, so several ACs can run together when there is enough power.
 
 `power_budget_reason`, an attribute of the room's comfort score sensor, shows why a start was refused in the latest control cycle. It is empty when none was refused:
 
 | Value | Meaning |
 | --- | --- |
-| `insufficient_power` | Not enough free power after the reservations |
-| `start_in_progress` | Another start is waiting for a newer meter reading |
+| `insufficient_power` | Not enough free power after all reservations, including drops |
+| `start_in_progress` | The meter's value has not changed since another start |
 | `reading_stale` | The meter has not reported for more than 3 minutes |
 | `reading_missing` | The meter has no valid value |
 | `estimate_missing` | The AC has no nominal power and not enough history |
@@ -242,9 +247,11 @@ With the power budget on, RoomMind starts an AC or dehumidifier only if the hous
 **Limits**
 
 - The budget limits new starts. It does not turn off running devices or limit their power.
-- Each room counts as one load. A second AC in a room that is already running is not checked, and neither is a running AC whose compressor stops and starts again.
+- Each room counts as one load. A second AC in a room that is already running is not checked.
+- A running AC's compressor can always start again. The reserved drop only makes other starts wait. It does not cover a restart after 10 minutes, a slow decline, or a drop hidden by another load that turns on, or by a managed device that turns off.
+- The meter cannot tell an AC from an oven. When another large load turns off, starts can wait for up to 10 minutes without need. When another load turns on, the reserved drop can shrink too early.
 - Direct starts from a remote control, the AC's app or another automation are reserved only once RoomMind sees them. It cannot refuse them.
-- Reservations are not saved. After a restart, devices that are already on are not counted as new starts, even if they have just started.
+- Reservations, including drops, are not saved. After a restart, devices that are already on are not counted as new starts, even if they have just started.
 - If the stored setting `power_budget_unavailable_behavior` is `allow`, starts are not limited while the meter has no valid reading. The default, `boiler`, refuses them.
 
 ## Suspending An AC (Load Shedding)

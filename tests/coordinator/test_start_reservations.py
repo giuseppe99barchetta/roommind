@@ -50,6 +50,7 @@ class TwoRooms(Cycle):
             state=str(watts),
             attributes={"unit_of_measurement": "W"},
             last_reported=datetime.now(UTC) - timedelta(seconds=age),
+            last_changed=datetime.now(UTC) - timedelta(seconds=age),
         )
 
     async def cycle(self):
@@ -102,7 +103,10 @@ async def test_after_a_hold_rooms_start_one_at_a_time(hass, mock_config_entry):
     data = await home.cycle()
     assert not home.started(AC)
     assert data["rooms"][AREA]["power_budget_reason"] == "start_in_progress"
-    home.meter(500)
+    home.meter(500)  # Published again, but not a new value
+    await home.cycle()
+    assert not home.started(AC)
+    home.meter(501)
     await home.cycle()
     assert home.started(AC)
 

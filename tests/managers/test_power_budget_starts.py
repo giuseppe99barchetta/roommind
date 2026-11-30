@@ -16,7 +16,7 @@ class House:
         self.seconds = 1000.0
         self.epoch = datetime(2026, 11, 30, 12, tzinfo=UTC)
         self.watts = 1000.0
-        self.reported = self.now
+        self.reported = self.changed = self.now
         monkeypatch.setattr(module, "monotonic", lambda: self.seconds)
         monkeypatch.setattr(module, "utcnow", lambda: self.now)
         self.settings = {
@@ -36,13 +36,18 @@ class House:
     @property
     def state(self):
         return SimpleNamespace(
-            state=str(self.watts), attributes={"unit_of_measurement": "W"}, last_reported=self.reported
+            state=str(self.watts),
+            attributes={"unit_of_measurement": "W"},
+            last_reported=self.reported,
+            last_changed=self.changed,
         )
 
     def cycle(self, running=None, *, after=30, watts=None, **kwargs):
-        """Move the clock, report the meter if it has a new value, and begin a cycle."""
+        """Move the clock, report the meter (a new value or the same one again), and begin a cycle."""
         self.seconds += after
         if watts is not None:
+            if watts != self.watts:
+                self.changed = self.now
             self.watts, self.reported = watts, self.now
         self.budget.begin_cycle(self.hass, self.settings, running or {}, **kwargs)
 
@@ -84,7 +89,7 @@ def test_a_sent_start_is_checked_again_with_less_power(house):
 
 def test_a_repeated_start_is_reserved_once(house):
     house.start("sala", 1400)
-    house.cycle(watts=1000, one_at_a_time=True)
+    house.cycle(watts=1001, one_at_a_time=True)
     assert house.budget.request_heat_pump("sala", 1400, False)
     assert house.budget.status().reserved_watts == 1400
     assert house.budget.request_heat_pump("studio", 1400, False)
@@ -175,8 +180,10 @@ def test_the_reservation_shrinks_when_ac_and_meter_agree(house):
     power = measured(house, 1200)
     house.cycle({"sala": 2000}, watts=2200, measured=power)
     assert house.budget.status().reserved_watts == 800
-    house.cycle({"sala": 2000}, watts=1500, measured=power)  # A later dip does not reopen it
+    house.cycle({"sala": 2000}, watts=1900, measured=power)  # A small dip does not reopen it
     assert house.budget.status().reserved_watts == 800
+    house.cycle({"sala": 2000}, watts=1300, measured=power)  # A sudden drop is reserved on top
+    assert house.budget.status().reserved_watts == 800 + 900
 
 
 @pytest.mark.parametrize("case", ["no_ac_power", "old_ac_power", "old_meter", "no_rise", "other_load"])
@@ -185,7 +192,7 @@ def test_the_reservation_stays_without_proof(house, case):
     old = measured(house, 1200, ago=1)
     house.seconds += 60
     power = {"no_ac_power": {}, "old_ac_power": old, "other_load": measured(house, 0)}.get(case, measured(house, 1200))
-    watts = {"old_meter": None, "no_rise": 1000}.get(case, 2200)
+    watts = {"old_meter": None, "no_rise": 999}.get(case, 2200)
     house.cycle({"sala": 2000}, watts=watts, measured=power)
     assert house.budget.status().reserved_watts == 2000
 
@@ -223,9 +230,9 @@ def test_during_recovery_the_next_start_waits_for_a_newer_reading(house):
     assert house.start("camera", 500)
     assert not house.budget.request_heat_pump("studio", 500, False)
     assert house.budget.denial("studio") == "start_in_progress"
-    house.cycle({"camera": 500}, one_at_a_time=True)  # Same reading as before
+    house.cycle({"camera": 500}, watts=1000, one_at_a_time=True)  # The same value, published again
     assert not house.budget.request_heat_pump("studio", 500, False)
-    house.cycle({"camera": 500}, watts=1000, one_at_a_time=True)
+    house.cycle({"camera": 500}, watts=1001, one_at_a_time=True)
     assert house.budget.request_heat_pump("studio", 500, False)
     assert house.budget.denial("studio") is None
 
@@ -272,3 +279,255 @@ def test_turning_the_budget_off_forgets_every_start(house):
     house.settings["power_budget_enabled"] = True
     house.cycle({"sala": 2000}, watts=3000)
     assert house.budget.status().reserved_watts == 0
+
+
+def test_a_republished_value_does_not_shrink_a_reservation(house):
+    """Seen on a real meter: a value from before the AC power changed got a newer report time."""
+    house.start("sala", 2000)
+    house.cycle({"sala": 2000}, watts=2200)
+    house.seconds += 5
+    power = measured(house, 1200)
+    house.cycle({"sala": 2000}, watts=2200, measured=power)
+    assert house.budget.status().reserved_watts == 2000
+    house.cycle({"sala": 2000}, watts=2210, measured=power)
+    assert house.budget.status().reserved_watts == 800
+
+
+def test_the_same_value_after_an_outage_is_not_new(house):
+    house.cycle(watts=1000, one_at_a_time=True)
+    house.start("camera", 500)
+    house.cycle({"camera": 500}, watts="unavailable", one_at_a_time=True)
+    house.cycle({"camera": 500}, watts=1000, one_at_a_time=True)
+    assert not house.budget.request_heat_pump("studio", 500, False)
+    assert house.budget.denial("studio") == "start_in_progress"
+
+
+@pytest.fixture
+def heating(monkeypatch):
+    """One AC has run for a while, so it has no start reservation."""
+    house = House(monkeypatch)
+    house.cycle({"studio": 1400}, watts=1500)
+    return house
+
+
+def reserved(house):
+    return house.budget.status().reserved_watts
+
+
+def test_a_sudden_drop_stays_reserved_while_an_ac_is_on(heating):
+    heating.cycle({"studio": 1400}, after=60, watts=700)
+    assert reserved(heating) == 800
+    assert heating.budget.request_heat_pump("sala", 2500, False)
+    assert not heating.budget.request_heat_pump("camera", 100, False)
+
+
+def test_a_value_that_stayed_the_same_for_long_is_still_compared(heating):
+    for _ in range(10):
+        heating.cycle({"studio": 1400}, after=60, watts=1500)
+    heating.cycle({"studio": 1400}, after=60, watts=700)
+    assert reserved(heating) == 800
+
+
+def test_a_value_from_before_a_long_outage_is_not_compared(heating):
+    for _ in range(4):
+        heating.cycle({"studio": 1400}, after=60, watts="unavailable")
+    heating.cycle({"studio": 1400}, after=60, watts=700)
+    assert reserved(heating) == 0
+
+
+def test_an_ac_that_just_turned_on_did_not_cause_the_drop(monkeypatch):
+    house = House(monkeypatch)
+    house.cycle(watts=2000)
+    house.cycle({"studio": 1400}, watts=700)
+    assert reserved(house) == 1400  # Only its own start
+
+
+def test_a_drop_ends_ten_minutes_after_it_happened(heating):
+    heating.cycle({"studio": 1400}, after=60, watts=700)
+    heating.cycle({"studio": 1400}, after=599, watts=690)
+    assert reserved(heating) == 800
+    heating.cycle({"studio": 1400}, after=1, watts=700)
+    assert reserved(heating) == 0
+
+
+def test_small_changes_and_slow_declines_are_not_drops(heating):
+    for watts in (1250, 1500, 1101, 1101):
+        heating.cycle({"studio": 1400}, after=60, watts=watts)
+        assert reserved(heating) == 0
+    for watts in (900, 700, 500):
+        heating.cycle({"studio": 1400}, after=170, watts=watts)
+        assert reserved(heating) == 0
+
+
+def test_a_drop_split_over_two_readings_counts_once(heating):
+    heating.cycle({"studio": 1400}, after=60, watts=1200)
+    heating.cycle({"studio": 1400}, after=60, watts=700)
+    assert reserved(heating) == 800
+    heating.cycle({"studio": 1400}, after=60, watts=690)
+    assert reserved(heating) == 800
+
+
+def test_a_republished_value_is_not_a_second_drop(heating):
+    for _ in range(3):
+        heating.cycle({"studio": 1400}, after=30, watts=700)
+    assert reserved(heating) == 800
+
+
+def test_a_rise_uses_up_the_reserved_drop(heating):
+    heating.cycle({"studio": 1400}, after=60, watts=700)
+    heating.cycle({"studio": 1400}, after=60, watts=1200)
+    assert reserved(heating) == 300
+    heating.cycle({"studio": 1400}, after=60, watts=1500)
+    assert reserved(heating) == 0
+
+
+def test_two_drops_add_up_and_a_rise_reduces_the_total_once(heating):
+    both = {"studio": 1400, "sala": 2000}
+    heating.cycle(both, after=60, watts=2900)
+    heating.cycle(both, after=601, watts=2900)  # The second start is over
+    heating.cycle(both, after=60, watts=2100)
+    heating.cycle(both, after=60, watts=1000)
+    assert reserved(heating) == 1900
+    heating.cycle(both, after=60, watts=1500)
+    assert reserved(heating) == 1400
+
+
+def test_a_drop_above_the_limit_counts_in_full(heating):
+    heating.cycle({"studio": 1400}, after=60, watts=4500)
+    heating.cycle({"studio": 1400}, after=60, watts=3300)
+    assert reserved(heating) == 1200
+
+
+def test_a_new_start_does_not_use_up_the_drop(heating):
+    heating.cycle({"studio": 1400}, after=60, watts=700)
+    heating.start("camera", 500)
+    both = {"studio": 1400, "camera": 500}
+    heating.seconds += 30
+    power = {"camera": [(500, heating.now)]}
+    heating.cycle(both, after=30, watts=1200, measured=power)
+    assert reserved(heating) == 1300  # The meter cannot tell which of them it shows
+
+
+def test_a_managed_load_that_stops_explains_the_drop(heating):
+    both = {"studio": 1400, "sala": 1000}
+    heating.cycle(both, after=60, watts=2500)
+    heating.cycle(both, after=601, watts=2500)
+    heating.cycle({"studio": 1400}, after=30)
+    heating.cycle({"studio": 1400}, after=60, watts=1600)
+    assert reserved(heating) == 0
+
+
+def test_a_stopped_load_explains_only_its_own_power_once(heating):
+    both = {"studio": 1400, "dehumidifier:switch.d": 250}
+    heating.cycle(both, after=60, watts=1750)
+    heating.cycle(both, after=601, watts=1750)
+    heating.cycle({"studio": 1400}, after=60, watts=700)
+    assert reserved(heating) == 800
+    heating.cycle({"studio": 1400}, after=60, watts=200)
+    assert reserved(heating) == 1300
+
+
+def test_an_old_stop_explains_nothing(heating):
+    both = {"studio": 1400, "sala": 1000}
+    heating.cycle(both, after=60, watts=1500)
+    heating.cycle(both, after=601, watts=1500)
+    heating.cycle({"studio": 1400}, after=30, watts=1501)
+    heating.cycle({"studio": 1400}, after=181, watts=1500)
+    heating.cycle({"studio": 1400}, after=30, watts=700)
+    assert reserved(heating) == 800
+
+
+@pytest.mark.parametrize("running", [{}, {"dehumidifier:switch.d": 250}])
+def test_a_drop_without_an_ac_on_is_free_power(monkeypatch, running):
+    house = House(monkeypatch)
+    house.cycle(running, watts=2000)
+    house.cycle(running, after=60, watts=700)
+    assert reserved(house) == 0
+
+
+def test_the_reserved_drop_ends_when_the_last_ac_turns_off(heating):
+    heating.cycle({"studio": 1400}, after=60, watts=700)
+    heating.cycle({}, after=30, unknown={"studio"})  # Unavailable is not off
+    assert reserved(heating) == 800
+    heating.cycle({}, after=30)
+    assert reserved(heating) == 0
+
+
+def test_a_settings_change_is_not_a_drop(heating):
+    heating.settings["power_budget_max_watts"] = 6000
+    heating.cycle({"studio": 1400}, after=60, watts=1501)
+    assert reserved(heating) == 0
+
+
+def test_the_first_real_overlap_is_refused(monkeypatch):
+    """2026-11-30: one AC paused, its power looked free and a second AC started."""
+    house = House(monkeypatch, power_budget_max_watts=3100)
+    house.cycle(watts=485)
+    assert house.start("studio", 1374.1)
+    house.cycle({"studio": 1374.1})
+    assert not house.budget.request_heat_pump("sala", 1964.3, False)
+    for watts in (506, 1226, 1384, 1500, 1549, 1497, 1449, 1454, 678, 595):
+        house.cycle({"studio": 1374.1}, after=61, watts=watts)
+        assert not house.budget.request_heat_pump("sala", 1964.3, False)
+    house.cycle({"studio": 1374.1}, after=15, watts=595)  # The start reservation is over
+    assert reserved(house) == 776
+    assert not house.budget.request_heat_pump("sala", 1964.3, False)
+    assert house.budget.denial("sala") == "insufficient_power"
+
+
+def test_two_acs_can_run_together_at_a_steady_low_load(heating):
+    for _ in range(20):
+        for watts in (710, 700):
+            heating.cycle({"studio": 1400}, after=60, watts=watts)
+    assert heating.budget.request_heat_pump("sala", 1964, False)
+
+
+def test_an_outside_start_in_the_same_cycle_does_not_use_up_the_drop(heating):
+    heating.cycle({"studio": 1400}, after=60, watts=700)
+    heating.cycle({"studio": 1400, "camera": 500}, after=60, watts=1200)
+    assert reserved(heating) == 800 + 500
+
+
+def test_no_more_is_reserved_than_the_running_acs_can_use(heating):
+    """An oven that turns off looks the same on the meter."""
+    heating.cycle({"studio": 1400}, after=60, watts=3500)
+    heating.cycle({"studio": 1400}, after=60, watts=1500)
+    assert reserved(heating) == 1400
+    heating.cycle({"studio": 1400}, after=60, watts=600)
+    assert reserved(heating) == 1400
+
+
+def test_an_ac_without_an_estimate_has_no_such_limit(heating):
+    heating.cycle({"studio": 0}, after=60, watts=3500)
+    heating.cycle({"studio": 0}, after=60, watts=1500)
+    assert reserved(heating) == 2000
+
+
+def test_a_new_report_of_an_older_value_proves_nothing(house):
+    """The value changed before the AC power did, but both are first seen in the same cycle."""
+    house.start("sala", 2000)
+    house.seconds += 5
+    house.watts, house.changed = 2200, house.now
+    house.seconds += 5
+    power = measured(house, 1200)
+    house.seconds += 5
+    house.reported = house.now
+    house.cycle({"sala": 2000}, after=0, measured=power)
+    assert reserved(house) == 2000
+
+
+def test_turning_the_budget_off_forgets_drops(heating):
+    heating.cycle({"studio": 1400}, after=60, watts=700)
+    heating.settings["power_budget_enabled"] = False
+    heating.cycle({"studio": 1400})
+    heating.settings["power_budget_enabled"] = True
+    heating.cycle({"studio": 1400}, watts=690)
+    assert reserved(heating) == 0
+
+
+def test_a_small_unexplained_rest_is_not_reserved(heating):
+    both = {"studio": 1400, "sala": 700}
+    heating.cycle(both, after=60, watts=1900)
+    heating.cycle(both, after=601, watts=1900)
+    heating.cycle({"studio": 1400}, after=60, watts=900)  # 300 W more than sala explains
+    assert reserved(heating) == 0
