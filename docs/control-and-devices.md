@@ -52,6 +52,15 @@ a restart. Missing required readings, windows and the host humidity floor can
 stop a device immediately. Set nominal power if the electrical budget is enabled.
 The dedicated device can operate alongside heating or cooling.
 
+With a fan speed entity set, **Quiet while a media player is on** can follow a media player.
+While it is on, even idle or paused, RoomMind keeps the fan on low. Anything
+the player reports as music (`media_content_type: music`) is excluded. The limit
+ends about a minute after the player turns off or music starts, so short interruptions do not change the
+speed. It never turns the device on or off and never touches manual runs, and it
+also applies to mold protection. RoomMind checks the player every 30 seconds. A
+device that starts while the player is on can run briefly at the speed it remembered,
+because RoomMind sets the fan only once the device reports on.
+
 **Manual** mode leaves the physical state and setpoint untouched. Open the device
 name for its normal Home Assistant controls. Automatic AC Dry is a fallback only
 when all associated devices are physically unavailable; intentional pauses do not

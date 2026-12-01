@@ -117,6 +117,7 @@ async def test_missing_or_outdoor_beneficiary_rejected(registration, served):
         ("min_run_minutes", 1441),
         ("power_watts", -10),
         ("max_fan_speed", "auto"),
+        ("quiet_media_player", "light.tv"),
     ],
 )
 def test_invalid_settings_fail_schema(field, value):
@@ -129,6 +130,14 @@ def test_invalid_settings_fail_schema(field, value):
                 "dehumidifier": {"entity_id": "switch.dryer", field: value},
             }
         )
+
+
+@pytest.mark.parametrize("device", [{}, {"quiet_media_player": ""}, {"quiet_media_player": "media_player.tv"}])
+def test_quiet_media_player_is_optional(device):
+    config = {"entity_id": "switch.dryer", **device}
+    msg = {"id": 1, "type": "roommind/rooms/save", "area_id": "bed", "dehumidifier": config}
+    saved = websocket_save_room._ws_schema(msg)["dehumidifier"]
+    assert saved.get("quiet_media_player") == device.get("quiet_media_player")
 
 
 @pytest.mark.asyncio

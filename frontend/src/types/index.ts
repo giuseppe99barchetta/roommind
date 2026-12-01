@@ -154,6 +154,8 @@ export interface DehumidifierConfig {
   fan_entity?: string;
   /** Upper limit for automatic fan commands, including mold protection. */
   max_fan_speed?: "low" | "medium" | "high";
+  /** Optional media player: the fan stays low while it is on, except for music. */
+  quiet_media_player?: string;
   /** Optional power sensor (W or kW): replaces the nominal power in forecasts. */
   power_entity?: string;
   /** Native mode during RoomMind-owned runs; empty keeps it. */
@@ -192,6 +194,8 @@ export interface DehumidifierDeviceStatus {
   humidity_floor: number | null;
   user_off_until: number | null;
   fan_speed?: string | null;
+  /** The chosen media player is limiting the fan to low. */
+  quiet?: boolean;
   /** Minutes to target per served room (null = unreachable); null while idle. */
   forecast_minutes?: Record<string, number | null> | null;
   forecast_power_w?: number | null;

@@ -39,6 +39,7 @@ LEARN_ALPHA = 0.3  # weight of a new observation in the learned rate
 SERVED_FACTOR = 0.5  # a served room dries slower than the host until its own rate is learned
 LATENT_HEAT_RATIO = 0.8  # condensing water returns ~0.7-1.4 kWh per kWh drawn; a cautious mid-low value
 COMFORT_STOP_MARGIN = 2.0  # comfort demand clears this many RH points above target
+QUIET_HOLD_S = 60.0  # keep the media limit through short stops, track changes and dropouts
 RUN_HISTORY = 10  # completed runs kept for the predicted-vs-actual readout
 
 
@@ -97,7 +98,8 @@ class DeviceRuntime:
     k: list[float] = field(default_factory=lambda: list(DEFAULT_K))  # learned drying rate per fan level
     k_n: list[int] = field(default_factory=lambda: [0, 0, 0])
     anchors: dict[str, tuple[float, float, int]] = field(default_factory=dict)  # area -> (RH, time, level)
-    run: dict | None = None  # drying run being timed: area, target, start, predicted
+    run: dict | None = None  # drying run being timed: area, target, start, predicted, quiet
+    quiet_until: float = -math.inf  # the media limit stays on until then
 
 
 class DehumidifierManager:
@@ -284,6 +286,7 @@ class DehumidifierManager:
                 reason = "humidity_floor"
             elif not effective_on and now - runtime.off_since < config.get("min_off_minutes", 5) * 60:
                 reason = "min_off"
+            quiet = self._media_quiet(config, runtime, now)
             self.devices[eid] = {
                 "entity_id": eid,
                 "owner_area_id": owner,
@@ -301,6 +304,8 @@ class DehumidifierManager:
                 "user_off_until": time() + runtime.user_off_until - now if reason == "user_off" else None,
                 "night": night_phase(room, dt_util.now(), 0) == "night",
                 "fan_speed": self._fan_speed(config),
+                "quiet": quiet,
+                "fan_cap": 0 if quiet else max_fan_level(config),
                 "config": config,
             }
         # Restored ownership is valid only for the first reconciliation after boot.
@@ -476,12 +481,11 @@ class DehumidifierManager:
         if not d["config"].get("fan_entity"):
             level = 0  # one speed: a single bucket, not three that never get told apart
         else:
-            level = FAN_LEVELS.index(speed) if speed in FAN_LEVELS else 0 if d["night"] else runtime.fan_level
+            planned = 0 if d["night"] else min(runtime.fan_level, d["fan_cap"])
+            level = FAN_LEVELS.index(speed) if speed in FAN_LEVELS else planned
         d["learn_level"] = level
         # Forecast at the speed the unit is about to run at, not the one it still reads back.
-        plan_level = (
-            0 if not d["config"].get("fan_entity") or d["night"] else min(runtime.fan_level, max_fan_level(d["config"]))
-        )
+        plan_level = 0 if not d["config"].get("fan_entity") or d["night"] else min(runtime.fan_level, d["fan_cap"])
         now = monotonic()
         running = d["state"] == "on" and d["reason"] is None and d["requested"]
         for area in d["served_area_ids"]:
@@ -540,6 +544,9 @@ class DehumidifierManager:
     ) -> None:
         """Keep predicted-vs-actual minutes of the last completed drying run."""
         run = runtime.run
+        if run is not None and run["quiet"] != d["quiet"]:
+            # The fan limit changed: the old prediction no longer applies, time a new run from here.
+            run = runtime.run = None
         if run is not None and (not running or run["area"] not in d["requesting_rooms"]):
             rh = humidities.get(run["area"])
             # Only a run whose own demand ended normally counts: a window, user-off or tank stop does not.
@@ -557,7 +564,13 @@ class DehumidifierManager:
                 goal = self._area_goal(area, rooms, molds, season)
                 predicted = minutes_to_target(rh, goal, self._rate(d, runtime, area, plan_level)[0])
                 if predicted:
-                    runtime.run = {"area": area, "target": target, "start": now, "predicted": predicted}
+                    runtime.run = {
+                        "area": area,
+                        "target": target,
+                        "start": now,
+                        "predicted": predicted,
+                        "quiet": d["quiet"],
+                    }
                     break
 
     def history_sample(self, area_id: str) -> dict:
@@ -681,6 +694,21 @@ class DehumidifierManager:
         state = self.hass.states.get(fan) if fan.startswith("select.") else None
         return state.state if state is not None and state.state not in ("unknown", "unavailable") else None
 
+    def _media_quiet(self, config: dict, runtime: DeviceRuntime, now: float) -> bool:
+        """Whether the chosen media player limits the fan: it is on and not used for music."""
+        player = str(config.get("quiet_media_player") or "")
+        if not player or not config.get("fan_entity"):
+            runtime.quiet_until = -math.inf
+            return False
+        state = self.hass.states.get(player)
+        if (
+            state is not None
+            and state.state in ("on", "idle", "playing", "paused", "buffering")
+            and state.attributes.get("media_content_type") != "music"
+        ):
+            runtime.quiet_until = now + QUIET_HOLD_S
+        return now < runtime.quiet_until
+
     def adopt(self, entity_id: str) -> bool:
         """Hand a device the user switched on over to RoomMind's automatic control."""
         device = self.devices.get(entity_id)
@@ -696,7 +724,7 @@ class DehumidifierManager:
         """Quiet fan at night, by day sized to the humidity gap and wall risk, via the fan select."""
         fan = str(device["config"].get("fan_entity") or "")
         state = self.hass.states.get(fan) if fan.startswith("select.") else None
-        cap = max_fan_level(device["config"])
+        cap = device["fan_cap"]
         level = 0 if device["night"] else min(runtime.fan_level, cap)
         speed = FAN_NIGHT if device["night"] else FAN_LEVELS[level]
         options = state.attributes.get("options") or [] if state is not None else []
@@ -708,11 +736,13 @@ class DehumidifierManager:
             and (state.state == "auto" or (state.state in FAN_LEVELS and FAN_LEVELS.index(state.state) > cap))
             and cap < len(FAN_LEVELS) - 1
         )
+        # A new media limit does not wait for the spacing; repeats of the same command do.
+        new_limit = device["quiet"] and runtime.fan_sent is not None and runtime.fan_sent[0] != speed
         if (
             state is None
             or state.state == speed
             or speed not in (state.attributes.get("options") or [])
-            or now - runtime.fan_at < 60
+            or (now - runtime.fan_at < 60 and not new_limit)
             # Midea reads "auto" back as "high": don't resend while the readback is what we got last time.
             or (not above_cap and runtime.fan_sent == (speed, state.state))
         ):
@@ -753,7 +783,7 @@ class DehumidifierManager:
     def room_status(self, area_id: str) -> dict:
         """Public data never confuses a command with an observed action."""
         devices = [
-            {k: v for k, v in d.items() if k not in ("config", "night", "learn_level")}
+            {k: v for k, v in d.items() if k not in ("config", "night", "learn_level", "fan_cap")}
             for d in self.devices.values()
             if area_id in d["served_area_ids"]
         ]

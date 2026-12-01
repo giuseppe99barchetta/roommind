@@ -618,6 +618,7 @@ async def websocket_list_rooms(
                 vol.Optional("tank_full_entity"): str,
                 vol.Optional("fan_entity"): str,
                 vol.Optional("max_fan_speed", default="high"): vol.In(("low", "medium", "high")),
+                vol.Optional("quiet_media_player"): vol.Any("", cv.entity_domain("media_player")),
                 vol.Optional("power_entity"): str,
                 vol.Optional("start_mode", default=""): vol.All(str, vol.Length(max=64)),
             },

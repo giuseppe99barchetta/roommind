@@ -589,7 +589,21 @@ export class RsDehumidifierSection extends LitElement {
                       fixedMenuPosition
                       style="width: 100%;"
                     ></ha-select>
-                    <p class="hint">${this._label("dehumidifier.max_fan_speed_hint")}</p>`
+                    <p class="hint">${this._label("dehumidifier.max_fan_speed_hint")}</p>
+                    <rs-entity-picker-field
+                      .hass=${this.hass}
+                      .label=${this._label("dehumidifier.quiet_media_player")}
+                      .value=${config.quiet_media_player ?? ""}
+                      .includeDomains=${["media_player"]}
+                      @value-changed=${(e: CustomEvent<string>) => {
+                        e.stopPropagation();
+                        this._deviceChanged({
+                          ...config,
+                          quiet_media_player: e.detail || undefined,
+                        });
+                      }}
+                    ></rs-entity-picker-field>
+                    <p class="hint">${this._label("dehumidifier.quiet_media_player_hint")}</p>`
                 : nothing}
             `
           : nothing}
@@ -829,6 +843,9 @@ export class RsDehumidifierSection extends LitElement {
         : nothing}
       ${device.fan_speed
         ? html`<p class="hint">${this._label("dehumidifier.fan_speed")}: ${device.fan_speed}</p>`
+        : nothing}
+      ${device.quiet && device.state === "on" && device.reason !== "manual"
+        ? html`<p class="hint">${this._label("dehumidifier.quiet_active")}</p>`
         : nothing}
       ${device.forecast_minutes && Object.keys(device.forecast_minutes).length
         ? html`<p class="hint">

@@ -673,6 +673,147 @@ async def test_fan_cap_respected_even_for_critical_mold(control, cap, expected):
     assert _fan_calls(manager) == [("select", "select_option", {"entity_id": "select.fan", "option": expected})]
 
 
+def _media(states, state="playing", **attributes):
+    states["media_player.tv"] = SimpleNamespace(state=state, attributes=attributes)
+
+
+async def _start_with_media(control, **config):
+    """An automatic run with a fan select and a media player, acknowledged as on."""
+    manager, rooms, states, _ = control
+    rooms["bed"]["dehumidifier"].update(fan_entity="select.fan", quiet_media_player="media_player.tv", **config)
+    states["select.fan"] = SimpleNamespace(state="low", attributes={"options": ["lowest", "low", "medium", "high"]})
+
+    def set_fan(domain, service, data, **kwargs):
+        if domain == "select":
+            states["select.fan"].state = data["option"]
+
+    manager.hass.services.async_call.side_effect = set_fan
+    await start_automatic_run(control)
+
+
+@pytest.mark.parametrize(
+    ("state", "attributes", "quiet"),
+    [
+        ("playing", {"media_content_type": "video"}, True),
+        ("playing", {}, True),
+        ("paused", {"media_content_type": "video"}, True),
+        ("buffering", {}, True),
+        ("playing", {"media_content_type": "music", "app_id": "com.apple.TVAirPlay"}, False),
+        ("paused", {"media_content_type": "music", "app_id": "com.apple.TVMusic"}, False),
+        ("idle", {}, True),
+        ("on", {}, True),
+        ("off", {}, False),
+        ("unavailable", {}, False),
+        ("unknown", {}, False),
+    ],
+)
+def test_media_limit_needs_player_on_without_music(control, state, attributes, quiet):
+    manager, rooms, states, _ = control
+    rooms["bed"]["dehumidifier"].update(fan_entity="select.fan", quiet_media_player="media_player.tv")
+    _media(states, state, **attributes)
+    prepare(control)
+    assert manager.devices["switch.dryer"]["quiet"] is quiet
+
+
+@pytest.mark.parametrize("missing", ["fan_entity", "quiet_media_player"])
+def test_media_limit_off_unless_fully_configured(control, missing):
+    manager, rooms, states, _ = control
+    rooms["bed"]["dehumidifier"].update(fan_entity="select.fan", quiet_media_player="media_player.tv")
+    del rooms["bed"]["dehumidifier"][missing]
+    _media(states)
+    prepare(control)
+    assert manager.devices["switch.dryer"]["quiet"] is False
+
+
+@pytest.mark.asyncio
+async def test_media_limits_fan_at_once_and_adaptive_control_returns(control):
+    manager, _, states, clock = control
+    _media(states, "off")
+    await _start_with_media(control, max_fan_speed="medium")
+    await manager.apply(PowerBudgetManager())
+    _media(states)
+    for _ in range(4):  # the first limit command ignores the 60 s spacing, then nothing is resent
+        clock[0] += 30
+        prepare(control)
+        await manager.apply(PowerBudgetManager())
+    assert [c[2]["option"] for c in _fan_calls(manager)] == ["medium", "low"]
+    assert manager.devices["switch.dryer"]["commanded"] is True
+    _media(states, "unknown")
+    clock[0] += 30
+    prepare(control)
+    await manager.apply(PowerBudgetManager())
+    assert len(_fan_calls(manager)) == 2  # a short dropout keeps the limit
+    _media(states, "off")
+    clock[0] += 31
+    prepare(control)
+    await manager.apply(PowerBudgetManager())
+    # Back to the adaptive speed, still within the static limit.
+    assert [c[2]["option"] for c in _fan_calls(manager)] == ["medium", "low", "medium"]
+
+
+@pytest.mark.asyncio
+async def test_run_started_while_player_on_never_gets_a_faster_speed(control):
+    manager, _, states, clock = control
+    _media(states)
+    await _start_with_media(control)
+    states["select.fan"].state = "medium"  # the speed the unit remembered
+    for _ in range(3):
+        clock[0] += 30
+        prepare(control)
+        await manager.apply(PowerBudgetManager())
+    assert [c[2]["option"] for c in _fan_calls(manager)] == ["low"]
+
+
+@pytest.mark.asyncio
+async def test_media_limit_never_starts_the_unit(control):
+    manager, rooms, states, _ = control
+    rooms["bed"]["dehumidifier"].update(fan_entity="select.fan", quiet_media_player="media_player.tv")
+    states["select.fan"] = SimpleNamespace(state="high", attributes={"options": ["low", "high"]})
+    _media(states)
+    prepare(control, {"bed": 50.0, "bath": 50.0})
+    await manager.apply(PowerBudgetManager())
+    manager.hass.services.async_call.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_media_limit_leaves_manual_and_laundry_runs_alone(control):
+    manager, rooms, states, _ = control
+    rooms["bed"]["dehumidifier"].update(fan_entity="select.fan", quiet_media_player="media_player.tv")
+    states["switch.dryer"].state = "on"
+    states["select.fan"] = SimpleNamespace(state="high", attributes={"options": ["low", "high"]})
+    _media(states)
+    prepare(control)
+    await manager.apply(PowerBudgetManager())
+    assert manager.devices["switch.dryer"]["reason"] == "manual"
+    manager.hass.services.async_call.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_media_limit_without_a_low_option_sends_nothing(control):
+    manager, _, states, _ = control
+    _media(states)
+    await _start_with_media(control)
+    states["select.fan"] = SimpleNamespace(state="medium", attributes={"options": ["medium", "high"]})
+    await manager.apply(PowerBudgetManager())
+    assert _fan_calls(manager) == []
+
+
+@pytest.mark.asyncio
+async def test_forecast_and_run_timing_follow_the_media_limit(control):
+    manager, _, states, clock = control
+    _media(states, "off")
+    await _start_with_media(control)
+    runtime = manager.runtime["switch.dryer"]
+    normal = manager.devices["switch.dryer"]["forecast_minutes"]["bath"]
+    _media(states)
+    clock[0] += 30
+    prepare(control)
+    assert runtime.fan_level == 2  # what the humidity asks for is kept
+    assert manager.devices["switch.dryer"]["forecast_minutes"]["bath"] > normal
+    assert runtime.run["quiet"] is True
+    assert runtime.run["start"] == clock[0]
+
+
 @pytest.mark.asyncio
 async def test_adoption_reconciles_native_mode_but_manual_run_is_untouched(control):
     manager, rooms, states, _ = control
