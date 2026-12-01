@@ -296,6 +296,7 @@ GLOBAL_ENTITY_UNIQUE_IDS = frozenset(
         f"{DOMAIN}_vacation",
         f"{DOMAIN}_climate_control",
         f"{DOMAIN}_boiler_demand",
+        f"{DOMAIN}_boiler_open_valves",
         f"{DOMAIN}_available_power",
         f"{DOMAIN}_reserved_power",
         f"{DOMAIN}_boiler_active",
@@ -796,7 +797,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         await self._async_control_master_devices(room_states, rooms, settings)
         boiler_demand = self._boiler_demand_rooms(room_states, rooms, settings)
         await self._boiler_manager.async_reconcile(
-            settings, boiler_demand, self._boiler_valves_per_room(boiler_demand, rooms)
+            settings,
+            boiler_demand,
+            self._boiler_valves_per_room(boiler_demand, rooms),
+            {area_id: get_trv_eids(room.get("devices", [])) for area_id, room in rooms.items()},
+            configured_valves(rooms),
         )
 
         await self._async_record_recent_temps(room_states)
@@ -961,6 +966,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         return {
             "rooms": room_states,
             "boiler_demand": self._boiler_manager.demand_count,
+            "boiler_open_valves": len(self._boiler_manager.open_valves),
+            "boiler_diagnostics": self._boiler_manager.diagnostics(),
             "boiler_active": self._boiler_manager.state.value == "on",
             "hydraulic_path_safe": self._boiler_manager.path_safe,
             "airing_rooms": sorted(a for a, r in room_states.items() if r.get("airing_recommended")),

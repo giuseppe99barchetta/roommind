@@ -22,6 +22,7 @@ def _settings(**overrides):
         "boiler_min_off_minutes": 3,
         "boiler_fault_retry_minutes": 5,
         "hydraulic_bypass_child_lock": False,
+        "boiler_min_open_valves": 1,  # open valves: test_boiler_open_valves.py
     }
     settings.update(overrides)
     return settings
@@ -34,7 +35,12 @@ def _hass(bypass_state="heat", bypass_temp=28):
     }
     hass = MagicMock()
     hass.states.get.side_effect = states.get
-    hass.services.async_call = AsyncMock()
+
+    async def call(_domain, _service, data, **_):
+        if data.get("entity_id") == "climate.boiler":
+            states["climate.boiler"] = SimpleNamespace(state=data["hvac_mode"], attributes={})
+
+    hass.services.async_call = AsyncMock(side_effect=call)
     return hass, states
 
 

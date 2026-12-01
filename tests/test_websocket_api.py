@@ -3087,6 +3087,7 @@ async def test_save_settings_persists_boiler_quorum_and_guards(ws_hass, store, c
     await store.async_load()
     fields = {
         "boiler_min_demand_rooms": 2,
+        "boiler_min_open_valves": 3,
         "boiler_min_run_minutes": 5.0,
         "boiler_min_off_minutes": 3.0,
         "boiler_fault_retry_minutes": 10.0,
@@ -3109,6 +3110,8 @@ def test_save_settings_schema_bounds_boiler_quorum():
     schema = vol.Schema(SETTINGS_SAVE_SCHEMA)
     with pytest.raises(vol.Invalid):
         schema({"type": "roommind/settings/save", "boiler_min_demand_rooms": 0})
+    with pytest.raises(vol.Invalid):
+        schema({"type": "roommind/settings/save", "boiler_min_open_valves": 0})
     with pytest.raises(vol.Invalid):
         schema({"type": "roommind/settings/save", "boiler_fault_retry_minutes": 0})
 

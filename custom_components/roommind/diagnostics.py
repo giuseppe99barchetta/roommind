@@ -422,6 +422,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, config_entry: 
         "history_48h": history_48h,
         "compressor_groups": compressor,
         "valve_protection": valve,
+        "boiler": coordinator._boiler_manager.diagnostics() if coordinator else {},
         "presence": {
             "enabled": settings.get("presence_enabled", False),
             "persons": settings.get("presence_persons", []),

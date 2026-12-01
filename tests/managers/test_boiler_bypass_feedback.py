@@ -15,6 +15,7 @@ def _settings():
         "hydraulic_bypass_entities": ["climate.bypass"],
         "hydraulic_bypass_open_temperature": 28,
         "boiler_startup_delay_seconds": 30,
+        "boiler_min_open_valves": 1,  # open valves: test_boiler_open_valves.py
     }
 
 

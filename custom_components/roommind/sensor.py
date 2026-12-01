@@ -77,6 +77,7 @@ async def async_setup_entry(
     entities.extend(
         [
             RoomMindBoilerDemandSensor(coordinator),
+            RoomMindBoilerOpenValvesSensor(coordinator),
             RoomMindAvailablePowerSensor(coordinator),
             RoomMindReservedPowerSensor(coordinator),
         ]
@@ -424,6 +425,20 @@ class RoomMindBoilerDemandSensor(_GlobalSensor):
 
     def __init__(self, coordinator: RoomMindCoordinator) -> None:
         super().__init__(coordinator, "boiler_demand", "Boiler Demand")
+
+
+class RoomMindBoilerOpenValvesSensor(_GlobalSensor):
+    """Valves that count as open, with the reason for each one that does not."""
+
+    _key = "boiler_open_valves"
+
+    def __init__(self, coordinator: RoomMindCoordinator) -> None:
+        super().__init__(coordinator, "boiler_open_valves", "Boiler Open Valves")
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        info = (self.coordinator.data or {}).get("boiler_diagnostics") or {}
+        return {key: value for key, value in info.items() if key != "open_valves"}
 
 
 class RoomMindAvailablePowerSensor(_GlobalSensor):

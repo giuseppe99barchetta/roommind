@@ -5,10 +5,13 @@ from __future__ import annotations
 import logging
 from enum import StrEnum
 from time import monotonic
+from typing import Any
 
 from homeassistant.core import HomeAssistant
 
 from ..const import make_roommind_context
+from ..control.direct_valve import read_percent
+from ..utils.device_utils import ValveEntities
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -28,6 +31,14 @@ DEFAULT_BOILER_FAULT_RETRY_MINUTES = 5.0
 # on its own, so a quorum can never leave a radiator-only room cold forever.
 # 0 disables the escape (strict quorum).
 DEFAULT_BOILER_MAX_WAIT_MINUTES = 120.0
+# Valves that must be open before the boiler starts and while it runs: the
+# bypass and one radiator. Separate from the quorum, which counts requests.
+# 1 leaves only the bypass confirmation.
+DEFAULT_BOILER_MIN_OPEN_VALVES = 2
+# ponytail: fixed threshold, make it a setting if a valve needs more travel to let water through
+MIN_OPEN_PERCENT = 10.0
+# How long the thermostat may take to show the boiler as on after the command.
+BOILER_REPORT_GRACE_SECONDS = 90.0
 
 
 class BoilerState(StrEnum):
@@ -53,7 +64,9 @@ class BoilerManager:
 
     The boiler starts only when at least ``boiler_min_demand_rooms`` rooms ask
     for radiator heat; once running it keeps going while any room still asks
-    (start quorum, continue on any demand). The bypass valves belong to this
+    (start quorum, continue on any demand). Whatever the demand, at least
+    ``boiler_min_open_valves`` valves must be open, a bypass and another valve
+    among them, both to start and to keep running. The bypass valves belong to this
     manager alone: room control never writes them while a boiler is configured.
     """
 
@@ -79,6 +92,41 @@ class BoilerManager:
         # boiler could still be firing without a verified hydraulic path.
         self._shutdown_pending = False
         self._demand_since: dict[str, float] = {}
+        # OFF was sent, but the boiler has not been seen off since
+        self._off_pending = False
+        # The boiler has been seen on since this run started
+        self._seen_on = False
+        # Turned off outside RoomMind: no new start until every request has ended
+        self._manual_off = False
+        self._boiler_entity = ""
+        self._room_valves: dict[str, list[str]] = {}
+        self._valve_entities: dict[str, ValveEntities] = {}
+        self.min_open_valves = DEFAULT_BOILER_MIN_OPEN_VALVES
+        self.valve_status: dict[str, str] = {}
+        self.valves_ok = False
+        self.bypass_acknowledged = False
+        self.blocked_reason: str | None = None
+
+    @property
+    def open_valves(self) -> set[str]:
+        """Valves that count as open (each entity once, bypass or not)."""
+        return {eid for eid, status in self.valve_status.items() if status == "open"}
+
+    def diagnostics(self) -> dict[str, Any]:
+        """Requests, open valves and why the other valves do not count."""
+        return {
+            "state": self.state.value,
+            "boiler_reported_on": self._boiler_running(),
+            "demand_rooms": sorted(self.demand_rooms),
+            "demand_count": self.demand_count,
+            "open_valves": len(self.open_valves),
+            "min_open_valves": self.min_open_valves,
+            "valves_ok": self.valves_ok,
+            "bypass_acknowledged": self.bypass_acknowledged,
+            "blocked_reason": self.blocked_reason,
+            "fault_reason": self.fault_reason,
+            "valves": dict(self.valve_status),
+        }
 
     @property
     def heat_available(self) -> bool:
@@ -104,8 +152,106 @@ class BoilerManager:
         st = hass.states.get(entity_id)
         return bool(st and st.state not in ("unknown", "unavailable"))
 
-    def _child_lock_switches(self, entity_id: str) -> list[str]:
-        """Child-lock switches exposed by the bypass TRV's device, if any."""
+    def _boiler_running(self) -> bool | None:
+        """Whether the boiler entity reports on, None while it is unavailable."""
+        if not self._boiler_entity or not self._available(self.hass, self._boiler_entity):
+            return None
+        return bool(self.hass.states.get(self._boiler_entity).state != "off")
+
+    def _valve_state(self, entity_id: str) -> str:
+        """ "open", or why the valve does not count as open.
+
+        TRVs rarely report where the valve really is. The SONOFF TRVZB has no such value:
+        its opening and closing degrees are settings, and hvac_action can say heating with an
+        opening degree of 0, or idle while both degrees hold the valve open. So both are
+        checked and any doubt counts as closed. It is still the device's word, not a
+        measurement of the water flow.
+        """
+        if not self._available(self.hass, entity_id):
+            return "unavailable"
+        state = self.hass.states.get(entity_id)
+        pair = self._valve_entities.get(entity_id)
+        if pair is not None:
+            opening_eid: str | None = pair.opening
+        else:
+            opening_eid = next(
+                (
+                    e.entity_id
+                    for e in self._sibling_entities(entity_id)
+                    if e.domain == "number" and "valve_opening_degree" in f"{e.unique_id} {e.entity_id}"
+                ),
+                None,
+            )
+        opening = 100.0 if opening_eid is None else read_percent(self.hass, opening_eid)
+        if opening is None:
+            return "position_unknown"
+        if opening < MIN_OPEN_PERCENT:
+            return "opening_limited"
+        if state.state == "off":
+            return "off"
+        if pair is not None:
+            resting = read_percent(self.hass, pair.closing)
+            if resting is None:
+                return "position_unknown"
+            if not pair.idle_opening:
+                resting = 100.0 - resting
+            if resting >= MIN_OPEN_PERCENT:
+                return "open"  # open whatever the TRV's own controller decides
+        action = state.attributes.get("hvac_action")
+        if action is None:
+            return "no_feedback"
+        return "open" if action == "heating" else "not_heating"
+
+    def _check_valves(self, settings: dict) -> None:
+        bypasses = bypass_entities(settings)
+        self.min_open_valves = max(1, int(settings.get("boiler_min_open_valves", DEFAULT_BOILER_MIN_OPEN_VALVES)))
+        valves = bypasses.union(*self._room_valves.values())
+        self.valve_status = {eid: self._valve_state(eid) for eid in sorted(valves)}
+        opened = self.open_valves
+        self.valves_ok = self.min_open_valves <= 1 or (
+            len(opened) >= self.min_open_valves and bool(opened & bypasses) and bool(opened - bypasses)
+        )
+
+    def _enough_valves_can_open(self, settings: dict) -> bool:
+        """Whether a start could meet the minimum: valves open now, bypasses and those of asking rooms."""
+        bypasses = bypass_entities(settings)
+        if self.min_open_valves <= 1 or not bypasses:
+            return True  # a missing bypass is reported as a fault
+        asking = {eid for room in self.demand_rooms for eid in self._room_valves.get(room, [])}
+        # RoomMind moves the degrees of a valve it controls directly; any other limit stays as it is
+        usable = {
+            eid
+            for eid in asking
+            if self.valve_status.get(eid) != "unavailable"
+            and (
+                eid in self._valve_entities
+                or self.valve_status.get(eid) not in ("opening_limited", "position_unknown", "no_feedback")
+            )
+        }
+        candidates = self.open_valves | bypasses | usable
+        return len(candidates) >= self.min_open_valves and bool(candidates - bypasses)
+
+    async def _open_path(self, settings: dict) -> bool:
+        """Hold the bypass open, then check it and the number of open valves."""
+        self.bypass_acknowledged = await self._set_bypass(settings, True)
+        self._check_valves(settings)
+        self.path_safe = self.bypass_acknowledged and self.valves_ok
+        return self.path_safe
+
+    def _cooling_down(self, now: float, post_delay: float) -> bool:
+        return self._off_since is not None and now - self._off_since < post_delay
+
+    async def _idle_bypass(self, settings: dict, now: float, post_delay: float) -> None:
+        """Release the bypass, but not during post-circulation or unless the boiler reports off."""
+        self.path_safe = False
+        if self._cooling_down(now, post_delay):
+            self.bypass_acknowledged = await self._set_bypass(settings, True)
+        elif self._boiler_running() is False:
+            await self._set_bypass(settings, False)
+            self.bypass_acknowledged = False
+
+    def _sibling_entities(self, entity_id: str) -> list[Any]:
+        """Enabled registry entries of the same device."""
         try:
             from homeassistant.helpers import entity_registry as er
 
@@ -113,13 +259,17 @@ class BoilerManager:
             entry = registry.async_get(entity_id)
             if entry is None or not entry.device_id:
                 return []
-            return [
-                e.entity_id
-                for e in er.async_entries_for_device(registry, entry.device_id)
-                if e.domain == "switch" and "child_lock" in (e.translation_key or e.entity_id)
-            ]
+            return list(er.async_entries_for_device(registry, entry.device_id))
         except Exception:
             return []
+
+    def _child_lock_switches(self, entity_id: str) -> list[str]:
+        """Child-lock switches exposed by the bypass TRV's device, if any."""
+        return [
+            e.entity_id
+            for e in self._sibling_entities(entity_id)
+            if e.domain == "switch" and "child_lock" in (e.translation_key or e.entity_id)
+        ]
 
     async def _lock_bypass(self, settings: dict, entity_id: str) -> None:
         """Keep physical buttons from taking the bypass out of forced heat.
@@ -230,6 +380,7 @@ class BoilerManager:
             data["hvac_mode"] = "heat" if on else "off"
         try:
             await self.hass.services.async_call(domain, service, data, blocking=True, context=make_roommind_context())
+            self._off_pending = not on
             return True
         except Exception:
             _LOGGER.warning("Unable to change boiler '%s'", entity_id, exc_info=True)
@@ -267,13 +418,63 @@ class BoilerManager:
     def _off_long_enough(self, now: float, min_off: float) -> bool:
         return self._off_since is None or now - self._off_since >= min_off
 
+    async def _async_sync_with_boiler(self, settings: dict, now: float) -> bool:
+        """Follow what the boiler entity reports. True when this cycle is done."""
+        running = self._boiler_running()
+        if running is False:
+            self._off_pending = False
+        if self.state == BoilerState.ON:
+            if running:
+                self._seen_on = True
+            elif running is False:
+                since = self._on_since if self._on_since is not None else self._state_since
+                if self._seen_on or now - since >= BOILER_REPORT_GRACE_SECONDS:
+                    # Turned off outside RoomMind, or the start never got through. Either
+                    # way RoomMind must not turn it back on for the same requests.
+                    _LOGGER.warning("Boiler reports off while RoomMind had it on; waiting for new requests")
+                    self._manual_off = True
+                    self.blocked_reason = "manual_off" if self.demand_rooms else None
+                    self._off_since = now
+                    self.state, self._state_since = BoilerState.POSTSTOP, now
+                    await self._open_path(settings)
+                    return True
+        elif running and self._off_pending:
+            _LOGGER.error("Boiler still reports on after the OFF command; sending it again")
+            await self._set_boiler(settings, False)
+            self._off_since = now
+            if self.state != BoilerState.FAULT:
+                self.state = BoilerState.POSTSTOP
+                self._state_since = now
+            await self._open_path(settings)
+            return True
+        elif running and not self._shutdown_pending and settings.get("climate_control_active", True):
+            # Turned on elsewhere, or still on after a restart: the ON checks below
+            # stop it in this same cycle unless the valves are open.
+            _LOGGER.info("Boiler reports on; taking it over")
+            self._manual_off = False
+            self.blocked_reason = None
+            self._seen_on = True
+            self._on_since = now
+            self.fault_reason = None
+            self._notify(None)
+            self.state, self._state_since = BoilerState.ON, now
+        return False
+
     async def async_reconcile(
-        self, settings: dict, demand_rooms: set[str], valves_per_room: dict[str, int] | None = None
+        self,
+        settings: dict,
+        demand_rooms: set[str],
+        valves_per_room: dict[str, int] | None = None,
+        room_valves: dict[str, list[str]] | None = None,
+        valve_entities: dict[str, ValveEntities] | None = None,
     ) -> None:
         """Advance one safe transition. Missing safety configuration disables boiler.
 
         ``valves_per_room`` gives the radiator valves of each demanding room;
         with the default "valves" unit they are what the start quorum counts.
+        ``room_valves`` lists the TRVs of every room, asking or not, and
+        ``valve_entities`` the degrees of those RoomMind controls directly:
+        they decide which valves are open.
         """
         if not settings.get("climate_control_active", True):
             demand_rooms = set()
@@ -282,18 +483,38 @@ class BoilerManager:
             self.demand_count = len(self.demand_rooms)
         else:
             self.demand_count = sum(max(1, int(valves_per_room.get(room, 1))) for room in self.demand_rooms)
-        if not settings.get("boiler_entity"):
+        self._boiler_entity = settings.get("boiler_entity") or ""
+        self._room_valves = room_valves or {}
+        self._valve_entities = valve_entities or {}
+        if not self._boiler_entity:
             self.state = BoilerState.OFF
-            self.path_safe = False
+            self.path_safe = self.valves_ok = self.bypass_acknowledged = False
+            self.valve_status = {}
+            self.blocked_reason = None
             return
+        self._check_valves(settings)
         now = monotonic()
         demand = bool(demand_rooms)
         self._demand_since = {room: self._demand_since.get(room, now) for room in demand_rooms}
         min_rooms = max(1, int(settings.get("boiler_min_demand_rooms", DEFAULT_BOILER_MIN_DEMAND_ROOMS)))
         max_wait = float(settings.get("boiler_max_wait_minutes", DEFAULT_BOILER_MAX_WAIT_MINUTES)) * 60
         starved = sorted(r for r, since in self._demand_since.items() if max_wait > 0 and now - since >= max_wait)
+        if not demand:
+            self._manual_off = False
+        # The long-wait waiver replaces the quorum only, never the open valves
         quorum = self.demand_count >= min_rooms or bool(starved)
-        if starved and self.demand_count < min_rooms and self.state in (BoilerState.OFF, BoilerState.POSTSTOP):
+        self.blocked_reason = None
+        if quorum and self._manual_off:
+            self.blocked_reason = "manual_off"
+        elif quorum and not self._enough_valves_can_open(settings):
+            self.blocked_reason = "not_enough_valves"
+        quorum = quorum and self.blocked_reason is None
+        if (
+            quorum
+            and starved
+            and self.demand_count < min_rooms
+            and self.state in (BoilerState.OFF, BoilerState.POSTSTOP)
+        ):
             _LOGGER.info("Boiler quorum waived: %s waiting for heat too long", ", ".join(starved))
         pre_delay = float(settings.get("boiler_startup_delay_seconds", 30))
         post_delay = float(settings.get("boiler_shutdown_delay_seconds", 60))
@@ -301,60 +522,76 @@ class BoilerManager:
         min_off = float(settings.get("boiler_min_off_minutes", DEFAULT_BOILER_MIN_OFF_MINUTES)) * 60
         fault_retry = float(settings.get("boiler_fault_retry_minutes", DEFAULT_BOILER_FAULT_RETRY_MINUTES)) * 60
 
+        if await self._async_sync_with_boiler(settings, now):
+            return
+
         if self.state == BoilerState.OFF:
             if quorum and self._off_long_enough(now, min_off):
                 if not settings.get("hydraulic_bypass_entities"):
                     await self._enter_fault(settings, "Nessuna valvola di bypass configurata", now)
                     return
-                self.path_safe = await self._set_bypass(settings, True)
+                await self._open_path(settings)
                 # Allow state-report propagation during PREOPENING; never turn the
                 # boiler on before HA confirms the bypass mode and setpoint.
                 self.state, self._state_since = BoilerState.PREOPENING, now
                 _LOGGER.info("Boiler demand %d/%d: opening hydraulic bypass", self.demand_count, min_rooms)
             elif not self._bypass_released:
-                await self._set_bypass(settings, False)
-                self.path_safe = False
+                await self._idle_bypass(settings, now, post_delay)
         elif self.state == BoilerState.PREOPENING:
             if not quorum:
                 # Demand fell below the start quorum before the burner fired.
-                await self._set_bypass(settings, False)
-                self.path_safe = False
+                await self._idle_bypass(settings, now, post_delay)
                 self.state, self._state_since = BoilerState.OFF, now
                 return
-            self.path_safe = await self._set_bypass(settings, True)
-            if not self.path_safe:
+            if not await self._open_path(settings):
                 if now - self._state_since >= max(90.0, pre_delay * 2):
-                    _LOGGER.error("Boiler bypass never acknowledged; refusing to start boiler")
-                    await self._enter_fault(settings, "Il bypass idraulico non ha confermato l'apertura", now)
+                    if self.bypass_acknowledged:
+                        reason = f"Valvole aperte insufficienti: {len(self.open_valves)} su {self.min_open_valves}"
+                    else:
+                        reason = "Il bypass idraulico non ha confermato l'apertura"
+                    _LOGGER.error("Refusing to start boiler: %s (%s)", reason, self.valve_status)
+                    await self._enter_fault(settings, reason, now)
             elif now - self._state_since >= pre_delay:
                 if await self._set_boiler(settings, True):
                     self.state, self._state_since = BoilerState.ON, now
                     self._on_since = now
+                    self._seen_on = False
                     self.fault_reason = None
                     self._notify(None)
                     _LOGGER.info("Boiler hydraulic path verified; starting boiler")
                 else:
                     await self._enter_fault(settings, "Impossibile accendere la caldaia", now)
         elif self.state == BoilerState.ON:
-            self.path_safe = await self._set_bypass(settings, True)
-            if not self.path_safe:
+            await self._open_path(settings)
+            if not self.bypass_acknowledged:
                 # Safety beats the minimum run time.
                 _LOGGER.error("Hydraulic path lost while boiler active; shutting boiler down")
                 await self._enter_fault(settings, "Il bypass idraulico ha perso la posizione aperta", now)
-            elif not demand and (self._on_since is None or now - self._on_since >= min_run):
+            elif not self.valves_ok or (not demand and (self._on_since is None or now - self._on_since >= min_run)):
+                if not self.valves_ok:
+                    # So does the number of open valves, whatever the rooms still ask for.
+                    _LOGGER.warning(
+                        "Stopping boiler: %d open valves, %d needed including a bypass and another valve (%s)",
+                        len(self.open_valves),
+                        self.min_open_valves,
+                        self.valve_status,
+                    )
                 # Keep the bypass open and retry next cycle if OFF did not go through.
                 if await self._set_boiler(settings, False):
                     self._off_since = now
                     self.state, self._state_since = BoilerState.POSTSTOP, now
         elif self.state == BoilerState.POSTSTOP:
             if quorum and self._off_long_enough(now, min_off):
-                self.path_safe = await self._set_bypass(settings, True)
+                await self._open_path(settings)
                 self.state, self._state_since = BoilerState.PREOPENING, now
             elif now - self._state_since >= post_delay:
-                await self._set_bypass(settings, False)
-                self.path_safe = False
+                await self._idle_bypass(settings, now, post_delay)
                 self.state, self._state_since = BoilerState.OFF, now
+            else:
+                await self._open_path(settings)
         elif self.state == BoilerState.FAULT:
+            if self._shutdown_pending or self._cooling_down(now, post_delay):
+                await self._set_bypass(settings, True)
             if self._shutdown_pending:
                 # Safety first: nothing else happens until the boiler is off.
                 self._shutdown_pending = not await self._set_boiler(settings, False)
@@ -363,8 +600,7 @@ class BoilerManager:
                 self._off_since = now
             # Once OFF went through, do not re-send it every tick.
             if not demand:
-                await self._set_bypass(settings, False)
-                self.path_safe = False
+                await self._idle_bypass(settings, now, post_delay)
                 self.fault_reason = None
                 self._notify(None)
                 self.state, self._state_since = BoilerState.OFF, now

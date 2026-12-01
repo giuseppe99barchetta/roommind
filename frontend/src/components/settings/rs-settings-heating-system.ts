@@ -33,6 +33,7 @@ export class RsSettingsHeatingSystem extends LitElement {
   @property({ type: Number }) public bypassTemperature = 28;
   @property({ type: Boolean }) public bypassChildLock = true;
   @property({ type: Number }) public minDemandRooms = 1;
+  @property({ type: Number }) public minOpenValves = 2;
   @property({ type: String }) public demandUnit: "valves" | "rooms" = "valves";
   @property({ type: Number }) public minRunMinutes = 5;
   @property({ type: Number }) public minOffMinutes = 3;
@@ -231,6 +232,15 @@ export class RsSettingsHeatingSystem extends LitElement {
                 20,
                 1,
                 { hint: localize("settings.boiler.min_demand_hint", l) },
+              )}
+              ${number(
+                "minOpenValves",
+                this.minOpenValves,
+                localize("settings.boiler.min_open_valves", l),
+                1,
+                20,
+                1,
+                { hint: localize("settings.boiler.min_open_valves_hint", l) },
               )}
               ${number(
                 "maxWaitMinutes",

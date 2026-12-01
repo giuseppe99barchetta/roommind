@@ -77,6 +77,6 @@ def build_control_preview(
         "power_sensor_age_seconds": status.sensor_age_seconds,
         "boiler_state": boiler.state.value,
         "boiler_demand_rooms": sorted(boiler.demand_rooms),
-        "bypass_acknowledged": boiler.path_safe,
+        "bypass_acknowledged": boiler.bypass_acknowledged,
         "rooms": simulated_rooms,
     }

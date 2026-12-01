@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -122,6 +122,35 @@ async def test_waiting_room_is_displayed_idle_but_still_demands_heat(hass, mock_
     assert result["mode"] == "idle"
     assert result["heating_power"] == 0
     assert coordinator._boiler_demand_rooms({AREA: result}, {AREA: SAMPLE_ROOM}, store.get_settings()) == {AREA}
+
+
+@pytest.mark.asyncio
+async def test_cycle_passes_every_room_valve_and_reports_the_open_ones(hass, mock_config_entry):
+    """Open valves are counted in all rooms, not only in those asking for heat."""
+    room = {
+        **SAMPLE_ROOM,
+        "devices": [
+            {
+                "entity_id": "climate.living_room",
+                "type": "trv",
+                "role": "auto",
+                "valve_opening_entity": "number.opening",
+                "valve_closing_entity": "number.closing",
+            }
+        ],
+    }
+    coordinator, _ = _setup(hass, mock_config_entry, room, BOILER)
+    hass.states.get = MagicMock(side_effect=make_mock_states_get(temp="25.0", humidity="50.0"))
+    manager = coordinator._boiler_manager
+    with patch.object(manager, "async_reconcile", wraps=manager.async_reconcile) as reconcile:
+        data = await coordinator._async_update_data()
+
+    _, demand, _, room_valves, valve_entities = reconcile.await_args.args
+    assert demand == set()
+    assert room_valves == {AREA: ["climate.living_room"]}
+    assert valve_entities["climate.living_room"].opening == "number.opening"
+    assert data["boiler_open_valves"] == len(manager.open_valves)
+    assert set(data["boiler_diagnostics"]["valves"]) == {"climate.bypass", "climate.living_room"}
 
 
 HYBRID_ROOM = {

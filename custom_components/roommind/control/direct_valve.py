@@ -98,6 +98,15 @@ def _current(hass: HomeAssistant, entity_id: str) -> float | None:
         return None
 
 
+def read_percent(hass: HomeAssistant, entity_id: str) -> float | None:
+    """A number entity's value as a percentage of its range, None while it has no usable state."""
+    limits = _number_range(hass, entity_id)
+    value = _current(hass, entity_id)
+    if limits is None or value is None or not math.isfinite(value):
+        return None
+    return (value - limits[0]) / (limits[1] - limits[0]) * 100.0
+
+
 async def _async_set_number(
     hass: HomeAssistant, entity_id: str, pct: int, area_id: str, *, force: bool = False
 ) -> bool | None:

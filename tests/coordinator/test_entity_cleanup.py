@@ -181,6 +181,7 @@ class TestCoverageGaps:
             (f"{DOMAIN}_sala_dehumidification", "switch.roommind_sala_dehumidification"),
             (f"{DOMAIN}_vacation", "switch.roommind_vacation"),
             (f"{DOMAIN}_boiler_demand", "sensor.roommind_boiler_demand"),
+            (f"{DOMAIN}_boiler_open_valves", "sensor.roommind_boiler_open_valves"),
             (f"{DOMAIN}_available_power", "sensor.roommind_available_power"),
             (f"{DOMAIN}_reserved_power", "sensor.roommind_reserved_power"),
             (f"{DOMAIN}_boiler_active", "binary_sensor.roommind_boiler_active"),
