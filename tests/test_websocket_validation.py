@@ -68,6 +68,8 @@ def test_non_finite_numbers_rejected(build, field, value):
         ("logical_cool_target", 40, 26),
         ("comfort_temp", 50, 21),
         ("eco_temp", 0, 17),
+        ("cold_alert_temperature", 26, 0),
+        ("cold_alert_minutes", 4, 30),
     ],
 )
 def test_room_ranges(field, bad, good):
@@ -84,6 +86,12 @@ def test_room_ranges(field, bad, good):
         ("vacation_until", -1, 0),
         ("outdoor_heating_max", -40, 22),
         ("outdoor_cooling_min", 60, 16),
+        ("boiler_min_radiator_watts", -1, 2500),
+        ("gas_price_per_m3", -1, 1.2),
+        ("gas_kwh_per_m3", 0, 10.69),
+        ("boiler_efficiency_percent", 111, 90),
+        ("heat_pump_cop_warm", 11, 4),
+        ("heat_pump_cop_cold", -1, 2.5),
     ],
 )
 def test_settings_ranges(field, bad, good):
@@ -329,3 +337,25 @@ async def test_save_room_accepts_valid_partial_comfort_profile(ws_hass, store):
     await store.async_load()
     await _save(ws_hass, 1, "living", comfort_profiles={"work": {"heat_target": 22}})
     assert store.get_room("living")["comfort_profiles"] == {"work": {"heat_target": 22.0}}
+
+
+def test_radiator_power_and_modulation_are_limited():
+    device = {"entity_id": "climate.trv", "type": "trv"}
+    assert _room(devices=[{**device, "radiator_power_watts": 1200}])["devices"][0]["radiator_power_watts"] == 1200
+    with pytest.raises(vol.Invalid):
+        _room(devices=[{**device, "radiator_power_watts": -1}])
+    group = {"id": "g", "name": "Outdoor", "members": ["climate.ac"]}
+    assert _settings(compressor_groups=[group])["compressor_groups"][0]["modulate_minutes"] == 0
+    with pytest.raises(vol.Invalid):
+        _settings(compressor_groups=[{**group, "modulate_minutes": 121}])
+
+
+async def test_the_new_room_settings_are_stored_and_have_defaults(ws_hass, store):
+    devices = [{"entity_id": "climate.trv", "type": "trv", "radiator_power_watts": 1200}]
+    await _save(ws_hass, 1, "study", devices=devices)
+    room = store.get_room("study")
+    assert (room["cold_alert_temperature"], room["cold_alert_minutes"]) == (15.0, 30)
+    assert room["devices"][0]["radiator_power_watts"] == 1200
+    await _save(ws_hass, 2, "study", cold_alert_temperature=0, cold_alert_minutes=60)
+    room = store.get_room("study")
+    assert (room["cold_alert_temperature"], room["cold_alert_minutes"]) == (0, 60)

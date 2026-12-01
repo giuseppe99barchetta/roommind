@@ -9,7 +9,13 @@ import { formatNumber, formatPercent } from "../utils/format";
 import { tokens } from "../styles/tokens";
 import { inputStyles } from "../styles/input-styles";
 import { formStyles } from "../styles/form-styles";
-import { DEFAULT_CO2_THRESHOLD, MAX_CO2_THRESHOLD, MIN_CO2_THRESHOLD } from "../utils/constants";
+import {
+  DEFAULT_CO2_THRESHOLD,
+  DEFAULT_COLD_ALERT_MINUTES,
+  DEFAULT_COLD_ALERT_TEMPERATURE,
+  MAX_CO2_THRESHOLD,
+  MIN_CO2_THRESHOLD,
+} from "../utils/constants";
 import "./shared/rs-field";
 import "./shared/rs-number-field";
 import "./shared/rs-icon-button";
@@ -66,6 +72,9 @@ export class RsSensorSection extends LitElement {
   @property({ type: String }) public ventilationEntity = "";
   @property({ type: Boolean }) public keepFanOnlyOnWindowOpen = true;
   @property({ type: Number }) public moldFRsi = 0.8;
+  /** °C, 0 = no cold room alert. */
+  @property({ type: Number }) public coldAlertTemperature = DEFAULT_COLD_ALERT_TEMPERATURE;
+  @property({ type: Number }) public coldAlertMinutes = DEFAULT_COLD_ALERT_MINUTES;
   /** Live state of the room: air quality judgement and whether RoomMind runs the ventilation. */
   @property({ attribute: false }) public live?: RoomLiveData;
   @property({ type: String }) public heatingSystemType = "";
@@ -439,7 +448,12 @@ export class RsSensorSection extends LitElement {
     const l = this.hass.language;
 
     return html`
-      ${this._renderKind("temp", inArea("temp"), nothing, this._renderTempNote(l))}
+      ${this._renderKind(
+        "temp",
+        inArea("temp"),
+        this.outdoor ? nothing : this._renderColdAlert(l),
+        this._renderTempNote(l),
+      )}
       ${this._renderKind(
         "humidity",
         inArea("humidity"),
@@ -693,6 +707,52 @@ export class RsSensorSection extends LitElement {
           ? "sensors.device_sensor_note"
           : "sensors.full_control_note";
     return html`<p class="note">${localize(key, l)}</p>`;
+  }
+
+  /** Alert for a cold room or a missing reading; the range starts at 0 °C, which means off. */
+  private _renderColdAlert(l: string) {
+    return html`
+      <h4 class="group-title">
+        ${localize("sensors.cold_alert", l)}
+        <rs-info-icon .text=${localize("sensors.cold_alert_info", l)}></rs-info-icon>
+      </h4>
+      ${this.coldAlertTemperature > 0
+        ? html`<div class="pair">
+            <rs-number-field
+              .hass=${this.hass}
+              kind="temperature"
+              .label=${localize("sensors.cold_alert_temperature", l)}
+              .min=${1}
+              .max=${25}
+              .value=${this.coldAlertTemperature}
+              @value-changed=${(e: CustomEvent<{ value: number }>) =>
+                this._fireSensorChanged("cold_alert_temperature", e.detail.value)}
+            ></rs-number-field>
+            <rs-number-field
+              .label=${localize("sensors.cold_alert_minutes", l)}
+              .suffix=${"min"}
+              .min=${5}
+              .max=${1440}
+              .step=${5}
+              .value=${this.coldAlertMinutes}
+              @value-changed=${(e: CustomEvent<{ value: number }>) =>
+                this._fireSensorChanged("cold_alert_minutes", e.detail.value)}
+            ></rs-number-field>
+          </div>`
+        : nothing}
+      <rs-list-row
+        switch
+        wrap
+        .heading=${localize("sensors.cold_alert_enabled", l)}
+        .secondary=${localize("sensors.cold_alert_hint", l)}
+        .checked=${this.coldAlertTemperature > 0}
+        @toggle-changed=${(e: CustomEvent<boolean>) =>
+          this._fireSensorChanged(
+            "cold_alert_temperature",
+            e.detail ? DEFAULT_COLD_ALERT_TEMPERATURE : 0,
+          )}
+      ></rs-list-row>
+    `;
   }
 
   private _renderWindowSettings(l: string) {

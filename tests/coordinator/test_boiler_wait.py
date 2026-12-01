@@ -136,7 +136,10 @@ async def test_cycle_passes_every_room_valve_and_reports_the_open_ones(hass, moc
                 "role": "auto",
                 "valve_opening_entity": "number.opening",
                 "valve_closing_entity": "number.closing",
-            }
+                "radiator_power_watts": 900,
+            },
+            # Only radiators have a radiator power, whatever else was stored
+            {"entity_id": "climate.ac", "type": "ac", "role": "auto", "radiator_power_watts": 5000},
         ],
     }
     coordinator, _ = _setup(hass, mock_config_entry, room, BOILER)
@@ -145,10 +148,11 @@ async def test_cycle_passes_every_room_valve_and_reports_the_open_ones(hass, moc
     with patch.object(manager, "async_reconcile", wraps=manager.async_reconcile) as reconcile:
         data = await coordinator._async_update_data()
 
-    _, demand, _, room_valves, valve_entities = reconcile.await_args.args
+    _, demand, _, room_valves, valve_entities, watts = reconcile.await_args.args
     assert demand == set()
     assert room_valves == {AREA: ["climate.living_room"]}
     assert valve_entities["climate.living_room"].opening == "number.opening"
+    assert watts == {"climate.living_room": 900.0}
     assert data["boiler_open_valves"] == len(manager.open_valves)
     assert set(data["boiler_diagnostics"]["valves"]) == {"climate.bypass", "climate.living_room"}
 

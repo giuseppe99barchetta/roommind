@@ -12,6 +12,7 @@ export const DECISION_KEYS: Record<string, TranslationKey> = {
   compressor_min_off: "insights.decision.compressor_min_off",
   compressor_min_run: "insights.decision.compressor_min_run",
   compressor_start_margin: "insights.decision.compressor_start_margin",
+  compressor_modulating: "insights.decision.compressor_modulating",
   override_boost: "insights.decision.override_boost",
   override_eco: "insights.decision.override_eco",
   override_custom: "insights.decision.override_custom",

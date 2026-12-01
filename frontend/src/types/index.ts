@@ -122,7 +122,7 @@ export interface RoomLiveData {
   heat_source_reason?: string;
   learning_paused_reason: "outdoor_unavailable" | null;
   compressor_protection_active: boolean;
-  compressor_protection_reason: "min_off" | "min_run" | "start_margin" | null;
+  compressor_protection_reason: "min_off" | "min_run" | "start_margin" | "modulating" | null;
   smart_ventilation_active?: boolean;
   force_off?: boolean;
   decision_reasons?: string[];
@@ -236,6 +236,8 @@ export interface DeviceConfig {
   valve_opening_entity?: string;
   valve_closing_entity?: string;
   valve_closing_mode?: "closing_degree" | "idle_opening";
+  /** Nominal power of the TRV's radiator (W), for the boiler start; missing = unknown. */
+  radiator_power_watts?: number;
 }
 
 export type ConflictResolution =
@@ -252,6 +254,8 @@ export interface CompressorGroup {
   min_off_minutes: number;
   /** Gap (°C) that starts heating while the whole group is off; older groups have none. */
   start_margin?: number;
+  /** Minutes the last AC may run on gently near its target; missing or 0 = off. */
+  modulate_minutes?: number;
   master_entity: string;
   conflict_resolution: ConflictResolution;
   action_script: string;
@@ -302,6 +306,9 @@ export interface RoomConfig {
   active_profile?: "" | "work" | "sleep" | "guests" | "away";
   night_mode_enabled?: boolean;
   mold_f_rsi?: number;
+  /** °C, 0 = no alert; missing = 15. */
+  cold_alert_temperature?: number;
+  cold_alert_minutes?: number;
   night_start?: string;
   night_end?: string;
   night_heat_delta?: number;
@@ -407,6 +414,7 @@ export interface GlobalSettings {
   hydraulic_bypass_child_lock?: boolean;
   boiler_min_demand_rooms?: number;
   boiler_min_open_valves?: number;
+  boiler_min_radiator_watts?: number;
   boiler_demand_unit?: "valves" | "rooms";
   boiler_min_run_minutes?: number;
   boiler_min_off_minutes?: number;
@@ -419,6 +427,11 @@ export interface GlobalSettings {
   power_budget_reserve_watts?: number;
   power_budget_unavailable_behavior?: "boiler" | "allow";
   energy_price_per_kwh?: number;
+  gas_price_per_m3?: number;
+  gas_kwh_per_m3?: number;
+  boiler_efficiency_percent?: number;
+  heat_pump_cop_warm?: number;
+  heat_pump_cop_cold?: number;
   heat_source_outdoor_hysteresis?: number;
   heat_source_min_switch_minutes?: number;
   boost_applied_at?: Record<string, number>;
@@ -713,7 +726,20 @@ export interface HeatingTimeline {
   gaps: [number, number][];
 }
 
+/** Estimated cost of a kWh of heat (services/heating_cost.py); null when a value is missing. */
+export interface HeatingCosts {
+  boiler_cost: number | null;
+  ac_cost: number | null;
+  cop: number | null;
+  break_even_cop: number | null;
+  break_even_outdoor: number | null;
+  outdoor: number | null;
+  cheaper: "ac" | "boiler" | "similar" | null;
+  missing: string[];
+}
+
 export interface HeatingStatistics {
+  costs: HeatingCosts;
   since: string | null;
   days: number;
   boiler_entity: string;

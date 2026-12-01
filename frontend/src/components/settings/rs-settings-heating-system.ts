@@ -9,6 +9,7 @@ import {
 } from "../../utils/heating-settings";
 import { getSelectValue } from "../../utils/events";
 import { localize } from "../../utils/localize";
+import { DEFAULT_GAS_KWH_PER_M3 } from "../../utils/constants";
 import "../shared/rs-list-row";
 import "../shared/rs-number-field";
 
@@ -34,6 +35,7 @@ export class RsSettingsHeatingSystem extends LitElement {
   @property({ type: Boolean }) public bypassChildLock = true;
   @property({ type: Number }) public minDemandRooms = 1;
   @property({ type: Number }) public minOpenValves = 2;
+  @property({ type: Number }) public minRadiatorWatts = 0;
   @property({ type: String }) public demandUnit: "valves" | "rooms" = "valves";
   @property({ type: Number }) public minRunMinutes = 5;
   @property({ type: Number }) public minOffMinutes = 3;
@@ -45,6 +47,11 @@ export class RsSettingsHeatingSystem extends LitElement {
   @property({ type: Number }) public maxPower = 3300;
   @property({ type: Number }) public reserve = 200;
   @property({ type: Number }) public energyPricePerKwh = 0;
+  @property({ type: Number }) public gasPricePerM3 = 0;
+  @property({ type: Number }) public gasKwhPerM3 = DEFAULT_GAS_KWH_PER_M3;
+  @property({ type: Number }) public boilerEfficiency = 0;
+  @property({ type: Number }) public copWarm = 0;
+  @property({ type: Number }) public copCold = 0;
   @property({ type: Number }) public outdoorHysteresis = 0.3;
   @property({ type: Number }) public minSwitchMinutes = 0;
   @state() private _powerModeState: PowerSensorModeState = {
@@ -245,6 +252,15 @@ export class RsSettingsHeatingSystem extends LitElement {
                 { hint: localize("settings.boiler.min_open_valves_hint", l) },
               )}
               ${number(
+                "minRadiatorWatts",
+                this.minRadiatorWatts,
+                localize("settings.boiler.min_radiator_watts", l),
+                0,
+                100000,
+                50,
+                { suffix: "W", hint: localize("settings.boiler.min_radiator_watts_hint", l) },
+              )}
+              ${number(
                 "maxWaitMinutes",
                 this.maxWaitMinutes,
                 localize("settings.boiler.max_wait_minutes", l),
@@ -312,6 +328,57 @@ export class RsSettingsHeatingSystem extends LitElement {
           100,
           0.0001,
         )}
+      </div>
+      <div class="section">
+        <b>${localize("settings.costs.title", l)}</b>
+        <p class="note">${localize("settings.costs.hint", l)}</p>
+        <div class="grid">
+          ${number(
+            "gasPricePerM3",
+            this.gasPricePerM3,
+            localize("settings.costs.gas_price_per_m3", l),
+            0,
+            100,
+            0.0001,
+          )}
+          ${number(
+            "gasKwhPerM3",
+            this.gasKwhPerM3,
+            localize("settings.costs.gas_kwh_per_m3", l),
+            1,
+            50,
+            0.01,
+            { suffix: "kWh/m³", hint: localize("settings.costs.gas_kwh_hint", l) },
+          )}
+        </div>
+        ${number(
+          "boilerEfficiency",
+          this.boilerEfficiency,
+          localize("settings.costs.boiler_efficiency_percent", l),
+          0,
+          110,
+          0.1,
+          { suffix: "%", hint: localize("settings.costs.efficiency_hint", l) },
+        )}
+        <div class="grid">
+          ${number(
+            "copWarm",
+            this.copWarm,
+            localize("settings.costs.heat_pump_cop_warm", l),
+            0,
+            10,
+            0.01,
+          )}
+          ${number(
+            "copCold",
+            this.copCold,
+            localize("settings.costs.heat_pump_cop_cold", l),
+            0,
+            10,
+            0.01,
+          )}
+        </div>
+        <p class="note">${localize("settings.costs.cop_hint", l)}</p>
       </div>
       <div class="section">
         <rs-list-row

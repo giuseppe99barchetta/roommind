@@ -627,3 +627,20 @@ async def test_auto_room_hold_throttles_past_the_heat_target_too():
     hass, ctrl = _setup(_state("heat", temperature=29.0, target_temp_step=1.0, current_temperature=23.1))
     calls = await _start_then_hold(hass, ctrl, TargetTemps(heat=21.0, cool=26.0), current_temp=21.6)
     assert [c["temperature"] for c in calls] == [24.0]
+
+
+# --- running on near the target (optional) -----------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("room_temp", [20.9, 21.0, 21.2])
+async def test_an_ac_that_runs_on_is_throttled_at_once(room_temp):
+    """The held boost would carry the room over the target within minutes."""
+    hass, ctrl = _setup(_state("heat", current_temperature=23.0))
+    await ctrl.async_apply(MODE_HEATING, COMFORT, power_fraction=1.0, current_temp=19.0)
+    hass.services.async_call.reset_mock()
+    for _ in range(2):
+        await ctrl.async_apply(
+            MODE_IDLE, COMFORT, current_temp=room_temp, compressor_forced_on=HELD, modulating_eids=HELD
+        )
+    assert [c["temperature"] for c in _sent(hass)] == [23.0]  # once

@@ -150,7 +150,7 @@ export class RsStatistics extends LitElement {
       ${data.outdoor_check.suspect ? this._renderSensorWarning(data) : nothing}
       ${group ? this._renderGroup(group) : nothing} ${this._renderHome(data)}
       ${this._renderDays(data, group)} ${this._renderTimeline(data, group)}
-      ${this._renderRooms(data)} ${this._renderChanges(data)}
+      ${this._renderRooms(data)} ${this._renderCosts(data)} ${this._renderChanges(data)}
       <rs-list-card .heading=${localize("statistics.how_title", l)}>
         <ul class="body">
           ${(["blocks", "energy", "compare", "boiler"] as const).map(
@@ -334,6 +334,62 @@ export class RsStatistics extends LitElement {
               }),
         )}
       </div>
+    `;
+  }
+
+  /** The estimated cost of heat from both sources. It never changes the control. */
+  private _renderCosts(data: HeatingStatistics) {
+    const l = this.hass.language;
+    const costs = data.costs;
+    const price: Format = (value) => `${formatNumber(value, this.hass, 3)} €/kWh`;
+    const temp = (value: number) =>
+      `${formatNumber(this._outdoor(value), this.hass, 0, 1)} ${tempUnit(this.hass)}`;
+    const verdict = costs.cheaper
+      ? localize(`statistics.cost_cheaper_${costs.cheaper}` as TranslationKey, l)
+      : costs.missing.length
+        ? localize("statistics.cost_missing", l, {
+            values: costs.missing
+              .map((key) =>
+                localize(
+                  (key === "energy_price_per_kwh"
+                    ? "settings.energy_price"
+                    : `settings.costs.${key}`) as TranslationKey,
+                  l,
+                ),
+              )
+              .join(", "),
+          })
+        : localize("statistics.cost_no_outdoor", l);
+    return html`
+      <h2>${localize("statistics.costs", l)}</h2>
+      <p class="note">${verdict}</p>
+      <div class="tiles">
+        ${this._tile("mdi:fire", "boiler_cost", price, costs.boiler_cost, null)}
+        ${this._tile(
+          "mdi:heat-pump-outline",
+          "ac_cost",
+          price,
+          costs.ac_cost,
+          null,
+          costs.cop === null || costs.outdoor === null
+            ? ""
+            : localize("statistics.cost_cop_now", l, {
+                cop: formatNumber(costs.cop, this.hass, 0, 2),
+                temp: temp(costs.outdoor),
+              }),
+        )}
+        ${this._tile(
+          "mdi:scale-balance",
+          "break_even_cop",
+          (value) => formatNumber(value, this.hass, 0, 2),
+          costs.break_even_cop,
+          null,
+          costs.break_even_outdoor === null
+            ? ""
+            : localize("statistics.cost_equal_at", l, { temp: temp(costs.break_even_outdoor) }),
+        )}
+      </div>
+      <p class="note">${localize("statistics.cost_note", l)}</p>
     `;
   }
 

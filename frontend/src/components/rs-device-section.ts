@@ -598,8 +598,30 @@ export class RsDeviceSection extends LitElement {
       ${isTrv && (showValve || this.valveProtectionEnabled)
         ? this._renderValveGroup(device)
         : nothing}
+      ${isTrv ? this._renderRadiatorPower(device) : nothing}
       <div class="group">${this._renderRemove(device)}</div>
     `;
+  }
+
+  private _renderRadiatorPower(device: DeviceConfig) {
+    const l = this.hass.language;
+    return html`<div class="group">
+      <rs-number-field
+        .label=${localize("devices.radiator_power", l)}
+        .hint=${localize("devices.radiator_power_hint", l)}
+        .suffix=${"W"}
+        .min=${0}
+        .max=${20000}
+        .step=${10}
+        .value=${device.radiator_power_watts ?? 0}
+        @value-changed=${(e: CustomEvent<{ value: number }>) =>
+          this._fireDeviceChanged(
+            this.devices.map((d) =>
+              d.entity_id === device.entity_id ? { ...d, radiator_power_watts: e.detail.value } : d,
+            ),
+          )}
+      ></rs-number-field>
+    </div>`;
   }
 
   private _renderControlGroup(device: DeviceConfig) {

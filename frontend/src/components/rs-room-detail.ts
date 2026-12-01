@@ -38,6 +38,7 @@ import "./shared/rs-icon-button";
 import type { EffectiveOverride } from "../utils/override";
 import { localize, type TranslationKey } from "../utils/localize";
 import { fireSaveStatus } from "../utils/events";
+import { DEFAULT_COLD_ALERT_MINUTES, DEFAULT_COLD_ALERT_TEMPERATURE } from "../utils/constants";
 import type { AirQualityConfig } from "./rs-sensor-section";
 import { changedSettings, snapshotSettings } from "../utils/settings-diff";
 import { resolveHeatingSystemType } from "../utils/device-utils";
@@ -102,6 +103,8 @@ export class RsRoomDetail extends LitElement {
   @state() private _preconditioningEnabled = true;
   @state() private _residualControlEnabled = false;
   @state() private _moldFRsi = 0.8;
+  @state() private _coldAlertTemperature = DEFAULT_COLD_ALERT_TEMPERATURE;
+  @state() private _coldAlertMinutes = DEFAULT_COLD_ALERT_MINUTES;
   @state() private _climateMode: ClimateMode = "auto";
   @state() private _schedules: ScheduleEntry[] = [];
   @state() private _scheduleSelectorEntity = "";
@@ -526,6 +529,9 @@ export class RsRoomDetail extends LitElement {
       this._preconditioningEnabled = this.config.preconditioning_enabled ?? true;
       this._residualControlEnabled = this.config.residual_control_enabled ?? false;
       this._moldFRsi = this.config.mold_f_rsi ?? 0.8;
+      this._coldAlertTemperature =
+        this.config.cold_alert_temperature ?? DEFAULT_COLD_ALERT_TEMPERATURE;
+      this._coldAlertMinutes = this.config.cold_alert_minutes ?? DEFAULT_COLD_ALERT_MINUTES;
       this._climateMode = this.config.climate_mode;
       this._schedules = this.config.schedules ?? [];
       this._scheduleSelectorEntity = this.config.schedule_selector_entity ?? "";
@@ -584,6 +590,8 @@ export class RsRoomDetail extends LitElement {
       this._preconditioningEnabled = true;
       this._residualControlEnabled = false;
       this._moldFRsi = 0.8;
+      this._coldAlertTemperature = DEFAULT_COLD_ALERT_TEMPERATURE;
+      this._coldAlertMinutes = DEFAULT_COLD_ALERT_MINUTES;
       this._climateMode = "auto";
       this._schedules = [];
       this._scheduleSelectorEntity = "";
@@ -956,6 +964,8 @@ export class RsRoomDetail extends LitElement {
           .windowCloseDelay=${this._windowCloseDelay}
           .keepFanOnlyOnWindowOpen=${this._keepFanOnlyOnWindowOpen}
           .moldFRsi=${this._moldFRsi}
+          .coldAlertTemperature=${this._coldAlertTemperature}
+          .coldAlertMinutes=${this._coldAlertMinutes}
           .co2Sensor=${this._airQuality.co2_sensor}
           .co2Threshold=${this._airQuality.co2_threshold}
           .vocSensor=${this._airQuality.voc_sensor}
@@ -1216,6 +1226,8 @@ export class RsRoomDetail extends LitElement {
             .windowCloseDelay=${this._windowCloseDelay}
             .keepFanOnlyOnWindowOpen=${this._keepFanOnlyOnWindowOpen}
             .moldFRsi=${this._moldFRsi}
+            .coldAlertTemperature=${this._coldAlertTemperature}
+            .coldAlertMinutes=${this._coldAlertMinutes}
             .co2Sensor=${this._airQuality.co2_sensor}
             .co2Threshold=${this._airQuality.co2_threshold}
             .vocSensor=${this._airQuality.voc_sensor}
@@ -1473,6 +1485,10 @@ export class RsRoomDetail extends LitElement {
       this._keepFanOnlyOnWindowOpen = value as boolean;
     } else if (key === "mold_f_rsi") {
       this._moldFRsi = value as number;
+    } else if (key === "cold_alert_temperature") {
+      this._coldAlertTemperature = value as number;
+    } else if (key === "cold_alert_minutes") {
+      this._coldAlertMinutes = value as number;
     }
     this._autoSave();
   }
@@ -1700,6 +1716,8 @@ export class RsRoomDetail extends LitElement {
       preconditioning_enabled: this._preconditioningEnabled,
       residual_control_enabled: this._residualControlEnabled,
       mold_f_rsi: this._moldFRsi,
+      cold_alert_temperature: this._coldAlertTemperature,
+      cold_alert_minutes: this._coldAlertMinutes,
       covers_auto_enabled: this._coversAutoEnabled,
       covers_deploy_threshold: this._coversDeployThreshold,
       covers_min_position: this._coversMinPosition,

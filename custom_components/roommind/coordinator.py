@@ -32,6 +32,8 @@ from .const import (
     CLIMATE_MODE_HEAT_ONLY,
     COMPRESSOR_STATE_SETTLE_SECONDS,
     DEFAULT_CO2_THRESHOLD,
+    DEFAULT_COLD_ALERT_MINUTES,
+    DEFAULT_COLD_ALERT_TEMPERATURE,
     DEFAULT_COMFORT_COOL,
     DEFAULT_COMFORT_HEAT,
     DEFAULT_COMFORT_WEIGHT,
@@ -39,6 +41,7 @@ from .const import (
     DEFAULT_COMPRESSOR_MIN_RUN_MINUTES,
     DEFAULT_ECO_COOL,
     DEFAULT_ECO_HEAT,
+    DEFAULT_HEAT_SOURCE_AC_MIN_OUTDOOR,
     DEFAULT_HEAT_SOURCE_MIN_DWELL_MINUTES,
     DEFAULT_HEAT_SOURCE_MIN_SWITCH_MINUTES,
     DEFAULT_MOLD_F_RSI,
@@ -100,6 +103,7 @@ from .control.adaptive_fan import (
 from .control.direct_valve import async_release_orphaned_valves, async_release_valve, held_opening
 from .control.mpc_controller import (
     DEFAULT_OUTDOOR_TEMP_FALLBACK,
+    HOLD_OVERSHOOT_MARGIN,
     MPCController,
     ac_boost_delta,
     async_idle_device,
@@ -113,6 +117,7 @@ from .control.solar import compute_q_solar_norm
 from .control.thermal_model import RoomModelManager
 from .managers.air_quality_manager import AirQualityTracker, VentilationController
 from .managers.boiler_manager import BoilerManager, bypass_entities
+from .managers.cold_room_manager import COLD, ColdRoomManager
 from .managers.compressor_group_manager import (
     CompressorGroupConfig,
     CompressorGroupManager,
@@ -150,6 +155,7 @@ from .utils.area_utils import REST_SHUTDOWN_EXPIRED, REST_SWITCHED_OFF, has_area
 from .utils.climate_commands import activated_since, async_climate_call, is_held
 from .utils.comfort_insights import active_profile, calculate_comfort_score
 from .utils.device_utils import (
+    DEVICE_TYPE_TRV,
     ac_is_in_mode,
     build_rooms_devices_map,
     configured_valves,
@@ -170,7 +176,7 @@ from .utils.night_mode import apply_night_targets, night_phase
 from .utils.notification_utils import NotificationThrottler, async_send_mold_notification, dismiss_mold_notification
 from .utils.schedule_utils import resolve_schedule_index
 from .utils.sensor_utils import read_sensor_value
-from .utils.temp_utils import celsius_delta_to_ha, ha_temp_to_celsius, ha_temp_unit_str
+from .utils.temp_utils import celsius_delta_to_ha, celsius_to_ha_temp, ha_temp_to_celsius, ha_temp_unit_str
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -220,6 +226,7 @@ def _watched_settings(settings: dict, rooms: dict[str, dict]) -> dict[str, Any]:
         "boiler_min_demand_rooms": None,
         "boiler_max_wait_minutes": None,
         "boiler_min_open_valves": None,
+        "boiler_min_radiator_watts": 0,
     }
     watched: dict[str, Any] = {"version": VERSION}
     watched.update({key: settings.get(key, default) for key, default in defaults.items()})
@@ -228,6 +235,7 @@ def _watched_settings(settings: dict, rooms: dict[str, dict]) -> dict[str, Any]:
             ("min_run_minutes", DEFAULT_COMPRESSOR_MIN_RUN_MINUTES),
             ("min_off_minutes", DEFAULT_COMPRESSOR_MIN_OFF_MINUTES),
             ("start_margin", BANGBANG_HEAT_HYSTERESIS),
+            ("modulate_minutes", 0),
         ):
             watched[f"group:{group['id']}|{key}"] = group.get(key, default)
     for area_id, room in rooms.items():
@@ -496,6 +504,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._stats_saved_at = 0.0
         self._power_budget_manager = PowerBudgetManager()
         self._boiler_manager = BoilerManager(hass)
+        self._cold_rooms = ColdRoomManager()
         # Track which rooms already have entity platform entities registered
         self._entity_areas: set[str] = set()
         self._energy_entity_areas: set[str] = set()
@@ -855,7 +864,15 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             self._boiler_valves_per_room(boiler_demand, rooms),
             {area_id: get_trv_eids(room.get("devices", [])) for area_id, room in rooms.items()},
             configured_valves(rooms),
+            {
+                device["entity_id"]: float(device.get("radiator_power_watts") or 0)
+                for room in rooms.values()
+                for device in room.get("devices", [])
+                if device.get("type") == DEVICE_TYPE_TRV and device.get("entity_id")
+            },
         )
+
+        await self._async_check_cold_rooms(rooms, settings)
 
         try:
             await self._async_record_statistics(room_states, rooms, settings)
@@ -1339,6 +1356,73 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         )
         self._window_notification_throttler.record_sent(key)
 
+    async def _async_check_cold_rooms(self, rooms: dict[str, dict], settings: dict) -> None:
+        """Report cold rooms and missing readings, whatever the heating is doing."""
+        targets = settings.get("mold_notification_targets", [])
+        for area_id, kind in self._cold_rooms.forget_except(rooms):
+            dismiss_mold_notification(self.hass, area_id, kind)
+        for area_id, room in rooms.items():
+            try:
+                threshold = float(room.get("cold_alert_temperature", DEFAULT_COLD_ALERT_TEMPERATURE) or 0)
+                has_source = room.get("temperature_sensor") or room.get("devices")
+                if room.get("is_outdoor") or not has_source or not settings.get("mold_notifications_enabled", True):
+                    threshold = 0.0
+                minutes = int(room.get("cold_alert_minutes", DEFAULT_COLD_ALERT_MINUTES))
+                # Read here: the room's processing may have failed
+                temp = self._read_room_sensors(room, area_id)[0]
+                changes = self._cold_rooms.update(
+                    area_id, temp, self._room_sensor_is_stale(room), threshold, minutes * 60
+                )
+                for kind, due in changes.items():
+                    if not due:
+                        dismiss_mold_notification(self.hass, area_id, kind)
+                        continue
+                    title, message = self._cold_room_text(area_id, kind, temp, threshold, minutes)
+                    await async_send_mold_notification(
+                        self.hass, area_id, targets, message=message, title=title, tag_suffix=kind
+                    )
+            except Exception:
+                _LOGGER.exception("Room '%s': checking for the cold room alert failed", area_id)
+
+    def _cold_room_text(
+        self, area_id: str, kind: str, temp: float | None, threshold: float, minutes: int
+    ) -> tuple[str, str]:
+        """Title and message, Italian for Italian installs and English otherwise."""
+        room = _get_room_display_name(self.hass, area_id)
+        italian = str(self.hass.config.language or "").startswith("it")
+        if kind == COLD and temp is not None:
+            unit = ha_temp_unit_str(self.hass)
+            now, limit = (f"{celsius_to_ha_temp(self.hass, value):.1f} {unit}" for value in (temp, threshold))
+            if italian:
+                return (
+                    f"RoomMind: stanza fredda – {room}",
+                    f"{now}, sotto {limit} da almeno {minutes} minuti. Controlla il riscaldamento. "
+                    "Questo avviso non protegge dal gelo.",
+                )
+            return (
+                f"RoomMind: cold room – {room}",
+                f"{now}, below {limit} for at least {minutes} minutes. Check the heating. "
+                "This alert is no frost protection.",
+            )
+        if italian:
+            return (
+                f"RoomMind: temperatura mancante – {room}",
+                f"Nessuna temperatura valida da almeno {minutes} minuti: "
+                "RoomMind non può accorgersi se la stanza si raffredda.",
+            )
+        return (
+            f"RoomMind: no temperature – {room}",
+            f"No usable temperature for at least {minutes} minutes: RoomMind cannot notice if the room gets cold.",
+        )
+
+    def _room_sensor_is_stale(self, room: dict) -> bool:
+        """Whether the room's own sensor has not reported for hours."""
+        sensor_id = room.get("temperature_sensor", "")
+        state = self.hass.states.get(sensor_id) if sensor_id else None
+        updated_at = getattr(state, "last_reported", None) or getattr(state, "last_updated", None)
+        timestamp = updated_at.timestamp() if updated_at is not None else None
+        return isinstance(timestamp, (int, float)) and (time.time() - timestamp) > SENSOR_STALE_REPAIR_DELAY
+
     def _estimate_window_recovery_minutes(
         self,
         area_id: str,
@@ -1402,6 +1486,33 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             if not active and not any(is_compressor_active(self.hass.states.get(member)) for member in members):
                 waiting.add(eid)
         return waiting
+
+    def _may_modulate(
+        self, area_id: str, room: dict, entity_id: str, gap: float | None, can_heat: bool, hvac_mode: str | None
+    ) -> bool:
+        """Whether an AC whose room is warm enough may run on gently (off unless its group allows it).
+
+        Windows, switched-off rooms and suspended ACs never get here. *gap* is how much the
+        room is below its target. A room waiting for power goes first, and an AC that is
+        off is never turned on.
+        """
+        state = self.hass.states.get(entity_id)
+        if state is None or state.state != "heat" or entity_id not in get_ac_eids(room.get("devices", [])):
+            return False
+        if not can_heat or hvac_mode not in (None, "heat") or gap is None:
+            return False
+        if not -HOLD_OVERSHOOT_MARGIN + 1e-6 < gap <= BANGBANG_HEAT_HYSTERESIS + 1e-6:
+            return False
+        outdoor = self.outdoor_temp_effective
+        if (
+            room.get("heat_source_orchestration", False)
+            and outdoor is not None
+            and outdoor < room.get("heat_source_ac_min_outdoor", DEFAULT_HEAT_SOURCE_AC_MIN_OUTDOOR)
+        ):
+            return False
+        if any(other.get("power_budget_reason") for key, other in self.rooms.items() if key != area_id):
+            return False
+        return self._compressor_manager.keep_modulating(entity_id)
 
     def _update_manual_priority(self, area_id: str, room: dict, state: dict | None) -> None:
         """After processing, keep a request in front only while the room needs it.
@@ -2280,6 +2391,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         all_device_eids = get_all_entity_ids(room.get("devices", []))
         compressor_forced_on: set[str] = set()
         compressor_forced_off: set[str] = set()
+        modulating_acs: set[str] = set()
         compressor_protection_reason: str | None = None
 
         plan_parked_eids = (
@@ -2292,6 +2404,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             for eid in all_device_eids:
                 if eid in held_acs or self._compressor_manager.get_group_for_entity(eid) is None:
                     continue
+                if mode == MODE_HEATING:
+                    self._compressor_manager.end_modulation(eid)
                 if mode != MODE_IDLE:
                     if eid in margin_acs or not self._compressor_manager.check_can_activate(eid):
                         compressor_forced_off.add(eid)
@@ -2309,6 +2423,16 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 else:
                     if self._compressor_manager.check_must_stay_active(eid):
                         compressor_forced_on.add(eid)
+                    elif not mold_prevention_effective and self._may_modulate(
+                        area_id,
+                        room,
+                        eid,
+                        targets.heat - current_temp if targets.heat is not None and current_temp is not None else None,
+                        controller._get_can_heat_cool()[0],
+                        requested_hvac_mode,
+                    ):
+                        modulating_acs.add(eid)
+                        compressor_forced_on.add(eid)
 
             # Exposed for the UI (#compressor-protection-visibility). Must be
             # captured here, before the "fully blocked" branch below clears
@@ -2320,7 +2444,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             elif compressor_forced_off:
                 compressor_protection_reason = "min_off"
             elif compressor_forced_on:
-                compressor_protection_reason = "min_run"
+                compressor_protection_reason = "modulating" if compressor_forced_on == modulating_acs else "min_run"
 
             # In cooling mode only ACs can cool, so TRVs must not prevent the IDLE
             # transition when all cooling-capable devices are blocked.  In heating
@@ -2497,6 +2621,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     heat_source_plan=heat_source_plan,
                     compressor_forced_on=compressor_forced_on or None,
                     compressor_forced_off=compressor_forced_off or None,
+                    modulating_eids=modulating_acs or None,
                     force_off=force_off,
                     window_open=window_open,
                     fan_only_presence_home=bool(settings.get("presence_enabled", False) and not presence_away),
@@ -3303,9 +3428,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         anomalies: list[dict[str, str]] = []
         sensor_id = room.get("temperature_sensor", "")
         sensor_state = self.hass.states.get(sensor_id) if sensor_id else None
-        updated_at = getattr(sensor_state, "last_reported", None) or getattr(sensor_state, "last_updated", None)
-        timestamp = updated_at.timestamp() if updated_at is not None else None
-        stale = isinstance(timestamp, (int, float)) and (time.time() - timestamp) > SENSOR_STALE_REPAIR_DELAY
+        stale = self._room_sensor_is_stale(room)
         # Home Assistant may still be restoring entity state when RoomMind
         # starts.  Match the control startup guard so a stale historical
         # timestamp cannot immediately create a false sensor repair.

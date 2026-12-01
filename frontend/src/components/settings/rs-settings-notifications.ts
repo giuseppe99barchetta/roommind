@@ -24,6 +24,8 @@ export class RsSettingsNotifications extends RsSettingsBase {
   @property({ type: Boolean }) public moldPreventionNotify = false;
   /** The fork's open-window notice (minutes open before it is sent, 0 = off). */
   @property({ type: Number }) public windowOpenNotificationMinutes = 0;
+  /** At least one room has its cold room alert on (set in the room). */
+  @property({ type: Boolean }) public coldAlerts = false;
 
   render() {
     const l = this.hass.language;
@@ -41,7 +43,8 @@ export class RsSettingsNotifications extends RsSettingsBase {
         ></rs-list-row>
         ${this.notificationsEnabled &&
         !this.moldDetectionEnabled &&
-        !this.windowOpenNotificationMinutes
+        !this.windowOpenNotificationMinutes &&
+        !this.coldAlerts
           ? this._renderMoldOff()
           : nothing}
       </div>
@@ -52,6 +55,9 @@ export class RsSettingsNotifications extends RsSettingsBase {
               <div>
                 <h3 class="section-title">${localize("notifications.recipients", l)}</h3>
                 <p class="note">${localize("notifications.desc", l)}</p>
+                ${this.coldAlerts
+                  ? html`<p class="note">${localize("notifications.cold_alert_note", l)}</p>`
+                  : nothing}
               </div>
               ${this.notificationTargets.length
                 ? html`<div class="target-list">

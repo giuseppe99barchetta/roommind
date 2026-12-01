@@ -3321,12 +3321,13 @@ async def test_statistics_report(ws_hass, store, connection):
         {
             "compressor_groups": [{"id": "g", "name": "Outdoor", "members": ["climate.ac"]}],
             "outdoor_temp_sensor": "sensor.o",
+            "energy_price_per_kwh": 0.25,
         }
     )
     await store.async_save_room("sala", {"devices": [{"entity_id": "climate.ac", "type": "ac", "role": "auto"}]})
     stats = HeatingStats()
     stats.data["checks"] = [[1, 1], [2, 1], [3, 1], [4, 0]]
-    ws_hass.data["roommind"]["coordinator"] = MagicMock(_heating_stats=stats)
+    ws_hass.data["roommind"]["coordinator"] = MagicMock(_heating_stats=stats, outdoor_temp_effective=5.0)
     ws_hass.async_add_executor_job = AsyncMock(side_effect=lambda func, *args: func(*args))
 
     handler = inspect.unwrap(websocket_get_statistics)
@@ -3337,6 +3338,9 @@ async def test_statistics_report(ws_hass, store, connection):
     assert result["groups"][0]["members"] == ["climate.ac"]
     assert result["outdoor_check"] == {"suspect": True, "suspicious": 3, "total": 4, "entity_id": "sensor.o"}
     assert result["boiler_entity"] == ""
+    assert result["costs"]["outdoor"] == 5.0
+    assert "energy_price_per_kwh" not in result["costs"]["missing"]
+    assert "gas_price_per_m3" in result["costs"]["missing"]
 
 
 def test_statistics_request_bounds():

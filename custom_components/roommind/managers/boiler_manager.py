@@ -108,6 +108,9 @@ class BoilerManager:
         self.valves_ok = False
         self.bypass_acknowledged = False
         self.blocked_reason: str | None = None
+        self._radiator_watts: dict[str, float] = {}
+        self.min_radiator_watts = 0.0
+        self.radiator_watts = 0.0
 
     @property
     def open_valves(self) -> set[str]:
@@ -129,6 +132,8 @@ class BoilerManager:
             "open_valves": len(self.open_valves),
             "min_open_valves": self.min_open_valves,
             "valves_ok": self.valves_ok,
+            "radiator_watts": round(self.radiator_watts),
+            "min_radiator_watts": round(self.min_radiator_watts),
             "bypass_acknowledged": self.bypass_acknowledged,
             "blocked_reason": self.blocked_reason,
             "fault_reason": self.fault_reason,
@@ -239,11 +244,9 @@ class BoilerManager:
             len(opened) >= self.min_open_valves and bool(opened & bypasses) and bool(opened - bypasses)
         )
 
-    def _enough_valves_can_open(self, settings: dict) -> bool:
-        """Whether a start could meet the minimum: valves open now, bypasses and those of asking rooms."""
+    def _start_valves(self, settings: dict) -> set[str]:
+        """Valves that a start could use: those open now, bypasses and those of asking rooms."""
         bypasses = bypass_entities(settings)
-        if self.min_open_valves <= 1 or not bypasses:
-            return True  # a missing bypass is reported as a fault
         asking = {eid for room in self.demand_rooms for eid in self._room_valves.get(room, [])}
         # RoomMind moves the degrees of a valve it controls directly; any other limit stays as it is
         usable = {
@@ -257,8 +260,29 @@ class BoilerManager:
         }
         # RoomMind cannot turn smart control off, so such a valve never counts, bypass or not
         smart = {eid for eid, status in self.valve_status.items() if status in SMART_CONTROL_STATES}
-        candidates = (self.open_valves | bypasses | usable) - smart
+        return (self.open_valves | bypasses | usable) - smart
+
+    def _enough_valves_can_open(self, settings: dict) -> bool:
+        """Whether a start could meet the minimum number of open valves."""
+        bypasses = bypass_entities(settings)
+        if self.min_open_valves <= 1 or not bypasses:
+            return True  # a missing bypass is reported as a fault
+        candidates = self._start_valves(settings)
         return len(candidates) >= self.min_open_valves and bool(candidates & bypasses) and bool(candidates - bypasses)
+
+    def _check_radiator_power(self, settings: dict) -> bool:
+        """Whether the radiators that a start could use take enough power, each counted once.
+
+        This avoids short runs. It is no safety check and never replaces the open valves.
+        A radiator without a set power counts as 0 W.
+        """
+        self.min_radiator_watts = max(0.0, float(settings.get("boiler_min_radiator_watts", 0) or 0))
+        self.radiator_watts = sum(
+            self._radiator_watts.get(eid, 0.0)
+            for eid in self._start_valves(settings)
+            if self.valve_status.get(eid) != "unavailable"
+        )
+        return self.radiator_watts >= self.min_radiator_watts
 
     async def _open_path(self, settings: dict) -> bool:
         """Hold the bypass open, then check it and the number of open valves."""
@@ -498,6 +522,7 @@ class BoilerManager:
         valves_per_room: dict[str, int] | None = None,
         room_valves: dict[str, list[str]] | None = None,
         valve_entities: dict[str, ValveEntities] | None = None,
+        radiator_watts: dict[str, float] | None = None,
     ) -> None:
         """Advance one safe transition. Missing safety configuration disables boiler.
 
@@ -505,7 +530,7 @@ class BoilerManager:
         with the default "valves" unit they are what the start quorum counts.
         ``room_valves`` lists the TRVs of every room, asking or not, and
         ``valve_entities`` the degrees of those RoomMind controls directly:
-        they decide which valves are open.
+        they decide which valves are open. ``radiator_watts`` is the power of their radiators.
         """
         if not settings.get("climate_control_active", True):
             demand_rooms = set()
@@ -517,6 +542,7 @@ class BoilerManager:
         self._boiler_entity = settings.get("boiler_entity") or ""
         self._room_valves = room_valves or {}
         self._valve_entities = valve_entities or {}
+        self._radiator_watts = radiator_watts or {}
         if not self._boiler_entity:
             self.state = BoilerState.OFF
             self.path_safe = self.valves_ok = self.bypass_acknowledged = False
@@ -532,18 +558,22 @@ class BoilerManager:
         starved = sorted(r for r, since in self._demand_since.items() if max_wait > 0 and now - since >= max_wait)
         if not demand:
             self._manual_off = False
-        # The long-wait waiver replaces the quorum only, never the open valves
-        quorum = self.demand_count >= min_rooms or bool(starved)
+        # The long-wait waiver replaces the quorum and the radiator power, never the open valves
+        enough_requests = self.demand_count >= min_rooms
+        enough_power = self._check_radiator_power(settings)
+        quorum = (enough_requests and enough_power) or bool(starved)
         self.blocked_reason = None
         if quorum and self._manual_off:
             self.blocked_reason = "manual_off"
-        elif quorum and not self._enough_valves_can_open(settings):
+        elif (quorum or enough_requests) and not self._enough_valves_can_open(settings):
             self.blocked_reason = "not_enough_valves"
+        elif enough_requests and not quorum:
+            self.blocked_reason = "not_enough_power"
         quorum = quorum and self.blocked_reason is None
         if (
             quorum
             and starved
-            and self.demand_count < min_rooms
+            and not (enough_requests and enough_power)
             and self.state in (BoilerState.OFF, BoilerState.POSTSTOP)
         ):
             _LOGGER.info("Boiler quorum waived: %s waiting for heat too long", ", ".join(starved))

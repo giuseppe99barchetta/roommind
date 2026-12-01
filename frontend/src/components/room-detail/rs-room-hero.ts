@@ -649,11 +649,18 @@ export class RsRoomHero extends LitElement {
             ? "hero.compressor_protection_min_run"
             : live.compressor_protection_reason === "start_margin"
               ? "hero.compressor_start_margin"
-              : "hero.compressor_protection_min_off",
+              : live.compressor_protection_reason === "modulating"
+                ? "hero.compressor_modulating"
+                : "hero.compressor_protection_min_off",
           l,
         ),
         variant: "default",
-        info: localize("hero.compressor_protection_info", l),
+        info: localize(
+          live.compressor_protection_reason === "modulating"
+            ? "insights.decision.compressor_modulating"
+            : "hero.compressor_protection_info",
+          l,
+        ),
       });
     }
     chips.push(...this._forkChips(live));

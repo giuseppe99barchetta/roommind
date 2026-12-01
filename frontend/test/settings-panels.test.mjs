@@ -158,6 +158,12 @@ test("the fork's own settings are reachable from their panels and land in the pa
     ["windowOpenNotificationMinutes", "window_open_notification_minutes"],
     ["bypassChildLock", "hydraulic_bypass_child_lock"],
     ["budgetEnabled", "power_budget_enabled"],
+    ["minRadiatorWatts", "boiler_min_radiator_watts"],
+    ["gasPricePerM3", "gas_price_per_m3"],
+    ["gasKwhPerM3", "gas_kwh_per_m3"],
+    ["boilerEfficiency", "boiler_efficiency_percent"],
+    ["copWarm", "heat_pump_cop_warm"],
+    ["copCold", "heat_pump_cop_cold"],
   ]) {
     assert.ok(keys.has(field), `${field} emitted (got ${[...keys].join(",")})`);
     assert.ok(payloadKey in s._buildPayload(), payloadKey);
@@ -302,10 +308,25 @@ test("heating system: number fields keep the backend ranges, keys and fractional
   const view = p.render();
   assert.equal(ownBindings(view, "<ha-textfield", ".value").length, 0, "no raw text fields");
   const at = (name) => ownBindings(view, "<rs-number-field", name);
-  assert.deepEqual(at(".min"), [0, 0, 5, 1, 1, 0, 0, 0, 1, 0.3, 0, 0, 0, 0]);
-  assert.deepEqual(at(".max"), [3600, 3600, 50, 20, 20, 1440, 120, 120, 240, 5, 240, 100, 100000, 100000]);
-  assert.deepEqual(at(".step"), [0.1, 0.1, 0.1, 1, 1, 0.1, 0.1, 0.1, 0.1, 0.1, 1, 0.0001, 1, 1]);
-  const typed = [12.5, 60, 28.5, 2, 3, 30, 2.5, 3, 5, 1.5, 30, 0.2857, 3300, 200];
+  assert.deepEqual(at(".min"), [0, 0, 5, 1, 1, 0, 0, 0, 0, 1, 0.3, 0, 0, 0, 1, 0, 0, 0, 0, 0]);
+  assert.deepEqual(
+    at(".max"),
+    [
+      3600, 3600, 50, 20, 20, 100000, 1440, 120, 120, 240, 5, 240, 100, 100, 50, 110, 10, 10,
+      100000, 100000,
+    ],
+  );
+  assert.deepEqual(
+    at(".step"),
+    [
+      0.1, 0.1, 0.1, 1, 1, 50, 0.1, 0.1, 0.1, 0.1, 0.1, 1, 0.0001, 0.0001, 0.01, 0.1, 0.01, 0.01, 1,
+      1,
+    ],
+  );
+  const typed = [
+    12.5, 60, 28.5, 2, 3, 2500, 30, 2.5, 3, 5, 1.5, 30, 0.2857, 1.15, 10.69, 92.5, 3.8, 2.4, 3300,
+    200,
+  ];
   at("@value-changed").forEach((fn, i) => fn({ detail: { value: typed[i] } }));
   assert.deepEqual(
     events.map((e) => e.key),
@@ -315,6 +336,7 @@ test("heating system: number fields keep the backend ranges, keys and fractional
       "bypassTemperature",
       "minDemandRooms",
       "minOpenValves",
+      "minRadiatorWatts",
       "maxWaitMinutes",
       "minRunMinutes",
       "minOffMinutes",
@@ -322,6 +344,11 @@ test("heating system: number fields keep the backend ranges, keys and fractional
       "outdoorHysteresis",
       "minSwitchMinutes",
       "energyPricePerKwh",
+      "gasPricePerM3",
+      "gasKwhPerM3",
+      "boilerEfficiency",
+      "copWarm",
+      "copCold",
       "maxPower",
       "reserve",
     ],
@@ -450,4 +477,11 @@ test("narrow screens: preview rooms keep wattage and source in the wrapping line
     css,
     /@container \(max-width: 520px\)\s*\{\s*\.grid\s*\{\s*grid-template-columns: 1fr/,
   );
+});
+
+test("running on near the target is off for older groups and can be set", () => {
+  const changes = touchEveryPanel()
+    .filter((e) => e.key === "compressorGroups")
+    .flatMap((e) => e.value);
+  assert.ok(changes.some((group) => group.modulate_minutes === 7));
 });

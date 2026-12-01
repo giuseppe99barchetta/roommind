@@ -10,6 +10,8 @@ from homeassistant.helpers.storage import Store
 
 from .const import (
     DEFAULT_CO2_THRESHOLD,
+    DEFAULT_COLD_ALERT_MINUTES,
+    DEFAULT_COLD_ALERT_TEMPERATURE,
     DEFAULT_COMFORT_COOL,
     DEFAULT_COMFORT_HEAT,
     DEFAULT_ECO_COOL,
@@ -380,6 +382,8 @@ class RoomMindStore:
             "anomaly_detection_enabled": config.get("anomaly_detection_enabled", True),
             "anomaly_max_run_minutes": config.get("anomaly_max_run_minutes", 240),
             "anomaly_target_error_c": config.get("anomaly_target_error_c", 1.5),
+            "cold_alert_temperature": config.get("cold_alert_temperature", DEFAULT_COLD_ALERT_TEMPERATURE),
+            "cold_alert_minutes": config.get("cold_alert_minutes", DEFAULT_COLD_ALERT_MINUTES),
         }
         # Directional device sync for new rooms (truthiness check, not just presence)
         if "devices" in config and config["devices"]:

@@ -30,6 +30,7 @@ import {
 import { tokens } from "../styles/tokens";
 import { formatNumber, formatPercent } from "../utils/format";
 import { formatTempLocale, tempUnit, toCelsius } from "../utils/temperature";
+import { DEFAULT_COLD_ALERT_TEMPERATURE, DEFAULT_GAS_KWH_PER_M3 } from "../utils/constants";
 import { learningRoomIds } from "../utils/learning";
 import "./shared/rs-list-row";
 import "./shared/rs-badge";
@@ -109,6 +110,7 @@ export class RsSettings extends LitElement {
   @state() private _bypassChildLock = true;
   @state() private _minDemandRooms = 1;
   @state() private _minOpenValves = 2;
+  @state() private _minRadiatorWatts = 0;
   @state() private _demandUnit: "valves" | "rooms" = "valves";
   @state() private _minRunMinutes = 5;
   @state() private _minOffMinutes = 3;
@@ -122,6 +124,11 @@ export class RsSettings extends LitElement {
   @state() private _reserve = 200;
   @state() private _unavailableBehavior: "boiler" | "allow" = "boiler";
   @state() private _energyPricePerKwh = 0;
+  @state() private _gasPricePerM3 = 0;
+  @state() private _gasKwhPerM3 = DEFAULT_GAS_KWH_PER_M3;
+  @state() private _boilerEfficiency = 0;
+  @state() private _copWarm = 0;
+  @state() private _copCold = 0;
   @state() private _outdoorHysteresis = 0.3;
   @state() private _minSwitchMinutes = 0;
   @state() private _loaded = false;
@@ -211,6 +218,7 @@ export class RsSettings extends LitElement {
       this._bypassChildLock = s.hydraulic_bypass_child_lock ?? true;
       this._minDemandRooms = s.boiler_min_demand_rooms ?? 1;
       this._minOpenValves = s.boiler_min_open_valves ?? 2;
+      this._minRadiatorWatts = s.boiler_min_radiator_watts ?? 0;
       this._demandUnit = s.boiler_demand_unit ?? "valves";
       this._minRunMinutes = s.boiler_min_run_minutes ?? 5;
       this._minOffMinutes = s.boiler_min_off_minutes ?? 3;
@@ -225,6 +233,11 @@ export class RsSettings extends LitElement {
       this._reserve = s.power_budget_reserve_watts ?? 200;
       this._unavailableBehavior = s.power_budget_unavailable_behavior ?? "boiler";
       this._energyPricePerKwh = s.energy_price_per_kwh ?? 0;
+      this._gasPricePerM3 = s.gas_price_per_m3 ?? 0;
+      this._gasKwhPerM3 = s.gas_kwh_per_m3 ?? DEFAULT_GAS_KWH_PER_M3;
+      this._boilerEfficiency = s.boiler_efficiency_percent ?? 0;
+      this._copWarm = s.heat_pump_cop_warm ?? 0;
+      this._copCold = s.heat_pump_cop_cold ?? 0;
       this._outdoorHysteresis = s.heat_source_outdoor_hysteresis ?? 0.3;
       this._minSwitchMinutes = s.heat_source_min_switch_minutes ?? 0;
       this._savedPayload = snapshotSettings(this._buildPayload());
@@ -336,6 +349,7 @@ export class RsSettings extends LitElement {
           .bypassChildLock=${this._bypassChildLock}
           .minDemandRooms=${this._minDemandRooms}
           .minOpenValves=${this._minOpenValves}
+          .minRadiatorWatts=${this._minRadiatorWatts}
           .demandUnit=${this._demandUnit}
           .minRunMinutes=${this._minRunMinutes}
           .minOffMinutes=${this._minOffMinutes}
@@ -347,6 +361,11 @@ export class RsSettings extends LitElement {
           .maxPower=${this._maxPower}
           .reserve=${this._reserve}
           .energyPricePerKwh=${this._energyPricePerKwh}
+          .gasPricePerM3=${this._gasPricePerM3}
+          .gasKwhPerM3=${this._gasKwhPerM3}
+          .boilerEfficiency=${this._boilerEfficiency}
+          .copWarm=${this._copWarm}
+          .copCold=${this._copCold}
           .outdoorHysteresis=${this._outdoorHysteresis}
           .minSwitchMinutes=${this._minSwitchMinutes}
           @setting-changed=${this._onSettingChanged}
@@ -456,6 +475,7 @@ export class RsSettings extends LitElement {
           .moldPreventionEnabled=${this._moldPreventionEnabled}
           .moldPreventionNotify=${this._moldPreventionNotify}
           .windowOpenNotificationMinutes=${this._windowOpenNotificationMinutes}
+          .coldAlerts=${this._hasColdAlerts()}
           @setting-changed=${this._onSettingChanged}
         ></rs-settings-notifications>
       </div>
@@ -665,8 +685,9 @@ export class RsSettings extends LitElement {
       }
       case "notifications": {
         if (!this._moldNotificationsEnabled) return { text: off, on: false };
-        // Mold detection, the prevention notice and the open-window notice send from this page
+        // Mold detection, the prevention, open-window and cold-room notices send from this page
         if (
+          !this._hasColdAlerts() &&
           !this._moldDetectionEnabled &&
           !(this._moldPreventionEnabled && this._moldPreventionNotify) &&
           !this._windowOpenNotificationMinutes
@@ -692,6 +713,15 @@ export class RsSettings extends LitElement {
     if (!st || st.state === "unavailable" || st.state === "unknown") return null;
     const v = parseFloat(st.state);
     return isNaN(v) ? null : v;
+  }
+
+  private _hasColdAlerts(): boolean {
+    return Object.values(this.rooms).some(
+      (r) =>
+        !r.is_outdoor &&
+        (!!r.temperature_sensor || (r.devices?.length ?? 0) > 0) &&
+        (r.cold_alert_temperature ?? DEFAULT_COLD_ALERT_TEMPERATURE) > 0,
+    );
   }
 
   private _hasOrphans(): boolean {
@@ -809,6 +839,7 @@ export class RsSettings extends LitElement {
       hydraulic_bypass_child_lock: this._bypassChildLock,
       boiler_min_demand_rooms: this._minDemandRooms,
       boiler_min_open_valves: this._minOpenValves,
+      boiler_min_radiator_watts: this._minRadiatorWatts,
       boiler_demand_unit: this._demandUnit,
       boiler_min_run_minutes: this._minRunMinutes,
       boiler_min_off_minutes: this._minOffMinutes,
@@ -821,6 +852,11 @@ export class RsSettings extends LitElement {
       power_budget_reserve_watts: this._reserve,
       power_budget_unavailable_behavior: this._unavailableBehavior,
       energy_price_per_kwh: this._energyPricePerKwh,
+      gas_price_per_m3: this._gasPricePerM3,
+      gas_kwh_per_m3: this._gasKwhPerM3,
+      boiler_efficiency_percent: this._boilerEfficiency,
+      heat_pump_cop_warm: this._copWarm,
+      heat_pump_cop_cold: this._copCold,
       heat_source_outdoor_hysteresis: this._outdoorHysteresis,
       heat_source_min_switch_minutes: this._minSwitchMinutes,
       mold_detection_enabled: this._moldDetectionEnabled,

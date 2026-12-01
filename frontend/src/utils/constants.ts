@@ -25,3 +25,8 @@ export function preheatLeadHours(comfortWeight: number): number | null {
 export const MPC_MIN_IDLE_SAMPLES = 60;
 export const MPC_MIN_ACTIVE_SAMPLES = 20;
 export const MPC_MAX_PREDICTION_STD = 0.5;
+
+/** Mirror const.py: cold room alert (°C, minutes) and the gross energy of a standard m³ of gas. */
+export const DEFAULT_COLD_ALERT_TEMPERATURE = 15;
+export const DEFAULT_COLD_ALERT_MINUTES = 30;
+export const DEFAULT_GAS_KWH_PER_M3 = 10.69;

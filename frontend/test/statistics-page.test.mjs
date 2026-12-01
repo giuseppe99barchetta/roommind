@@ -59,6 +59,16 @@ const report = (extra = {}) => ({
   days: 7,
   boiler_entity: "climate.boiler",
   outdoor_check: { suspect: false, suspicious: 0, total: 0, entity_id: "sensor.out" },
+  costs: {
+    boiler_cost: 0.125,
+    ac_cost: 0.0833,
+    cop: 3,
+    break_even_cop: 2,
+    break_even_outdoor: -3,
+    outdoor: 2,
+    cheaper: "ac",
+    missing: [],
+  },
   groups: [
     {
       id: "g",
@@ -308,4 +318,32 @@ test("the panel has a statistics tab with its own address", () => {
   assert.equal(p._activeTab, "statistics");
   p.hass = hass();
   assert.ok(text(p._renderTab()).includes("rs-statistics"));
+});
+
+test("the costs of both sources are compared, as an estimate only", async () => {
+  const out = text((await page()).render());
+  for (const part of ["0.125", "0.083", "-3", "The ACs are estimated to be cheaper now", "never"])
+    assert.ok(out.includes(part), part);
+});
+
+test("missing cost values are named instead of guessed", async () => {
+  const costs = {
+    boiler_cost: null,
+    ac_cost: null,
+    cop: null,
+    break_even_cop: null,
+    break_even_outdoor: null,
+    outdoor: 2,
+    cheaper: null,
+    missing: ["gas_price_per_m3", "heat_pump_cop_cold"],
+  };
+  const out = text((await page(async () => report({ costs }))).render());
+  assert.ok(out.includes("Gas price (€/m³)") && out.includes("COP at -7 °C"));
+  assert.ok(!out.includes("cheaper now"));
+});
+
+test("too cold for the set COP: no source is called cheaper", async () => {
+  const costs = { ...report().costs, ac_cost: null, cop: null, cheaper: null, outdoor: -10 };
+  const out = text((await page(async () => report({ costs }))).render());
+  assert.ok(out.includes("No comparison for the current outdoor temperature"));
 });

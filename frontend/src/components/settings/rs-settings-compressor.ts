@@ -187,6 +187,17 @@ export class RsSettingsCompressor extends LitElement {
               @value-changed=${(e: CustomEvent<{ value: number }>) =>
                 this._updateGroup(idx, "start_margin", e.detail.value)}
             ></rs-number-field>
+            <rs-number-field
+              .label=${localize("compressor.modulate", l)}
+              .suffix=${"min"}
+              .hint=${localize("compressor.modulate_hint", l)}
+              .min=${0}
+              .max=${120}
+              .step=${1}
+              .value=${group.modulate_minutes ?? 0}
+              @value-changed=${(e: CustomEvent<{ value: number }>) =>
+                this._updateGroup(idx, "modulate_minutes", e.detail.value)}
+            ></rs-number-field>
           </div>
         </ha-expansion-panel>
 
@@ -346,6 +357,7 @@ export class RsSettingsCompressor extends LitElement {
         min_run_minutes: 15,
         min_off_minutes: 5,
         start_margin: 0.2,
+        modulate_minutes: 0,
         master_entity: "",
         conflict_resolution: "heating_priority" as ConflictResolution,
         action_script: "",

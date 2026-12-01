@@ -35,6 +35,8 @@ class CompressorGroupConfig:
     enforce_uniform_mode: bool = False
     # Gap (K) that starts heating while the whole group is off; the normal gap joins a running group
     start_margin: float = BANGBANG_HEAT_HYSTERESIS
+    # How long the last AC may run on gently once its room is warm enough (0 = off)
+    modulate_seconds: float = 0.0
 
 
 @dataclass
@@ -50,6 +52,7 @@ class CompressorGroupState:
     master_on_since: float | None = None
     master_off_since: float | None = None
     member_started_at: dict[str, float] = field(default_factory=dict)
+    modulating_since: dict[str, float] = field(default_factory=dict)
 
 
 class CompressorGroupManager:
@@ -77,6 +80,7 @@ class CompressorGroupManager:
                 action_script=g.get("action_script", ""),
                 enforce_uniform_mode=g.get("enforce_uniform_mode", False),
                 start_margin=float(g.get("start_margin", BANGBANG_HEAT_HYSTERESIS)),
+                modulate_seconds=float(g.get("modulate_minutes", 0)) * 60,
             )
             for eid in g.get("members", []):
                 new_entity_map[eid] = gid
@@ -85,8 +89,9 @@ class CompressorGroupManager:
             else:
                 state = self._states[gid]
                 state.active_members &= set(g.get("members", []))
-                for stale in set(state.member_started_at) - state.active_members:
-                    del state.member_started_at[stale]
+                for times in (state.member_started_at, state.modulating_since):
+                    for stale in set(times) - state.active_members:
+                        del times[stale]
         # Remove state for deleted groups
         for old_id in list(self._states):
             if old_id not in new_groups:
@@ -146,6 +151,32 @@ class CompressorGroupManager:
         elapsed = monotonic() - state.compressor_on_since
         return elapsed < self._groups[group_id].min_run_seconds
 
+    def modulation_seconds(self, entity_id: str) -> float:
+        """How long the entity may run on near its target, 0 unless it alone keeps the compressor on."""
+        group_id = self._entity_to_group.get(entity_id)
+        if group_id is None:
+            return 0.0
+        group = self._groups[group_id]
+        # These follow the rooms' modes, and the room is already idle
+        if group.master_entity or group.action_script or group.enforce_uniform_mode:
+            return 0.0
+        return group.modulate_seconds if self._states[group_id].active_members == {entity_id} else 0.0
+
+    def keep_modulating(self, entity_id: str) -> bool:
+        """Let the entity run on, counted from the first call since it last heated."""
+        seconds = self.modulation_seconds(entity_id)
+        if not seconds:
+            return False
+        now = monotonic()
+        since = self._states[self._entity_to_group[entity_id]].modulating_since.setdefault(entity_id, now)
+        return now - since < seconds
+
+    def end_modulation(self, entity_id: str) -> None:
+        """The entity heats again: its next modulation gets its full time."""
+        group_id = self._entity_to_group.get(entity_id)
+        if group_id is not None:
+            self._states[group_id].modulating_since.pop(entity_id, None)
+
     def update_member(self, entity_id: str, is_active: bool) -> None:
         """Update tracking after commands are sent."""
         group_id = self._entity_to_group.get(entity_id)
@@ -160,6 +191,7 @@ class CompressorGroupManager:
         else:
             state.active_members.discard(entity_id)
             state.member_started_at.pop(entity_id, None)
+            state.modulating_since.pop(entity_id, None)
         is_running = len(state.active_members) > 0
         # Track transitions
         if not was_running and is_running:

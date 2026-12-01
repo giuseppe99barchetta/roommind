@@ -1318,7 +1318,9 @@ class MPCController:
         )
         return max(pf, MIN_POWER_FRACTION) if pf_mode == mode else MIN_POWER_FRACTION
 
-    async def _async_hold_retarget(self, eid: str, targets: TargetTemps, current_temp: float | None) -> None:
+    async def _async_hold_retarget(
+        self, eid: str, targets: TargetTemps, current_temp: float | None, *, modulating: bool = False
+    ) -> None:
         """Pass a deliberately changed target on to a device held by the compressor min-run.
 
         The hold sends nothing while the resolved target is the one of the last
@@ -1357,7 +1359,7 @@ class MPCController:
             limit = targets.heat if targets.cool is None else min(targets.heat, targets.cool - HOLD_OVERSHOOT_MARGIN)
             cool_overshoot = current_temp is not None and current_temp <= limit
         if not (heat_moved or cool_moved or heat_overshoot or cool_overshoot):
-            await self._async_hold_modulate(eid, state, targets, current_temp)
+            await self._async_hold_modulate(eid, state, targets, current_temp, at_once=modulating)
             return
         # Recorded only once the device took the value: a failed or not yet sendable
         # retarget stays pending and is tried again next cycle.
@@ -1407,7 +1409,7 @@ class MPCController:
             _hold_modulated.add(eid)
 
     async def _async_hold_modulate(
-        self, eid: str, state: Any, targets: TargetTemps, current_temp: float | None
+        self, eid: str, state: Any, targets: TargetTemps, current_temp: float | None, *, at_once: bool = False
     ) -> None:
         """Throttle a held unit to minimum once the room is ``HOLD_OVERSHOOT_MARGIN`` past its target.
 
@@ -1420,7 +1422,7 @@ class MPCController:
         lowering (raising for cooling) the held value, and once per hold, so the setpoint
         does not follow the room up and down. Unlike upstream (c56cb2d9) this also applies
         in auto rooms (fork decision: the band rule alone let a held AC heat up to the
-        cooling target).
+        cooling target). *at_once*: do not wait for the margin (an AC that runs on near its target).
         """
         hvac = state.state
         if current_temp is None or eid in _hold_modulated or hvac not in ("heat", "cool"):
@@ -1434,7 +1436,7 @@ class MPCController:
             if heating
             else current_temp <= target - HOLD_OVERSHOOT_MARGIN
         )
-        if not past:
+        if not past and not at_once:
             return
         attrs = state.attributes
         held = attrs.get("temperature")
@@ -1794,12 +1796,16 @@ class MPCController:
         heat_source_plan: HeatSourcePlan | None = None,
         compressor_forced_on: set[str] | None = None,
         compressor_forced_off: set[str] | None = None,
+        modulating_eids: set[str] | None = None,
         force_off: bool = False,
         window_open: bool = False,
         fan_only_presence_home: bool = True,
         fan_only_schedule_active: bool = True,
     ) -> None:
         """Apply the determined mode with proportional valve control.
+
+        ``modulating_eids``: those of ``compressor_forced_on`` that run on near their
+        target, so they are throttled at once.
 
         ``force_off`` signals that the room was shut down on purpose
         (schedule_off_action / presence_away_action = "off") rather than merely
@@ -2186,7 +2192,9 @@ class MPCController:
                     # would stop units whose own sensor reads the room as already
                     # warm/cold enough (#436). Only a target that changed on purpose
                     # (eco override, vacation, schedule off) is passed on.
-                    await self._async_hold_retarget(eid, targets, current_temp)
+                    await self._async_hold_retarget(
+                        eid, targets, current_temp, modulating=eid in (modulating_eids or ())
+                    )
                     _LOGGER.debug(
                         "Area '%s': keeping '%s' active (compressor min-run protection)",
                         self._area_id,

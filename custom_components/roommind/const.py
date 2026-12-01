@@ -276,6 +276,13 @@ COVER_DAILY_LOOKAHEAD_H: float = 8.0  # hours ahead to search for daily solar pe
 # Heat source orchestration — smart routing for rooms with multiple heating device types
 DEFAULT_HEAT_SOURCE_PRIMARY_DELTA = 1.5  # °C gap to engage primary (boiler/radiator)
 DEFAULT_HEAT_SOURCE_OUTDOOR_THRESHOLD = 5.0  # °C outdoor: above = prefer AC, below = prefer boiler
+# Gross energy of a standard cubic metre of natural gas; the bill shows the real value
+DEFAULT_GAS_KWH_PER_M3 = 10.69
+
+# Cold room alert, per room (°C, 0 = off) and how long the room must be cold or without a reading
+DEFAULT_COLD_ALERT_TEMPERATURE = 15.0
+DEFAULT_COLD_ALERT_MINUTES = 30
+
 DEFAULT_HEAT_SOURCE_AC_MIN_OUTDOOR = -15.0  # °C hard-disable AC heating below this
 HEAT_SOURCE_HYSTERESIS = 0.3  # °C hysteresis band to prevent oscillation
 DEFAULT_HEAT_SOURCE_MIN_SWITCH_MINUTES = 0  # minimum time between AC and radiators, 0 = none

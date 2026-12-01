@@ -220,6 +220,30 @@ Two settings in **Settings > Heating system** can stop a room from switching bac
 - A waiting AC reserves no power. The exception is **Heat pump / Hybrid / Boiler**: there it can hold power during that check, which can delay another start until the next check. The minimum run and off times, the power budget, windows and suspensions still apply.
 - Rooms get cooler before heating starts. **If the power budget lets only one AC run at a time, a larger difference saves few starts, and a long minimum off time can leave rooms clearly colder.** Check the waiting time and missing warmth on the statistics page.
 
+## Running On Near The Target
+
+**Run on gently near the target** (`modulate_minutes`, under **Advanced** in each compressor group) is an optional trial for heating. The default of 0 turns it off; the maximum is 120 minutes.
+
+When a room is warm enough and its AC is the only one keeping the compressor on, RoomMind lowers the AC's setpoint to what the AC's own sensor reads, but never below the room target, and lets it run for up to this time after the minimum run. An inverter then usually runs at low power instead of stopping. The AC stops earlier when:
+
+- the room is 0.5 °C above its target, or its target is lowered
+- another room waits for power, or another AC of the group is running
+- the room is set to cool, dry, fan only or off, a window opens, or the outdoor temperature is below the AC's minimum
+- someone switches the AC off, which RoomMind never undoes
+
+The time starts again only after the room heats again. It does not work with a main device, an action script or **One mode for all**, because those follow the rooms' modes. **It can use more energy and keep rooms slightly warmer.** Compare the statistics before and after, and switch it off if they do not improve. Whether the AC really runs at low power depends on the device: many ACs do not report it.
+
+## Cold Room Alert
+
+Each room can send an alert when it stays below a temperature (default 15 °C) for a time (default 30 minutes). It also alerts when the room has no usable reading for that time, or when its sensor has not reported for 6 hours. Set both in the room's sensors; 0 °C turns the alert off.
+
+- It works whether or not anything may heat the room: also with climate control off, a blocked boiler or a room waiting for power.
+- It uses the recipients and the on/off switch in **Settings → Notifications**. Without a recipient, the alert appears in Home Assistant only.
+- It repeats every 12 hours while the problem lasts. It ends once the room is 0.5 °C above the limit, or reports again.
+- The times start again with Home Assistant.
+
+**It only informs. It does not heat, and it is no frost protection.**
+
 ## Heating Statistics
 
 The **Statistics** tab covers the last 7, 14, 30 or 90 days, including today, and compares them with the same number of days before. Recording starts with the first version that has this page. Earlier days cannot be added.
@@ -244,6 +268,15 @@ You can also see each day as a chart or table, the devices' runs during one day,
 - The list of changes does not include schedules, temporary targets or changes outside RoomMind, such as a moved sensor. Note them yourself.
 - Breaks of up to 10 minutes, such as a restart, do not end a run. Longer ones are shown as not recorded.
 - Data is kept for 180 days in Home Assistant's `.storage/roommind_statistics`. It is saved every 15 minutes, when RoomMind is unloaded and when Home Assistant shuts down normally. If the file cannot be read, RoomMind does not overwrite it, and new data is not saved until a restart.
+
+### Cost Of Heat
+
+The statistics page estimates what a kWh of heat costs from the boiler and from the ACs, and the COP at which both cost the same. Set these under **Settings → Heating system**: the electricity price, the gas price per m³, the energy of the gas (10.69 kWh/m³ by default; check your bill), the real boiler efficiency on that basis, and the AC's COP at 7 °C and at -7 °C. Use the full variable prices with taxes.
+
+- Without a value, nothing is assumed: the page names what is missing.
+- Between the two COP values the COP is interpolated. Below -7 °C there is no estimate, and above 7 °C the COP at 7 °C is used.
+- A difference of 5 % or less is shown as about the same.
+- **It is an estimate only.** It never changes the heat source. It does not count the boiler's own electricity, and data sheet COPs leave out real losses such as defrosting.
 
 ### Outdoor Sensor Warning
 

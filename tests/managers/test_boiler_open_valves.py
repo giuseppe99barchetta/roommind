@@ -50,6 +50,7 @@ class Plant:
         self.obeys = True
         self.calls = []
         self.pairs = {}
+        self.watts = {}
         hass = MagicMock()
         hass.states.get.side_effect = self.states.get
         hass.services.async_call = AsyncMock(side_effect=self._call)
@@ -86,6 +87,7 @@ class Plant:
                 {room: len(ROOM_VALVES[room]) for room in demand},
                 ROOM_VALVES,
                 self.pairs,
+                self.watts,
             )
 
     async def start(self):

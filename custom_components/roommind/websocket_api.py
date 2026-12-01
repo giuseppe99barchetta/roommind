@@ -44,6 +44,7 @@ from .services.analytics_service import (
     build_analytics_data,
     build_comparison_data,
 )
+from .services.heating_cost import compare_costs
 from .services.heating_report import build_report
 from .utils.area_utils import rooms_with_area, rooms_without_area
 from .utils.comfort_insights import profile_targets
@@ -259,6 +260,8 @@ _ROOM_SAVE_FIELDS = (
     "anomaly_detection_enabled",
     "anomaly_max_run_minutes",
     "anomaly_target_error_c",
+    "cold_alert_temperature",
+    "cold_alert_minutes",
 )
 
 _SETTINGS_SAVE_FIELDS = (
@@ -309,6 +312,7 @@ _SETTINGS_SAVE_FIELDS = (
     "hydraulic_bypass_child_lock",
     "boiler_min_demand_rooms",
     "boiler_min_open_valves",
+    "boiler_min_radiator_watts",
     "boiler_demand_unit",
     "boiler_min_run_minutes",
     "boiler_min_off_minutes",
@@ -321,6 +325,11 @@ _SETTINGS_SAVE_FIELDS = (
     "power_budget_reserve_watts",
     "power_budget_unavailable_behavior",
     "energy_price_per_kwh",
+    "gas_price_per_m3",
+    "gas_kwh_per_m3",
+    "boiler_efficiency_percent",
+    "heat_pump_cop_warm",
+    "heat_pump_cop_cold",
     "heat_source_outdoor_hysteresis",
     "heat_source_min_switch_minutes",
 )
@@ -597,6 +606,7 @@ async def websocket_list_rooms(
                     vol.Optional("valve_opening_entity"): _number_entity_or_empty,
                     vol.Optional("valve_closing_entity"): _number_entity_or_empty,
                     vol.Optional("valve_closing_mode"): vol.In(VALVE_CLOSING_MODES),
+                    vol.Optional("radiator_power_watts"): vol.All(_FLOAT, vol.Range(min=0, max=20000)),
                 },
                 _validate_device_idle_action,
                 _validate_device_valve,
@@ -721,6 +731,8 @@ async def websocket_list_rooms(
         vol.Optional("anomaly_detection_enabled"): bool,
         vol.Optional("anomaly_max_run_minutes"): vol.All(vol.Coerce(int), vol.Range(min=30, max=1440)),
         vol.Optional("anomaly_target_error_c"): vol.All(_FLOAT, vol.Range(min=0.5, max=10)),
+        vol.Optional("cold_alert_temperature"): vol.All(_FLOAT, vol.Range(min=0, max=25)),
+        vol.Optional("cold_alert_minutes"): vol.All(vol.Coerce(int), vol.Range(min=5, max=1440)),
     }
 )
 @websocket_api.async_response
@@ -1123,6 +1135,7 @@ SETTINGS_SAVE_SCHEMA = {
             vol.Optional("start_margin", default=BANGBANG_HEAT_HYSTERESIS): vol.All(
                 _FLOAT, vol.Range(min=BANGBANG_HEAT_HYSTERESIS, max=2)
             ),
+            vol.Optional("modulate_minutes", default=0): vol.All(vol.Coerce(int), vol.Range(min=0, max=120)),
             vol.Optional("master_entity", default=""): str,
             vol.Optional("conflict_resolution", default=DEFAULT_CONFLICT_RESOLUTION): vol.In(CONFLICT_RESOLUTIONS),
             vol.Optional("action_script", default=""): str,
@@ -1140,6 +1153,7 @@ SETTINGS_SAVE_SCHEMA = {
     vol.Optional("hydraulic_bypass_child_lock"): bool,
     vol.Optional("boiler_min_demand_rooms"): vol.All(vol.Coerce(int), vol.Range(min=1, max=20)),
     vol.Optional("boiler_min_open_valves"): vol.All(vol.Coerce(int), vol.Range(min=1, max=20)),
+    vol.Optional("boiler_min_radiator_watts"): vol.All(_FLOAT, vol.Range(min=0, max=100000)),
     vol.Optional("boiler_demand_unit"): vol.In(["valves", "rooms"]),
     vol.Optional("boiler_min_run_minutes"): vol.All(_FLOAT, vol.Range(min=0, max=120)),
     vol.Optional("boiler_min_off_minutes"): vol.All(_FLOAT, vol.Range(min=0, max=120)),
@@ -1152,6 +1166,11 @@ SETTINGS_SAVE_SCHEMA = {
     vol.Optional("power_budget_reserve_watts"): vol.All(_FLOAT, vol.Range(min=0, max=100000)),
     vol.Optional("power_budget_unavailable_behavior"): vol.In(["boiler", "allow"]),
     vol.Optional("energy_price_per_kwh"): vol.All(_FLOAT, vol.Range(min=0, max=100)),
+    vol.Optional("gas_price_per_m3"): vol.All(_FLOAT, vol.Range(min=0, max=100)),
+    vol.Optional("gas_kwh_per_m3"): vol.All(_FLOAT, vol.Range(min=1, max=50)),
+    vol.Optional("boiler_efficiency_percent"): vol.All(_FLOAT, vol.Range(min=0, max=110)),
+    vol.Optional("heat_pump_cop_warm"): vol.All(_FLOAT, vol.Range(min=0, max=10)),
+    vol.Optional("heat_pump_cop_cold"): vol.All(_FLOAT, vol.Range(min=0, max=10)),
 }
 
 
@@ -1362,6 +1381,7 @@ async def websocket_get_statistics(
         )
     )
     report["boiler_entity"] = boiler
+    report["costs"] = compare_costs(settings, coordinator.outdoor_temp_effective)
     report["outdoor_check"] = {
         "suspect": stats.outdoor_suspect,
         "suspicious": sum(flag for _, flag in checks),
