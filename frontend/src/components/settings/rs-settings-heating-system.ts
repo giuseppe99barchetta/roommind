@@ -45,6 +45,8 @@ export class RsSettingsHeatingSystem extends LitElement {
   @property({ type: Number }) public maxPower = 3300;
   @property({ type: Number }) public reserve = 200;
   @property({ type: Number }) public energyPricePerKwh = 0;
+  @property({ type: Number }) public outdoorHysteresis = 0.3;
+  @property({ type: Number }) public minSwitchMinutes = 0;
   @state() private _powerModeState: PowerSensorModeState = {
     value: "available",
     hasLocalChange: false,
@@ -278,6 +280,27 @@ export class RsSettingsHeatingSystem extends LitElement {
                 0.1,
               )}`
           : nothing}
+      </div>
+      <div class="section">
+        <b>${localize("settings.source_switch.title", l)}</b>
+        ${number(
+          "outdoorHysteresis",
+          this.outdoorHysteresis,
+          localize("settings.source_switch.hysteresis", l),
+          0.3,
+          5,
+          0.1,
+          { suffix: "°C", hint: localize("settings.source_switch.hysteresis_hint", l) },
+        )}
+        ${number(
+          "minSwitchMinutes",
+          this.minSwitchMinutes,
+          localize("settings.source_switch.minutes", l),
+          0,
+          240,
+          1,
+          { suffix: "min", hint: localize("settings.source_switch.minutes_hint", l) },
+        )}
       </div>
       <div class="section">
         <b>${localize("settings.energy_price", this.hass.language)}</b>

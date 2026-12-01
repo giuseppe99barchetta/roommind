@@ -6,6 +6,7 @@ import logging
 import math
 import time
 from contextlib import nullcontext
+from functools import partial
 from typing import TYPE_CHECKING
 
 import voluptuous as vol
@@ -13,8 +14,10 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback, valid_entity_id
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 
 from .const import (
+    BANGBANG_HEAT_HYSTERESIS,
     CLIMATE_MODES,
     CONFLICT_RESOLUTIONS,
     DEFAULT_COMFORT_COOL,
@@ -25,6 +28,7 @@ from .const import (
     DEFAULT_ECO_COOL,
     DEFAULT_ECO_HEAT,
     DOMAIN,
+    HEAT_SOURCE_HYSTERESIS,
     MAX_CO2_THRESHOLD,
     MIN_CO2_THRESHOLD,
     OVERRIDE_TYPES,
@@ -40,6 +44,7 @@ from .services.analytics_service import (
     build_analytics_data,
     build_comparison_data,
 )
+from .services.heating_report import build_report
 from .utils.area_utils import rooms_with_area, rooms_without_area
 from .utils.comfort_insights import profile_targets
 from .utils.device_utils import (
@@ -48,6 +53,7 @@ from .utils.device_utils import (
     VALVE_CLOSING_MODES,
     ValveEntities,
     configured_valves,
+    get_ac_eids,
     get_valve_entities,
     is_ac_type,
 )
@@ -315,6 +321,8 @@ _SETTINGS_SAVE_FIELDS = (
     "power_budget_reserve_watts",
     "power_budget_unavailable_behavior",
     "energy_price_per_kwh",
+    "heat_source_outdoor_hysteresis",
+    "heat_source_min_switch_minutes",
 )
 
 
@@ -1112,12 +1120,17 @@ SETTINGS_SAVE_SCHEMA = {
             vol.Optional("min_off_minutes", default=DEFAULT_COMPRESSOR_MIN_OFF_MINUTES): vol.All(
                 vol.Coerce(int), vol.Range(min=1, max=30)
             ),
+            vol.Optional("start_margin", default=BANGBANG_HEAT_HYSTERESIS): vol.All(
+                _FLOAT, vol.Range(min=BANGBANG_HEAT_HYSTERESIS, max=2)
+            ),
             vol.Optional("master_entity", default=""): str,
             vol.Optional("conflict_resolution", default=DEFAULT_CONFLICT_RESOLUTION): vol.In(CONFLICT_RESOLUTIONS),
             vol.Optional("action_script", default=""): str,
             vol.Optional("enforce_uniform_mode", default=False): bool,
         }
     ],
+    vol.Optional("heat_source_outdoor_hysteresis"): vol.All(_FLOAT, vol.Range(min=HEAT_SOURCE_HYSTERESIS, max=5)),
+    vol.Optional("heat_source_min_switch_minutes"): vol.All(_FLOAT, vol.Range(min=0, max=240)),
     vol.Optional("boiler_entity"): str,
     vol.Optional("boiler_control_type"): vol.In(["climate", "switch"]),
     vol.Optional("boiler_startup_delay_seconds"): vol.All(_FLOAT, vol.Range(min=0, max=3600)),
@@ -1310,6 +1323,52 @@ async def websocket_get_analytics_comparison(
             custom_end=msg.get("end_ts"),
         ),
     )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "roommind/statistics/get",
+        vol.Optional("days", default=7): vol.In([7, 14, 30, 90]),
+        vol.Optional("timeline_day"): str,
+    }
+)
+@websocket_api.async_response
+async def websocket_get_statistics(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict,
+) -> None:
+    """Return the heating statistics of the whole home."""
+    coordinator = _get_coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "RoomMind is not loaded")
+        return
+    store = hass.data[DOMAIN]["store"]
+    settings = store.get_settings()
+    stats = coordinator._heating_stats
+    checks = stats.data["checks"]
+    boiler = settings.get("boiler_entity") or ""
+    report = await hass.async_add_executor_job(
+        partial(
+            build_report,
+            stats.to_dict(),
+            groups=settings.get("compressor_groups", []),
+            acs=sorted({eid for room in store.get_rooms().values() for eid in get_ac_eids(room.get("devices", []))}),
+            boiler=boiler,
+            price=max(0.0, float(settings.get("energy_price_per_kwh", 0) or 0)),
+            now=dt_util.now(),
+            days=msg["days"],
+            timeline_day=msg.get("timeline_day"),
+        )
+    )
+    report["boiler_entity"] = boiler
+    report["outdoor_check"] = {
+        "suspect": stats.outdoor_suspect,
+        "suspicious": sum(flag for _, flag in checks),
+        "total": len(checks),
+        "entity_id": settings.get("outdoor_temp_sensor") or "",
+    }
+    connection.send_result(msg["id"], report)
 
 
 # ---------------------------------------------------------------------------
@@ -1515,6 +1574,7 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, websocket_save_settings)
     websocket_api.async_register_command(hass, websocket_get_analytics)
     websocket_api.async_register_command(hass, websocket_get_analytics_comparison)
+    websocket_api.async_register_command(hass, websocket_get_statistics)
     websocket_api.async_register_command(hass, websocket_thermal_reset)
     websocket_api.async_register_command(hass, websocket_thermal_reset_all)
     websocket_api.async_register_command(hass, websocket_boost_learning)

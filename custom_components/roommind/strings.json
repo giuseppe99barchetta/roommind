@@ -45,6 +45,10 @@
     "device_hold_not_stopped": {
       "title": "{room}: suspended air conditioner is still on",
       "description": "RoomMind tried to turn off a suspended air conditioner several times, but Home Assistant still shows it as on. Check the device, its connection, and whether a remote or another automation turns it on again. The suspension stays active."
+    },
+    "outdoor_sensor_suspect": {
+      "title": "The outdoor sensor may be too close to the air conditioner",
+      "description": "The outdoor temperature often drops soon after an air conditioner starts. Cold air from the outdoor unit may be reaching the sensor. RoomMind could then switch to the radiators or stop the air conditioners for no reason. Move the sensor into the shade, away from the outdoor unit. RoomMind does not correct the readings. This message goes away after enough normal starts."
     }
   },
   "entity": {

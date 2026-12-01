@@ -176,6 +176,17 @@ export class RsSettingsCompressor extends LitElement {
               @value-changed=${(e: CustomEvent<{ value: number }>) =>
                 this._updateGroup(idx, "min_off_minutes", e.detail.value)}
             ></rs-number-field>
+            <rs-number-field
+              .label=${localize("compressor.start_margin", l)}
+              .suffix=${"°C"}
+              .hint=${localize("compressor.start_margin_hint", l)}
+              .min=${0.2}
+              .max=${2}
+              .step=${0.1}
+              .value=${group.start_margin ?? 0.2}
+              @value-changed=${(e: CustomEvent<{ value: number }>) =>
+                this._updateGroup(idx, "start_margin", e.detail.value)}
+            ></rs-number-field>
           </div>
         </ha-expansion-panel>
 
@@ -334,6 +345,7 @@ export class RsSettingsCompressor extends LitElement {
         members: [],
         min_run_minutes: 15,
         min_off_minutes: 5,
+        start_margin: 0.2,
         master_entity: "",
         conflict_resolution: "heating_priority" as ConflictResolution,
         action_script: "",

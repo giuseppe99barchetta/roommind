@@ -71,6 +71,22 @@ async def async_sync_room_issues(hass: HomeAssistant, rooms: dict[str, dict], ro
     hass.data[DOMAIN]["room_issue_ids"] = active_ids
 
 
+def sync_outdoor_sensor_issue(hass: HomeAssistant, suspect: bool) -> None:
+    """Show a repair while the outdoor sensor seems to react to the AC's outdoor unit."""
+    if suspect:
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            "outdoor_sensor_suspect",
+            is_fixable=False,
+            is_persistent=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="outdoor_sensor_suspect",
+        )
+    else:
+        ir.async_delete_issue(hass, DOMAIN, "outdoor_sensor_suspect")
+
+
 async def async_create_fix_flow(hass: HomeAssistant, issue_id: str, data: dict[str, str] | None) -> RepairsFlow:
     """Create flow."""
     return RestartRequiredFixFlow()

@@ -197,6 +197,60 @@ In that case RoomMind can decide which source should heat:
 
 It uses temperature gap and outdoor conditions to make that choice.
 
+### More Stable Source Changes
+
+Two settings in **Settings > Heating system** can stop a room from switching back and forth between AC and radiators. By default, nothing changes. They apply to every room with smart source selection, but not to **Heat pump / Hybrid / Boiler**, which has its own rules.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `heat_source_outdoor_hysteresis` | 0.3 °C | How far the outdoor temperature must pass the room's threshold before the room changes source. From 0.3 to 5 °C. |
+| `heat_source_min_switch_minutes` | 0 | After a change of source, the room keeps it for at least this many minutes. From 0 to 240. |
+
+- If either value is above its default, RoomMind remembers a room's source between two heating runs. The first choice after a restart does not start the minimum time, and a restart clears the memory.
+- Safety stops, windows, the minimum outdoor temperature for the AC, unavailable devices and using both sources for a very cold room never wait.
+- These settings do not fix an outdoor sensor in a bad place.
+
+## Starting A Compressor Group
+
+**Difference to start the group** (`start_margin`, under **Advanced** in each compressor group) can make ACs that share an outdoor unit heat together. It applies only to heating. The default of 0.2 °C changes nothing; the maximum is 2 °C.
+
+- While all devices of the group are off, the first AC starts once its room is at least this far below its target. If one is already running, the others start at the normal difference.
+- It never stops a running AC and never heats a room above its target to keep the compressor on. A pre-heat counts the difference from its coming target. Radiators do not wait for it.
+- After a person changes a room, it does not delay that room's AC for 30 minutes. This uses the same requests as [manual priority](#power-budget-and-ac-starts), but also works without the power budget.
+- A waiting AC reserves no power. The exception is **Heat pump / Hybrid / Boiler**: there it can hold power during that check, which can delay another start until the next check. The minimum run and off times, the power budget, windows and suspensions still apply.
+- Rooms get cooler before heating starts. **If the power budget lets only one AC run at a time, a larger difference saves few starts, and a long minimum off time can leave rooms clearly colder.** Check the waiting time and missing warmth on the statistics page.
+
+## Heating Statistics
+
+The **Statistics** tab covers the last 7, 14, 30 or 90 days, including today, and compares them with the same number of days before. Recording starts with the first version that has this page. Earlier days cannot be added.
+
+| Figure | Meaning |
+| --- | --- |
+| Blocks | Times when at least one AC of a compressor group is set to heat. An AC without a group has its own figures. Handovers of up to one minute do not end a block. |
+| Typical length and pause | Medians, and how many are under 20 minutes. An unknown start, end or pause does not count. |
+| Time with two or more ACs | Share of the block time. |
+| kWh per degree day | Base 20 °C. Uses only complete days on which at least 80% of the day was recorded, including the outdoor temperature and the power of every AC in the group. |
+| Measured AC energy | All readings from the AC power sensors, including cooling and drying, with the cost if an energy price is set. |
+| Missing warmth | How far rooms were below their target on average. Rooms that are warm enough count as 0. Open windows, rooms forced off and rooms without control are left out. |
+| Waiting time | Added up over the rooms: for power, for the minimum off time and for the larger start difference. |
+| Source changes | Changes between AC and radiators. Using both does not count. |
+| Boiler on | How long the boiler entity reported on, and how often it was switched on. |
+
+You can also see each day as a chart or table, the devices' runs during one day, the comfort of each room, and changes to the main heating settings.
+
+- **Blocks are not compressor starts.** The compressor can stop and start within a block. Fewer blocks do not always mean less energy.
+- RoomMind does not measure gas, burner starts or water flow. **The page is not a safety check.**
+- Change one thing at a time and compare at least 7 days with similar weather, targets, schedules and boiler use. Check energy and missing warmth together.
+- The list of changes does not include schedules, temporary targets or changes outside RoomMind, such as a moved sensor. Note them yourself.
+- Breaks of up to 10 minutes, such as a restart, do not end a run. Longer ones are shown as not recorded.
+- Data is kept for 180 days in Home Assistant's `.storage/roommind_statistics`. It is saved every 15 minutes, when RoomMind is unloaded and when Home Assistant shuts down normally. If the file cannot be read, RoomMind does not overwrite it, and new data is not saved until a restart.
+
+### Outdoor Sensor Warning
+
+When the first AC starts, RoomMind compares the outdoor temperature 12 minutes before, at the start and 12 minutes after. A start is suspicious if the temperature drops by at least 1 °C and by at least 1 °C more than in the 12 minutes before. If at least 3 of the last 8 checked starts, and at least half of them, are suspicious, the page and a Home Assistant repair show a warning.
+
+It is only a hint: the weather can cause it too, and a badly placed sensor can go unnoticed. RoomMind does not correct the readings or change its control because of it. The warning goes away after enough normal starts. Choosing another outdoor sensor in RoomMind clears the checks.
+
 ## AC Efficiency And Heating Recovery Diagnostics
 
 Rooms whose AC has a power sensor get an `AC Efficiency` sensor. It only informs: RoomMind never uses it to control a device.

@@ -12,7 +12,7 @@ from custom_components.roommind.const import DOMAIN
 
 def _hass(entries):
     hass = MagicMock()
-    coordinator = MagicMock()
+    coordinator = MagicMock(async_save_statistics=AsyncMock())
     hass.data = {DOMAIN: {"store": MagicMock(), "panel_registered": True, "coordinator": coordinator}}
     for entry in entries:
         hass.data[DOMAIN][entry.entry_id] = coordinator
@@ -44,3 +44,16 @@ async def test_unload_keeps_panel_while_another_entry_is_loaded():
 
     remove.assert_not_called()
     assert hass.data[DOMAIN]["panel_registered"] is True
+
+
+@pytest.mark.asyncio
+async def test_unload_saves_the_statistics():
+    entry = MagicMock(entry_id="e1")
+    hass = _hass([entry])
+    coordinator = hass.data[DOMAIN]["coordinator"]
+    coordinator.async_save_statistics = AsyncMock()
+
+    with patch("custom_components.roommind.async_remove_panel"):
+        assert await async_unload_entry(hass, entry)
+
+    coordinator.async_save_statistics.assert_awaited_once()

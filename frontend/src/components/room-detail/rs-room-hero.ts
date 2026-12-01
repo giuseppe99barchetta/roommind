@@ -647,7 +647,9 @@ export class RsRoomHero extends LitElement {
         text: localize(
           live.compressor_protection_reason === "min_run"
             ? "hero.compressor_protection_min_run"
-            : "hero.compressor_protection_min_off",
+            : live.compressor_protection_reason === "start_margin"
+              ? "hero.compressor_start_margin"
+              : "hero.compressor_protection_min_off",
           l,
         ),
         variant: "default",

@@ -365,3 +365,45 @@ class TestEvaluateHeatSources:
 
         assert isinstance(result, HeatSourcePlan)
         assert result.active_sources == "primary"
+
+
+class TestStableSources:
+    """A wider outdoor band and a minimum time between AC and radiators."""
+
+    @staticmethod
+    def _plan(outdoor, previous="none", *, target=21.0, current=20.5, modes=("heat", "off"), **kwargs):
+        room = _make_room(outdoor_threshold=5.0, ac_min_outdoor=-5.0)
+        hass = _make_hass(list(modes))
+        return evaluate_heat_sources(room, MODE_HEATING, 1.0, current, target, outdoor, previous, hass, **kwargs)
+
+    def test_the_default_band_is_unchanged(self):
+        assert self._plan(4.6, "secondary").active_sources == "primary"
+        assert self._plan(4.8, "secondary").active_sources == "secondary"
+
+    def test_a_wider_band_keeps_the_source(self):
+        assert self._plan(3.6, "secondary", outdoor_hysteresis=1.5).active_sources == "secondary"
+        assert self._plan(3.5, "secondary", outdoor_hysteresis=1.5).active_sources == "primary"
+        assert self._plan(6.4, "primary", outdoor_hysteresis=1.5).active_sources == "primary"
+        assert self._plan(6.6, "primary", outdoor_hysteresis=1.5).active_sources == "secondary"
+
+    def test_the_band_can_follow_the_source_of_the_last_run(self):
+        plan = self._plan(3.6, "none", outdoor_hysteresis=1.5, outdoor_source="secondary")
+        assert plan.active_sources == "secondary"
+
+    def test_a_remembered_source_does_not_heat_a_room_at_its_target(self):
+        plan = self._plan(3.6, "none", current=21.0, outdoor_source="secondary", keep_source="secondary")
+        assert plan.active_sources == "none"
+
+    def test_a_recent_source_is_kept(self):
+        plan = self._plan(0.0, "none", keep_source="secondary")
+        assert plan.active_sources == "secondary"
+        assert "switch delayed" in plan.reason
+        assert self._plan(10.0, "none", keep_source="primary").active_sources == "primary"
+        assert "switch delayed" not in self._plan(10.0, "none", keep_source="secondary").reason
+
+    def test_hardware_limits_come_first(self):
+        assert self._plan(-6.0, "secondary", keep_source="secondary").active_sources == "primary"
+        assert self._plan(0.0, "secondary", keep_source="secondary", modes=("cool", "off")).active_sources == "primary"
+
+    def test_a_very_cold_room_still_gets_both(self):
+        assert self._plan(10.0, "secondary", current=16.0, keep_source="secondary").active_sources == "both"

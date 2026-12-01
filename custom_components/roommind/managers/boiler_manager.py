@@ -114,6 +114,11 @@ class BoilerManager:
         """Valves that count as open (each entity once, bypass or not)."""
         return {eid for eid, status in self.valve_status.items() if status == "open"}
 
+    @property
+    def reported_on(self) -> bool | None:
+        """Whether the boiler entity reports on, None while it is unavailable."""
+        return self._boiler_running()
+
     def diagnostics(self) -> dict[str, Any]:
         """Requests, open valves and why the other valves do not count."""
         return {

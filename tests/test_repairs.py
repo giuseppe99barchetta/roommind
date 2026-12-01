@@ -10,6 +10,7 @@ from custom_components.roommind.repairs import (
     RestartRequiredFixFlow,
     async_create_fix_flow,
     async_sync_room_issues,
+    sync_outdoor_sensor_issue,
 )
 
 
@@ -85,3 +86,26 @@ async def test_sync_room_issues_creates_current_anomalies_and_clears_resolved():
         "room_kitchen_ac_efficiency",
     }
     delete_issue.assert_called_once_with(hass, "roommind", "room_kitchen_long_run")
+
+
+def test_a_suspected_outdoor_sensor_is_shown_until_it_is_fine():
+    hass = MagicMock()
+    with (
+        patch("custom_components.roommind.repairs.ir.async_create_issue") as create_issue,
+        patch("custom_components.roommind.repairs.ir.async_delete_issue") as delete_issue,
+    ):
+        sync_outdoor_sensor_issue(hass, True)
+        assert create_issue.call_args.args[2] == "outdoor_sensor_suspect"
+        delete_issue.assert_not_called()
+        sync_outdoor_sensor_issue(hass, False)
+    delete_issue.assert_called_once_with(hass, "roommind", "outdoor_sensor_suspect")
+
+
+def test_every_repair_has_its_texts():
+    import json
+    from pathlib import Path
+
+    base = Path(__file__).parents[1] / "custom_components" / "roommind"
+    for name in ("strings.json", "translations/en.json", "translations/de.json", "translations/it.json"):
+        issue = json.loads((base / name).read_text())["issues"]["outdoor_sensor_suspect"]
+        assert issue["title"] and issue["description"]

@@ -45,6 +45,10 @@
     "device_hold_not_stopped": {
       "title": "{room}: pausierte Klimaanlage läuft noch",
       "description": "RoomMind hat mehrmals versucht, eine pausierte Klimaanlage auszuschalten, aber Home Assistant zeigt sie weiterhin als eingeschaltet an. Prüfe das Gerät, seine Verbindung und ob eine Fernbedienung oder eine andere Automation es wieder einschaltet. Die Pause bleibt aktiv."
+    },
+    "outdoor_sensor_suspect": {
+      "title": "Der Außensensor ist möglicherweise zu nah an der Klimaanlage",
+      "description": "Die Außentemperatur sinkt oft kurz nach dem Start einer Klimaanlage. Möglicherweise erreicht kalte Luft des Außengeräts den Sensor. RoomMind könnte dann grundlos auf die Heizkörper umschalten oder die Klimaanlagen sperren. Setze den Sensor in den Schatten und weg vom Außengerät. RoomMind korrigiert die Messwerte nicht. Die Meldung verschwindet nach genügend normalen Starts."
     }
   },
   "entity": {

@@ -122,7 +122,7 @@ export interface RoomLiveData {
   heat_source_reason?: string;
   learning_paused_reason: "outdoor_unavailable" | null;
   compressor_protection_active: boolean;
-  compressor_protection_reason: "min_off" | "min_run" | null;
+  compressor_protection_reason: "min_off" | "min_run" | "start_margin" | null;
   smart_ventilation_active?: boolean;
   force_off?: boolean;
   decision_reasons?: string[];
@@ -250,6 +250,8 @@ export interface CompressorGroup {
   members: string[];
   min_run_minutes: number;
   min_off_minutes: number;
+  /** Gap (°C) that starts heating while the whole group is off; older groups have none. */
+  start_margin?: number;
   master_entity: string;
   conflict_resolution: ConflictResolution;
   action_script: string;
@@ -417,6 +419,8 @@ export interface GlobalSettings {
   power_budget_reserve_watts?: number;
   power_budget_unavailable_behavior?: "boiler" | "allow";
   energy_price_per_kwh?: number;
+  heat_source_outdoor_hysteresis?: number;
+  heat_source_min_switch_minutes?: number;
   boost_applied_at?: Record<string, number>;
 }
 
@@ -638,4 +642,88 @@ export interface AnalyticsData {
     residual_samples?: number;
     residual_decay_minutes?: number;
   };
+}
+
+/** Hours rooms waited before heating, added up over the rooms. */
+export interface WaitHours {
+  power: number;
+  min_off: number;
+  start_margin: number;
+}
+
+/** Figures of one compressor group (services/heating_report.py). */
+export interface HeatingGroupSummary {
+  observed_hours: number;
+  blocks: number;
+  blocks_per_day: number | null;
+  median_minutes: number | null;
+  timed_blocks: number;
+  short_blocks: number;
+  median_pause: number | null;
+  pauses: number;
+  short_pauses: number;
+  single_share: number | null;
+  overlap_share: number | null;
+  run_hours: number;
+  kwh: number | null;
+  kwh_per_degree_day: number | null;
+  energy_days: number;
+  cost: number | null;
+}
+
+/** A day nothing was recorded on has no counts. */
+export type HeatingGroupDay = Omit<
+  HeatingGroupSummary,
+  "blocks" | "run_hours" | "short_blocks" | "short_pauses"
+> & {
+  date: string;
+  blocks: number | null;
+  run_hours: number | null;
+  short_blocks: number | null;
+  short_pauses: number | null;
+};
+
+export interface HeatingGroupStats {
+  id: string;
+  name: string;
+  members: string[];
+  current: HeatingGroupSummary;
+  previous: HeatingGroupSummary | null;
+  days: HeatingGroupDay[];
+}
+
+export interface HeatingSystemSummary {
+  observed_hours: number;
+  switches: number;
+  boiler_starts: number | null;
+  boiler_hours: number | null;
+  wait_hours: WaitHours;
+  outdoor: number | null;
+  degree_days: number | null;
+  shortfall: number | null;
+  rooms: Record<string, { below_share: number; shortfall: number }>;
+}
+
+/** Times in epoch seconds. */
+export interface HeatingTimeline {
+  date: string;
+  start: number;
+  end: number;
+  runs: [string, number, number][];
+  gaps: [number, number][];
+}
+
+export interface HeatingStatistics {
+  since: string | null;
+  days: number;
+  boiler_entity: string;
+  outdoor_check: { suspect: boolean; suspicious: number; total: number; entity_id: string };
+  groups: HeatingGroupStats[];
+  system: {
+    current: HeatingSystemSummary;
+    previous: HeatingSystemSummary | null;
+    days: (HeatingSystemSummary & { date: string })[];
+  };
+  timeline: HeatingTimeline;
+  changes: { ts: number; key: string; old: unknown; new: unknown }[];
 }

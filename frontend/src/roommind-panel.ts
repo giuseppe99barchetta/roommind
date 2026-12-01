@@ -13,6 +13,7 @@ import {
   resolveSettingsCategory,
 } from "./components/settings/settings-categories";
 import "./components/rs-analytics";
+import "./components/rs-statistics";
 import { noteServerTime } from "./utils/server-clock";
 import { computeAreaInfos, type AreaInfo } from "./utils/dashboard";
 import type { HouseSummary } from "./components/dashboard/rs-dashboard";
@@ -34,7 +35,7 @@ const CHART_PATH =
 const THERMOMETER_PATH =
   "M15 13V5A3 3 0 0 0 9 5V13A5 5 0 1 0 15 13M12 4A1 1 0 0 1 13 5V8H11V5A1 1 0 0 1 12 4Z";
 
-type TabId = "areas" | "analytics" | "schedules" | "settings";
+type TabId = "areas" | "analytics" | "statistics" | "schedules" | "settings";
 
 @customElement("roommind-panel")
 export class RoomMindPanel extends LitElement {
@@ -547,6 +548,7 @@ export class RoomMindPanel extends LitElement {
     const tabLabels: Record<TabId, string> = {
       areas: localize("panel.tab.rooms", l),
       analytics: localize("tabs.analytics", l),
+      statistics: localize("tabs.statistics", l),
       schedules: localize("panel.tab.schedules", l),
       settings: localize("panel.tab.settings", l),
     };
@@ -615,9 +617,11 @@ export class RoomMindPanel extends LitElement {
                         ? "mdi:home-outline"
                         : tab === "analytics"
                           ? "mdi:chart-areaspline"
-                          : tab === "schedules"
-                            ? "mdi:calendar-clock"
-                            : "mdi:cog-outline"}
+                          : tab === "statistics"
+                            ? "mdi:chart-bar"
+                            : tab === "schedules"
+                              ? "mdi:calendar-clock"
+                              : "mdi:cog-outline"}
                     ></ha-icon>
                     ${tabLabels[tab]}
                   </button>
@@ -655,6 +659,8 @@ export class RoomMindPanel extends LitElement {
           .controlMode=${this._controlMode}
           @room-selected=${this._onAnalyticsRoomSelected}
         ></rs-analytics>`;
+      case "statistics":
+        return html`<rs-statistics .hass=${this.hass}></rs-statistics>`;
       case "schedules":
         return this._roomsLoaded
           ? html`<rs-schedule-overview
@@ -1272,6 +1278,9 @@ export class RoomMindPanel extends LitElement {
       this._activeTab = "analytics";
       this._selectedAreaId = null;
       this._analyticsRoom = "";
+    } else if (path === "/statistics") {
+      this._activeTab = "statistics";
+      this._selectedAreaId = null;
     } else if (path === "/settings" || path.startsWith("/settings/")) {
       this._activeTab = "settings";
       this._selectedAreaId = null;

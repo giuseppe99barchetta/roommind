@@ -2041,7 +2041,7 @@ def test_register_websocket_commands(hass):
 
     with patch("custom_components.roommind.websocket_api.websocket_api.async_register_command") as mock_reg:
         async_register_websocket_commands(hass)
-    assert mock_reg.call_count == 16
+    assert mock_reg.call_count == 17
 
 
 # ---------------------------------------------------------------------------
@@ -3306,3 +3306,93 @@ async def test_list_rooms_includes_recent_temps(ws_hass, store, connection):
 
     room = connection.send_result.call_args[0][1]["rooms"]["kitchen"]
     assert room["live"]["recent_temps"] == [[1000, 20.5, 21.0]]
+
+
+# --- Heating statistics --------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_statistics_report(ws_hass, store, connection):
+    from custom_components.roommind.managers.heating_stats import HeatingStats
+    from custom_components.roommind.websocket_api import websocket_get_statistics
+
+    await store.async_load()
+    await store.async_save_settings(
+        {
+            "compressor_groups": [{"id": "g", "name": "Outdoor", "members": ["climate.ac"]}],
+            "outdoor_temp_sensor": "sensor.o",
+        }
+    )
+    await store.async_save_room("sala", {"devices": [{"entity_id": "climate.ac", "type": "ac", "role": "auto"}]})
+    stats = HeatingStats()
+    stats.data["checks"] = [[1, 1], [2, 1], [3, 1], [4, 0]]
+    ws_hass.data["roommind"]["coordinator"] = MagicMock(_heating_stats=stats)
+    ws_hass.async_add_executor_job = AsyncMock(side_effect=lambda func, *args: func(*args))
+
+    handler = inspect.unwrap(websocket_get_statistics)
+    await handler(ws_hass, connection, {"id": 5, "type": "roommind/statistics/get", "days": 14})
+
+    result = connection.send_result.call_args[0][1]
+    assert result["days"] == 14
+    assert result["groups"][0]["members"] == ["climate.ac"]
+    assert result["outdoor_check"] == {"suspect": True, "suspicious": 3, "total": 4, "entity_id": "sensor.o"}
+    assert result["boiler_entity"] == ""
+
+
+def test_statistics_request_bounds():
+    import voluptuous as vol
+
+    from custom_components.roommind.websocket_api import websocket_get_statistics
+
+    schema = websocket_get_statistics._ws_schema
+    base = {"id": 1, "type": "roommind/statistics/get"}
+    assert schema(base)["days"] == 7
+    with pytest.raises(vol.Invalid):
+        schema({**base, "days": 400})
+
+
+@pytest.mark.parametrize(
+    ("key", "good", "bad"),
+    [
+        ("heat_source_outdoor_hysteresis", 1.5, 0.1),
+        ("heat_source_outdoor_hysteresis", 5, 6),
+        ("heat_source_min_switch_minutes", 30, -1),
+        ("heat_source_min_switch_minutes", 0, 500),
+    ],
+)
+def test_source_stability_settings_are_saved_within_bounds(key, good, bad):
+    import voluptuous as vol
+
+    from custom_components.roommind.websocket_api import SETTINGS_SAVE_SCHEMA
+
+    schema = vol.Schema(SETTINGS_SAVE_SCHEMA)
+    assert schema({"type": "roommind/settings/save", key: good})[key] == good
+    with pytest.raises(vol.Invalid):
+        schema({"type": "roommind/settings/save", key: bad})
+
+
+@pytest.mark.asyncio
+async def test_source_stability_settings_are_stored(ws_hass, store, connection):
+    await store.async_load()
+    fields = {"heat_source_outdoor_hysteresis": 1.5, "heat_source_min_switch_minutes": 30}
+    await _save_settings(ws_hass, connection, {"id": 22, "type": "roommind/settings/save", **fields})
+    settings = connection.send_result.call_args[0][1]["settings"]
+    assert {key: settings[key] for key in fields} == fields
+
+
+def test_the_start_margin_of_a_group_is_bounded_and_optional():
+    import voluptuous as vol
+
+    from custom_components.roommind.websocket_api import SETTINGS_SAVE_SCHEMA
+
+    schema = vol.Schema(SETTINGS_SAVE_SCHEMA)
+
+    def save(**extra):
+        group = {"id": "g", "name": "G", "members": ["climate.ac"], **extra}
+        return schema({"type": "roommind/settings/save", "compressor_groups": [group]})["compressor_groups"][0]
+
+    assert save()["start_margin"] == 0.2
+    assert save(start_margin=0.5)["start_margin"] == 0.5
+    for bad in (0.1, 2.5):
+        with pytest.raises(vol.Invalid):
+            save(start_margin=bad)

@@ -35,6 +35,7 @@
 - **Per-Room Climate Toggle** - Disable climate control for individual rooms while keeping other rooms active.
 - **Outdoor Areas** - Mark rooms as outdoor (e.g. balcony) to disable climate control while keeping monitoring.
 - **Analytics Dashboard** - Temperature charts with heating power, solar irradiance, and model predictions over 24h to 90 days.
+- **Heating Statistics** - How often and how long the heating runs, its energy use, comfort and waiting times, compared with the period before.
 - **Mobile Ready** - Responsive layout with HA-native toolbar for the companion app.
 - **Multilingual** - English, German, and French, auto-detected from your HA language setting.
 

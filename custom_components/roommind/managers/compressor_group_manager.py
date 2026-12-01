@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from time import monotonic
 
 from ..const import (
+    BANGBANG_HEAT_HYSTERESIS,
     DEFAULT_COMPRESSOR_MIN_OFF_MINUTES,
     DEFAULT_COMPRESSOR_MIN_RUN_MINUTES,
     DEFAULT_CONFLICT_RESOLUTION,
@@ -32,6 +33,8 @@ class CompressorGroupConfig:
     conflict_resolution: str = "heating_priority"
     action_script: str = ""
     enforce_uniform_mode: bool = False
+    # Gap (K) that starts heating while the whole group is off; the normal gap joins a running group
+    start_margin: float = BANGBANG_HEAT_HYSTERESIS
 
 
 @dataclass
@@ -73,6 +76,7 @@ class CompressorGroupManager:
                 conflict_resolution=g.get("conflict_resolution", DEFAULT_CONFLICT_RESOLUTION),
                 action_script=g.get("action_script", ""),
                 enforce_uniform_mode=g.get("enforce_uniform_mode", False),
+                start_margin=float(g.get("start_margin", BANGBANG_HEAT_HYSTERESIS)),
             )
             for eid in g.get("members", []):
                 new_entity_map[eid] = gid
@@ -107,6 +111,20 @@ class CompressorGroupManager:
             return True  # No known off time (e.g. after restart)
         elapsed = monotonic() - state.compressor_off_since
         return elapsed >= self._groups[group_id].min_off_seconds
+
+    def start_margin(self, entity_id: str) -> float | None:
+        """Gap needed to start the entity's group, None when the normal start difference applies."""
+        group = self._groups.get(self._entity_to_group.get(entity_id, ""))
+        if group is None or group.start_margin <= BANGBANG_HEAT_HYSTERESIS:
+            return None
+        return group.start_margin
+
+    def group_members(self, entity_id: str) -> tuple[list[str], set[str]]:
+        """All members of the entity's group, and those tracked as active."""
+        group_id = self._entity_to_group.get(entity_id)
+        if group_id is None:
+            return [], set()
+        return self._groups[group_id].members, self._states[group_id].active_members
 
     def check_must_stay_active(self, entity_id: str) -> bool:
         """Must this entity stay active?

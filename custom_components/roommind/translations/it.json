@@ -23,6 +23,10 @@
     "device_hold_not_stopped": {
       "title": "{room}: il condizionatore sospeso è ancora acceso",
       "description": "RoomMind ha provato più volte a spegnere un condizionatore sospeso, ma Home Assistant lo mostra ancora acceso. Controlla il dispositivo, la connessione e se un telecomando o un'altra automazione lo riaccende. La sospensione resta attiva."
+    },
+    "outdoor_sensor_suspect": {
+      "title": "Il sensore esterno potrebbe essere troppo vicino al condizionatore",
+      "description": "La temperatura esterna scende spesso poco dopo l'accensione di un condizionatore. Il sensore potrebbe ricevere l'aria fredda dell'unità esterna. RoomMind potrebbe quindi passare ai radiatori o bloccare i condizionatori senza motivo. Sposta il sensore all'ombra e lontano dall'unità esterna. RoomMind non corregge le letture. L'avviso sparisce dopo un numero sufficiente di accensioni normali."
     }
   },
   "entity": {

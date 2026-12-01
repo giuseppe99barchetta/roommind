@@ -122,6 +122,8 @@ export class RsSettings extends LitElement {
   @state() private _reserve = 200;
   @state() private _unavailableBehavior: "boiler" | "allow" = "boiler";
   @state() private _energyPricePerKwh = 0;
+  @state() private _outdoorHysteresis = 0.3;
+  @state() private _minSwitchMinutes = 0;
   @state() private _loaded = false;
   // Load failed: the fields hold defaults, so nothing may be saved (it would reset settings).
   @state() private _loadFailed = false;
@@ -223,6 +225,8 @@ export class RsSettings extends LitElement {
       this._reserve = s.power_budget_reserve_watts ?? 200;
       this._unavailableBehavior = s.power_budget_unavailable_behavior ?? "boiler";
       this._energyPricePerKwh = s.energy_price_per_kwh ?? 0;
+      this._outdoorHysteresis = s.heat_source_outdoor_hysteresis ?? 0.3;
+      this._minSwitchMinutes = s.heat_source_min_switch_minutes ?? 0;
       this._savedPayload = snapshotSettings(this._buildPayload());
     } catch (err) {
       // eslint-disable-next-line no-console
@@ -343,6 +347,8 @@ export class RsSettings extends LitElement {
           .maxPower=${this._maxPower}
           .reserve=${this._reserve}
           .energyPricePerKwh=${this._energyPricePerKwh}
+          .outdoorHysteresis=${this._outdoorHysteresis}
+          .minSwitchMinutes=${this._minSwitchMinutes}
           @setting-changed=${this._onSettingChanged}
         ></rs-settings-heating-system>
       </div>
@@ -815,6 +821,8 @@ export class RsSettings extends LitElement {
       power_budget_reserve_watts: this._reserve,
       power_budget_unavailable_behavior: this._unavailableBehavior,
       energy_price_per_kwh: this._energyPricePerKwh,
+      heat_source_outdoor_hysteresis: this._outdoorHysteresis,
+      heat_source_min_switch_minutes: this._minSwitchMinutes,
       mold_detection_enabled: this._moldDetectionEnabled,
       mold_humidity_threshold: this._moldHumidityThreshold,
       mold_sustained_minutes: this._moldSustainedMinutes,

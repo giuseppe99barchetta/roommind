@@ -168,8 +168,16 @@ def evaluate_heat_sources(
     outdoor_temp: float | None,
     previous_active_sources: str,
     hass: HomeAssistant,
+    *,
+    outdoor_hysteresis: float = HEAT_SOURCE_HYSTERESIS,
+    outdoor_source: str | None = None,
+    keep_source: str | None = None,
 ) -> HeatSourcePlan | None:
     """Evaluate which heating devices to activate.
+
+    ``outdoor_source`` is the source the outdoor band holds on to (default: the previous one).
+    ``keep_source`` ("primary" or "secondary") was chosen too recently to change. Device and
+    outdoor limits, and using both sources for a large gap, never wait for it.
 
     Returns a HeatSourcePlan for MODE_HEATING, or None if orchestration
     should not apply (wrong mode, disabled, or missing data).
@@ -255,12 +263,13 @@ def evaluate_heat_sources(
     # Weather-based preference with hysteresis (None when no outdoor data available)
     prefer_ac: bool | None
     if outdoor_temp is not None:
-        if previous_active_sources == "secondary":
+        band_source = outdoor_source or previous_active_sources
+        if band_source == "secondary":
             # AC was active: keep unless outdoor drops below threshold - hysteresis
-            prefer_ac = outdoor_temp > outdoor_threshold - HEAT_SOURCE_HYSTERESIS
-        elif previous_active_sources == "primary":
+            prefer_ac = outdoor_temp > outdoor_threshold - outdoor_hysteresis
+        elif band_source == "primary":
             # Boiler was active: keep unless outdoor rises above threshold + hysteresis
-            prefer_ac = outdoor_temp > outdoor_threshold + HEAT_SOURCE_HYSTERESIS
+            prefer_ac = outdoor_temp > outdoor_threshold + outdoor_hysteresis
         else:
             prefer_ac = outdoor_temp > outdoor_threshold
     else:
@@ -278,6 +287,11 @@ def evaluate_heat_sources(
     else:
         # No outdoor data: delta-T heuristic (backward compatible)
         active = "primary" if delta_t >= primary_delta + HEAT_SOURCE_HYSTERESIS else "secondary"
+
+    switch_delayed = keep_source in ("primary", "secondary") and active in ("primary", "secondary")
+    switch_delayed = switch_delayed and active != keep_source
+    if switch_delayed and keep_source is not None:
+        active = keep_source
 
     # Edge case: if chosen group has no devices, fall back
     if active == "secondary" and not secondary_devices:
@@ -306,6 +320,8 @@ def evaluate_heat_sources(
     elif active == "secondary":
         outdoor_str = f"{outdoor_temp}°C" if outdoor_temp is not None else "n/a"
         reason_parts.append(f"AC preferred ({delta_t:.1f}°C gap, outdoor {outdoor_str})")
+    if switch_delayed and active == keep_source:
+        reason_parts.append("switch delayed")
 
     for eid, device_type in primary_devices:
         is_active = active in ("primary", "both")

@@ -278,6 +278,7 @@ DEFAULT_HEAT_SOURCE_PRIMARY_DELTA = 1.5  # °C gap to engage primary (boiler/rad
 DEFAULT_HEAT_SOURCE_OUTDOOR_THRESHOLD = 5.0  # °C outdoor: above = prefer AC, below = prefer boiler
 DEFAULT_HEAT_SOURCE_AC_MIN_OUTDOOR = -15.0  # °C hard-disable AC heating below this
 HEAT_SOURCE_HYSTERESIS = 0.3  # °C hysteresis band to prevent oscillation
+DEFAULT_HEAT_SOURCE_MIN_SWITCH_MINUTES = 0  # minimum time between AC and radiators, 0 = none
 HEAT_SOURCE_LARGE_GAP_MULTIPLIER = 2.0  # activate both sources when gap > primary_delta * this
 HEAT_SOURCE_SECONDARY_POWER_SCALE = 0.7  # throttle secondary when both active (prevent overshoot)
 DEFAULT_HEAT_SOURCE_BOILER_OUTDOOR = 2.0
@@ -288,6 +289,10 @@ DEFAULT_HEAT_SOURCE_MIN_DWELL_MINUTES = 10
 # Compressor group defaults
 DEFAULT_COMPRESSOR_MIN_RUN_MINUTES = 15
 DEFAULT_COMPRESSOR_MIN_OFF_MINUTES = 5
+# A person's request is not delayed by the start margin of a compressor group this long
+MANUAL_START_SECONDS = 1800
+# Statistics: a power cut loses at most this much; a restart saves first
+STATISTICS_SAVE_SECONDS = 900
 # Direct valve control (#413): TRVs whose valve opening RoomMind sets through number entities
 VALVE_DWELL_SECONDS = 600  # Minimum time a valve position stays before a small correction moves the motor again
 VALVE_DEADBAND_PCT = 5  # Smaller position changes are not sent
