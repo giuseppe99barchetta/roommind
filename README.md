@@ -25,7 +25,7 @@
 | custom\_components/roommind/humidifier.py                          |       66 |        6 |     91% |74, 79-80, 100, 103-104 |
 | custom\_components/roommind/managers/\_\_init\_\_.py               |        0 |        0 |    100% |           |
 | custom\_components/roommind/managers/air\_quality\_manager.py      |      128 |        0 |    100% |           |
-| custom\_components/roommind/managers/boiler\_manager.py            |      389 |       15 |     96% |261, 285, 287, 297-298, 303, 339, 365-366, 385-387, 400-401, 563 |
+| custom\_components/roommind/managers/boiler\_manager.py            |      402 |       15 |     96% |285, 311, 313, 323-324, 329, 365, 391-392, 411-413, 426-427, 589 |
 | custom\_components/roommind/managers/compressor\_group\_manager.py |      180 |        2 |     99% |  127, 209 |
 | custom\_components/roommind/managers/cover\_manager.py             |      197 |        0 |    100% |           |
 | custom\_components/roommind/managers/cover\_orchestrator.py        |      165 |        1 |     99% |       176 |
@@ -73,7 +73,7 @@
 | custom\_components/roommind/utils/sensor\_utils.py                 |       36 |        2 |     94% |    20, 35 |
 | custom\_components/roommind/utils/temp\_utils.py                   |       67 |        9 |     87% |72-73, 84, 111-112, 118-121 |
 | custom\_components/roommind/websocket\_api.py                      |      475 |       12 |     97% |363, 377, 849-852, 884-885, 1173-1178, 1459-1460 |
-| **TOTAL**                                                          | **13212** |  **578** | **96%** |           |
+| **TOTAL**                                                          | **13225** |  **578** | **96%** |           |
 
 
 ## Setup coverage badge
