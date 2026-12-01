@@ -17,6 +17,12 @@ A valve counts as open only if it is available, not `off`, and:
 - it reports `hvac_action: heating` and its opening degree, if it has one, is at least 10%; or
 - it uses direct valve control and both degrees hold it at least 10% open, even if it reports `idle`.
 
+A valve with smart temperature control (such as the SONOFF TRVZB) counts only while that switch is `off`, even with direct valve control. When it is on, the valve chooses its own opening, so RoomMind cannot tell how far it is open.
+
+- If the switch is on, the sensor shows `smart_control`. If its state is missing or unavailable, or the switch is disabled in Home Assistant, it shows `smart_control_unknown`. Neither counts as open. RoomMind does not turn the switch off.
+- If this leaves too few usable valves, or no usable bypass, the boiler does not start. If it is already running, it stops at the next check.
+- The switch is found by `smart_temperature_control` in its unique ID, translation key or entity ID, on the same device as the valve. With a minimum of 1, it is not checked.
+
 Anything missing or unclear counts as closed. A heat mode or a setpoint alone is never enough. **These checks do not measure water flow.** For example, the SONOFF TRVZB does not report its valve position. Its opening and closing degrees are settings, and it can report `heating` with an opening degree of 0%. The plant still needs its own hydraulic protection.
 
 **If the boiler is switched outside RoomMind:**

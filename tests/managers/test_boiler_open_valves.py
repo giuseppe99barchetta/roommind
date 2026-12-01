@@ -54,7 +54,23 @@ class Plant:
         hass.states.get.side_effect = self.states.get
         hass.services.async_call = AsyncMock(side_effect=self._call)
         self.manager = BoilerManager(hass)
-        self.manager._sibling_entities = MagicMock(return_value=[])
+        self.siblings = {}
+        self.manager._sibling_entities = MagicMock(side_effect=lambda eid, **_: self.siblings.get(eid, []))
+
+    def smart(self, valve, state):
+        """Give the valve's device a smart temperature control switch (None: it has no state)."""
+        switch = f"switch.{valve.split('.')[1]}_smart"
+        self.siblings[valve] = [
+            SimpleNamespace(
+                domain="switch",
+                entity_id=switch,  # renamed: only the unique ID still says what it is
+                unique_id="0x1_switch_smart_temperature_control_zigbee2mqtt",
+                translation_key=None,
+            )
+        ]
+        self.states.pop(switch, None)
+        if state is not None:
+            self.states[switch] = SimpleNamespace(state=state, attributes={})
 
     async def _call(self, domain, service, data, **_):
         self.calls.append((data["entity_id"], data.get("hvac_mode", service)))
@@ -413,3 +429,110 @@ async def test_diagnostics_list_open_valves_and_why_others_do_not_count():
     assert info["boiler_reported_on"] is True
     assert info["bypass_acknowledged"] is True
     assert info["valves_ok"] is True
+
+
+SMART_STATES = [
+    ("on", "smart_control"),
+    ("unavailable", "smart_control_unknown"),
+    ("unknown", "smart_control_unknown"),
+    (None, "smart_control_unknown"),
+]
+
+
+@pytest.mark.parametrize(("smart", "expected"), [("off", "open"), *SMART_STATES])
+@pytest.mark.parametrize("paired", [False, True])
+def test_smart_control_decides_the_opening_so_the_valve_does_not_count(smart, expected, paired):
+    plant = Plant()
+    plant.smart(BEDROOM, smart)
+    if paired:
+        plant.states["number.opening"] = _degree(100)
+        plant.states["number.closing"] = _degree(0)
+        plant.manager._valve_entities = {BEDROOM: ValveEntities("number.opening", "number.closing")}
+    assert plant.manager._valve_state(BEDROOM) == expected
+
+
+@pytest.mark.parametrize(("smart", "expected"), SMART_STATES)
+@pytest.mark.asyncio
+@pytest.mark.parametrize("valve", [BEDROOM, BYPASS])
+async def test_smart_control_turned_on_stops_the_boiler_before_the_minimum_run(valve, smart, expected):
+    plant = Plant()
+    plant.states[LIVING_ROOM] = _valve("off", "idle", 7)
+    plant.smart(valve, "off")
+    await plant.start()
+
+    if valve == BYPASS:
+        plant.states[LIVING_ROOM] = _valve()  # two other open valves do not replace the bypass
+    plant.smart(valve, smart)
+    await plant.tick(160, "bathroom", "bedroom")
+
+    assert (BOILER, "off") in plant.calls
+    assert (BYPASS, "off") not in plant.calls
+    assert plant.manager.state == BoilerState.POSTSTOP
+    assert plant.manager.diagnostics()["valves"][valve] == expected
+
+
+@pytest.mark.parametrize(("smart", "expected"), SMART_STATES)
+@pytest.mark.asyncio
+@pytest.mark.parametrize("valve", [BEDROOM, BYPASS])
+@pytest.mark.parametrize("paired", [False, True])
+async def test_smart_control_prevents_a_start_even_after_the_long_wait(paired, valve, smart, expected):
+    plant = Plant(boiler_max_wait_minutes=60)
+    plant.states[BEDROOM] = _valve("off", "idle", 7)
+    plant.states[BYPASS] = _valve("off", "idle", 7)
+    plant.smart(valve, smart)
+    if paired:  # RoomMind can move the degrees, but not turn smart control off
+        plant.states["number.opening"] = _degree(100)
+        plant.states["number.closing"] = _degree(100)
+        plant.pairs = {BEDROOM: ValveEntities("number.opening", "number.closing")}
+
+    for t in (100, 3700, 4000, 8000):
+        await plant.tick(t, "bathroom", "bedroom")
+        assert (BOILER, "heat") not in plant.calls
+        assert plant.manager.state == BoilerState.OFF  # no repeated starts that end in a fault
+    assert plant.manager.blocked_reason == "not_enough_valves"
+    assert plant.manager.valve_status[valve] == expected
+
+    plant.smart(valve, "off")
+    await plant.tick(8030, "bathroom", "bedroom")
+    assert plant.manager.state == BoilerState.PREOPENING
+
+
+@pytest.mark.asyncio
+async def test_another_open_valve_makes_up_for_one_under_smart_control():
+    plant = Plant()
+    plant.states[LIVING_ROOM] = _valve()
+    await plant.start()
+    plant.smart(BEDROOM, "on")
+    await plant.tick(160, "bathroom", "bedroom")
+    assert plant.manager.state == BoilerState.ON
+    assert plant.manager.open_valves == {BYPASS, LIVING_ROOM}
+
+
+@pytest.mark.asyncio
+async def test_minimum_of_one_does_not_check_smart_control():
+    plant = Plant(boiler_min_open_valves=1)
+    plant.smart(BYPASS, "on")
+    await plant.start()
+    await plant.tick(160, "bathroom", "bedroom")
+    assert plant.manager.state == BoilerState.ON
+
+
+def test_a_disabled_smart_control_switch_is_found_and_counts_as_unknown():
+    """A switch disabled in Home Assistant has no state, but the valve still has the function."""
+    plant = Plant()
+    manager = BoilerManager(plant.manager.hass)
+    switch = SimpleNamespace(
+        domain="switch", entity_id="switch.x", unique_id="0x1_switch_smart_temperature_control", translation_key=None
+    )
+    registry = MagicMock()
+    registry.async_get.return_value = SimpleNamespace(device_id="device")
+
+    def entries(_registry, _device_id, include_disabled_entities=False):
+        return [switch] if include_disabled_entities else []
+
+    er = "homeassistant.helpers.entity_registry."
+    with (
+        patch(er + "async_get", return_value=registry),
+        patch(er + "async_entries_for_device", side_effect=entries),
+    ):
+        assert manager._valve_state(BEDROOM) == "smart_control_unknown"

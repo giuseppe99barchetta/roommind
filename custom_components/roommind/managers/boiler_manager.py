@@ -37,6 +37,8 @@ DEFAULT_BOILER_MAX_WAIT_MINUTES = 120.0
 DEFAULT_BOILER_MIN_OPEN_VALVES = 2
 # ponytail: fixed threshold, make it a setting if a valve needs more travel to let water through
 MIN_OPEN_PERCENT = 10.0
+# Valve states in which the valve itself decides, or may decide, how far it opens
+SMART_CONTROL_STATES = frozenset({"smart_control", "smart_control_unknown"})
 # How long the thermostat may take to show the boiler as on after the command.
 BOILER_REPORT_GRACE_SECONDS = 90.0
 
@@ -169,6 +171,9 @@ class BoilerManager:
         """
         if not self._available(self.hass, entity_id):
             return "unavailable"
+        smart = self._smart_control_state(entity_id)
+        if smart is not None:
+            return smart
         state = self.hass.states.get(entity_id)
         pair = self._valve_entities.get(entity_id)
         if pair is not None:
@@ -202,6 +207,23 @@ class BoilerManager:
             return "no_feedback"
         return "open" if action == "heating" else "not_heating"
 
+    def _smart_control_state(self, entity_id: str) -> str | None:
+        """Why the TRV's own opening control rules it out, None when it is off or the TRV has none.
+
+        With smart temperature control on, the SONOFF TRVZB chooses its opening itself
+        (Zigbee2MQTT: the opening degree is unavailable), so neither the degrees nor
+        hvac_action show how far it is open. A switch without a usable state, even a disabled one, may be on.
+        """
+        for entry in self._sibling_entities(entity_id, include_disabled=True):
+            if entry.domain != "switch" or "smart_temperature_control" not in (
+                f"{entry.unique_id} {entry.translation_key} {entry.entity_id}"
+            ):
+                continue
+            state = self.hass.states.get(entry.entity_id)
+            if state is None or state.state != "off":
+                return "smart_control" if state is not None and state.state == "on" else "smart_control_unknown"
+        return None
+
     def _check_valves(self, settings: dict) -> None:
         bypasses = bypass_entities(settings)
         self.min_open_valves = max(1, int(settings.get("boiler_min_open_valves", DEFAULT_BOILER_MIN_OPEN_VALVES)))
@@ -228,8 +250,10 @@ class BoilerManager:
                 or self.valve_status.get(eid) not in ("opening_limited", "position_unknown", "no_feedback")
             )
         }
-        candidates = self.open_valves | bypasses | usable
-        return len(candidates) >= self.min_open_valves and bool(candidates - bypasses)
+        # RoomMind cannot turn smart control off, so such a valve never counts, bypass or not
+        smart = {eid for eid, status in self.valve_status.items() if status in SMART_CONTROL_STATES}
+        candidates = (self.open_valves | bypasses | usable) - smart
+        return len(candidates) >= self.min_open_valves and bool(candidates & bypasses) and bool(candidates - bypasses)
 
     async def _open_path(self, settings: dict) -> bool:
         """Hold the bypass open, then check it and the number of open valves."""
@@ -250,8 +274,8 @@ class BoilerManager:
             await self._set_bypass(settings, False)
             self.bypass_acknowledged = False
 
-    def _sibling_entities(self, entity_id: str) -> list[Any]:
-        """Enabled registry entries of the same device."""
+    def _sibling_entities(self, entity_id: str, *, include_disabled: bool = False) -> list[Any]:
+        """Registry entries of the same device, the disabled ones only on request."""
         try:
             from homeassistant.helpers import entity_registry as er
 
@@ -259,7 +283,9 @@ class BoilerManager:
             entry = registry.async_get(entity_id)
             if entry is None or not entry.device_id:
                 return []
-            return list(er.async_entries_for_device(registry, entry.device_id))
+            return list(
+                er.async_entries_for_device(registry, entry.device_id, include_disabled_entities=include_disabled)
+            )
         except Exception:
             return []
 
