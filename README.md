@@ -8,7 +8,7 @@
 | custom\_components/roommind/binary\_sensor.py                      |      129 |        1 |     99% |        92 |
 | custom\_components/roommind/climate.py                             |      624 |       81 |     87% |189, 360, 373, 379-383, 409, 411, 448, 455, 466, 488-490, 492-494, 504-506, 520-535, 548, 552, 556, 560, 564, 571, 588, 595, 598, 600, 606, 608, 653-654, 658, 663, 665, 734, 736, 790-791, 793, 823-834, 842, 845, 852, 862, 881, 886, 896-904, 907-912, 915, 921, 924-925, 968, 972-974, 981 |
 | custom\_components/roommind/config\_flow.py                        |       11 |       11 |      0% |      3-23 |
-| custom\_components/roommind/const.py                               |      190 |        0 |    100% |           |
+| custom\_components/roommind/const.py                               |      192 |        0 |    100% |           |
 | custom\_components/roommind/control/\_\_init\_\_.py                |        0 |        0 |    100% |           |
 | custom\_components/roommind/control/adaptive\_fan.py               |       61 |        4 |     93% |67, 71, 89-90 |
 | custom\_components/roommind/control/analytics\_simulator.py        |      208 |        2 |     99% |    53, 85 |
@@ -18,7 +18,7 @@
 | custom\_components/roommind/control/residual\_heat.py              |       41 |        0 |    100% |           |
 | custom\_components/roommind/control/solar.py                       |       81 |        1 |     99% |        72 |
 | custom\_components/roommind/control/thermal\_model.py              |      494 |       14 |     97% |942-957, 1201-1205 |
-| custom\_components/roommind/coordinator.py                         |     2675 |      169 |     94% |204-205, 385, 672-673, 686-687, 943-944, 1001-1002, 1365, 1399, 1410, 1439, 1441, 1444-1454, 1505, 1675, 1680, 1742, 1950-1951, 2026-2029, 2125, 2141-2142, 2584-2586, 2626, 2726, 2749, 2764, 2788, 2796, 2815, 2831, 2837, 2847, 2853-2854, 2867, 2884, 3073, 3431-3432, 3440-3442, 3444, 3446, 3448-3449, 3451, 3524-3526, 3533-3543, 3545, 3584, 3601, 3603, 3617-3618, 3688, 3890, 3938, 3956, 4004, 4110-4111, 4143-4144, 4218, 4266, 4557, 4571-4572, 4598, 4615-4616, 4625, 4757, 4759, 5003, 5010-5013, 5016-5024, 5030-5037, 5043-5046, 5054-5057, 5071-5074, 5130, 5133-5139, 5143-5146, 5295, 5303, 5305, 5307, 5339, 5348, 5374, 5402, 5407, 5409, 5412, 5415, 5460, 5474, 5509, 5511, 5514, 5517, 5532, 5535-5536, 5553, 5663, 5712-5713, 5728-5733, 5750-5751 |
+| custom\_components/roommind/coordinator.py                         |     2716 |      178 |     93% |207-208, 389, 678-679, 692-693, 717-718, 975-976, 1033-1034, 1059-1060, 1400, 1434, 1445, 1474, 1476, 1479-1489, 1540, 1576, 1599-1600, 1613-1614, 1762, 1767, 1829, 2037-2038, 2113-2116, 2212, 2228-2229, 2671-2673, 2713, 2813, 2836, 2851, 2875, 2883, 2902, 2918, 2924, 2934, 2940-2941, 2954, 2971, 3160, 3518-3519, 3527-3529, 3531, 3533, 3535-3536, 3538, 3611-3613, 3620-3630, 3632, 3671, 3688, 3690, 3704-3705, 3775, 3977, 4025, 4043, 4091, 4197-4198, 4230-4231, 4305, 4353, 4644, 4658-4659, 4685, 4702-4703, 4712, 4844, 4846, 5090, 5097-5100, 5103-5111, 5117-5124, 5130-5133, 5141-5144, 5158-5161, 5217, 5220-5226, 5230-5233, 5382, 5390, 5392, 5394, 5426, 5435, 5461, 5489, 5494, 5496, 5499, 5502, 5547, 5561, 5596, 5598, 5601, 5604, 5619, 5622-5623, 5640, 5750, 5799-5800, 5815-5820, 5837-5838 |
 | custom\_components/roommind/device\_hold\_services.py              |       38 |        0 |    100% |           |
 | custom\_components/roommind/diagnostics.py                         |      235 |        3 |     99% |105, 108, 120 |
 | custom\_components/roommind/fan.py                                 |       82 |       13 |     84% |77-78, 92, 109-113, 116-117, 121-122, 125 |
@@ -40,10 +40,11 @@
 | custom\_components/roommind/managers/model\_inputs.py              |       42 |        0 |    100% |           |
 | custom\_components/roommind/managers/mold\_manager.py              |      188 |        2 |     99% |     82-83 |
 | custom\_components/roommind/managers/pending\_shutdowns.py         |       64 |        1 |     98% |        56 |
-| custom\_components/roommind/managers/power\_budget\_manager.py     |      303 |        4 |     99% |335, 363-364, 405 |
+| custom\_components/roommind/managers/power\_budget\_manager.py     |      319 |        4 |     99% |338, 385-386, 433 |
 | custom\_components/roommind/managers/recent\_temps.py              |       66 |        0 |    100% |           |
 | custom\_components/roommind/managers/residual\_heat\_tracker.py    |      209 |        4 |     98% |138, 141, 260, 290 |
 | custom\_components/roommind/managers/room\_climate.py              |       90 |        3 |     97% |119, 121, 134 |
+| custom\_components/roommind/managers/start\_power\_learner.py      |       47 |        1 |     98% |        66 |
 | custom\_components/roommind/managers/valve\_manager.py             |      132 |        1 |     99% |       238 |
 | custom\_components/roommind/managers/weather\_manager.py           |       59 |        0 |    100% |           |
 | custom\_components/roommind/managers/window\_impact\_manager.py    |       17 |        0 |    100% |           |
@@ -76,8 +77,8 @@
 | custom\_components/roommind/utils/schedule\_utils.py               |      155 |        0 |    100% |           |
 | custom\_components/roommind/utils/sensor\_utils.py                 |       36 |        2 |     94% |    20, 35 |
 | custom\_components/roommind/utils/temp\_utils.py                   |       67 |        9 |     87% |72-73, 84, 111-112, 118-121 |
-| custom\_components/roommind/websocket\_api.py                      |      497 |       14 |     97% |381, 395, 870-873, 905-906, 1208-1213, 1366-1367, 1541-1542 |
-| **TOTAL**                                                          | **13897** |  **585** | **96%** |           |
+| custom\_components/roommind/websocket\_api.py                      |      497 |       14 |     97% |382, 396, 871-874, 906-907, 1210-1215, 1368-1369, 1543-1544 |
+| **TOTAL**                                                          | **14003** |  **595** | **96%** |           |
 
 
 ## Setup coverage badge
