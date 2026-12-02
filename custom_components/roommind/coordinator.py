@@ -227,6 +227,7 @@ def _watched_settings(settings: dict, rooms: dict[str, dict]) -> dict[str, Any]:
         "boiler_max_wait_minutes": None,
         "boiler_min_open_valves": None,
         "boiler_min_radiator_watts": 0,
+        "power_wait_radiator_minutes": 0,
     }
     watched: dict[str, Any] = {"version": VERSION}
     watched.update({key: settings.get(key, default) for key, default in defaults.items()})
@@ -1515,6 +1516,12 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             return False
         return self._compressor_manager.keep_modulating(entity_id)
 
+    def _waited_for_power(self, area_id: str, settings: dict) -> bool:
+        """Whether the room's AC has waited for power at least as long as set (0 = never)."""
+        minutes = float(settings.get("power_wait_radiator_minutes", 0) or 0)
+        since = self.rooms.get(area_id, {}).get("power_budget_waiting_since")
+        return minutes > 0 and since is not None and time.time() - since >= minutes * 60
+
     def _room_power_limit(self, area_id: str) -> tuple[float, list[str]] | None:
         """The lowest power limit among the groups of the room's ACs, with that group's members."""
         room = self.hass.data[DOMAIN]["store"].get_room(area_id) or {}
@@ -2418,6 +2425,15 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 if mode == MODE_COOLING or not get_trv_eids(room.get("devices", [])):
                     mode = MODE_IDLE
                     power_fraction = 0.0
+                elif heat_source_plan is not None and self._waited_for_power(area_id, settings):
+                    # Waited long enough: the radiators heat until the AC gets power again
+                    radiators = [c for c in heat_source_plan.commands if c.device_type == "thermostat"]
+                    for command in radiators:
+                        command.active, command.power_fraction, command.reason = True, power_fraction, "power_wait"
+                    if radiators:
+                        heat_source_plan.active_sources = "primary"
+                        heat_source_plan.reason = "power_wait"
+                        self._heat_source_states[area_id] = "primary"
 
         # Compressor group constraints
         all_device_eids = get_all_entity_ids(room.get("devices", []))

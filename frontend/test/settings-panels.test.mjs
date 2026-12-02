@@ -164,6 +164,7 @@ test("the fork's own settings are reachable from their panels and land in the pa
     ["boilerEfficiency", "boiler_efficiency_percent"],
     ["copWarm", "heat_pump_cop_warm"],
     ["copCold", "heat_pump_cop_cold"],
+    ["powerWaitMinutes", "power_wait_radiator_minutes"],
   ]) {
     assert.ok(keys.has(field), `${field} emitted (got ${[...keys].join(",")})`);
     assert.ok(payloadKey in s._buildPayload(), payloadKey);
@@ -308,24 +309,24 @@ test("heating system: number fields keep the backend ranges, keys and fractional
   const view = p.render();
   assert.equal(ownBindings(view, "<ha-textfield", ".value").length, 0, "no raw text fields");
   const at = (name) => ownBindings(view, "<rs-number-field", name);
-  assert.deepEqual(at(".min"), [0, 0, 5, 1, 1, 0, 0, 0, 0, 1, 0.3, 0, 0, 0, 1, 0, 0, 0, 0, 0]);
+  assert.deepEqual(at(".min"), [0, 0, 5, 1, 1, 0, 0, 0, 0, 1, 0.3, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0]);
   assert.deepEqual(
     at(".max"),
     [
-      3600, 3600, 50, 20, 20, 100000, 1440, 120, 120, 240, 5, 240, 100, 100, 50, 110, 10, 10,
+      3600, 3600, 50, 20, 20, 100000, 1440, 120, 120, 240, 5, 240, 240, 100, 100, 50, 110, 10, 10,
       100000, 100000,
     ],
   );
   assert.deepEqual(
     at(".step"),
     [
-      0.1, 0.1, 0.1, 1, 1, 50, 0.1, 0.1, 0.1, 0.1, 0.1, 1, 0.0001, 0.0001, 0.01, 0.1, 0.01, 0.01, 1,
-      1,
+      0.1, 0.1, 0.1, 1, 1, 50, 0.1, 0.1, 0.1, 0.1, 0.1, 1, 1, 0.0001, 0.0001, 0.01, 0.1, 0.01, 0.01,
+      1, 1,
     ],
   );
   const typed = [
-    12.5, 60, 28.5, 2, 3, 2500, 30, 2.5, 3, 5, 1.5, 30, 0.2857, 1.15, 10.69, 92.5, 3.8, 2.4, 3300,
-    200,
+    12.5, 60, 28.5, 2, 3, 2500, 30, 2.5, 3, 5, 1.5, 30, 45, 0.2857, 1.15, 10.69, 92.5, 3.8, 2.4,
+    3300, 200,
   ];
   at("@value-changed").forEach((fn, i) => fn({ detail: { value: typed[i] } }));
   assert.deepEqual(
@@ -343,6 +344,7 @@ test("heating system: number fields keep the backend ranges, keys and fractional
       "faultRetryMinutes",
       "outdoorHysteresis",
       "minSwitchMinutes",
+      "powerWaitMinutes",
       "energyPricePerKwh",
       "gasPricePerM3",
       "gasKwhPerM3",

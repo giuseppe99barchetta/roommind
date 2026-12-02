@@ -92,6 +92,7 @@ def test_room_ranges(field, bad, good):
         ("boiler_efficiency_percent", 111, 90),
         ("heat_pump_cop_warm", 11, 4),
         ("heat_pump_cop_cold", -1, 2.5),
+        ("power_wait_radiator_minutes", 241, 30),
     ],
 )
 def test_settings_ranges(field, bad, good):

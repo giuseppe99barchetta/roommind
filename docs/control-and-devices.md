@@ -197,6 +197,14 @@ In that case RoomMind can decide which source should heat:
 
 It uses temperature gap and outdoor conditions to make that choice.
 
+### Radiators While The AC Waits For Power
+
+**Radiators after waiting for power** (`power_wait_radiator_minutes`, under **Heating system**; 0 turns it off) helps when another appliance, such as a washing machine heating its water, leaves too little power for the AC. Once a room's AC has waited this long for power, its radiators heat until the AC gets power again; then the AC takes over.
+
+- Only rooms with smart source selection. Rooms without it already heat with their radiators while the AC waits, and **Heat pump / Hybrid / Boiler** switches to the boiler at once.
+- The wait starts again whenever the room needs no heat or the AC gets power.
+- The boiler's own rules still decide: requests needed to start, minimum open valves and maximum wait. A short wait costs little warmth, while a boiler start for one radiator costs more, so choose 30 minutes or more.
+
 ### More Stable Source Changes
 
 Two settings in **Settings > Heating system** can stop a room from switching back and forth between AC and radiators. By default, nothing changes. They apply to every room with smart source selection, but not to **Heat pump / Hybrid / Boiler**, which has its own rules.

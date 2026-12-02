@@ -1791,5 +1791,8 @@
   "statistics.setting.boiler_min_radiator_watts": "Minimum radiator power (W)",
   "compressor.max_power": "Most power of the outdoor unit",
   "compressor.max_power_hint": "Used by the power budget, 0 = unknown. Units on one outdoor unit draw at most this together, so an AC reserves no more than what the group has left. Take the data sheet's input power and add a margin; the house meter is still checked.",
-  "statistics.setting.max_power_watts": "Most power of the outdoor unit (W)"
+  "statistics.setting.max_power_watts": "Most power of the outdoor unit (W)",
+  "settings.source_switch.power_wait": "Radiators after waiting for power",
+  "settings.source_switch.power_wait_hint": "0 = off. When a room's AC has waited this long for power (for example while the washing machine heats), its radiators heat until the AC gets power again. Only rooms with smart source selection; the boiler's own rules (requests, open valves, waiting) still decide.",
+  "statistics.setting.power_wait_radiator_minutes": "Radiators after waiting for power (min)"
 }

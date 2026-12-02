@@ -1791,5 +1791,8 @@
   "statistics.setting.boiler_min_radiator_watts": "Potenza minima dei radiatori (W)",
   "compressor.max_power": "Potenza massima dell'unità esterna",
   "compressor.max_power_hint": "Serve al limite di potenza, 0 = sconosciuta. I condizionatori sulla stessa unità esterna insieme assorbono al massimo questo valore, quindi ognuno prenota solo quanto resta al gruppo. Usa la potenza assorbita della scheda tecnica con un margine; il contatore di casa viene comunque controllato.",
-  "statistics.setting.max_power_watts": "Potenza massima dell'unità esterna (W)"
+  "statistics.setting.max_power_watts": "Potenza massima dell'unità esterna (W)",
+  "settings.source_switch.power_wait": "Termosifoni dopo un'attesa di potenza",
+  "settings.source_switch.power_wait_hint": "0 = disattivato. Se il condizionatore di una stanza aspetta potenza per questo tempo (per esempio mentre la lavatrice scalda), scaldano i termosifoni finché il condizionatore non ha di nuovo potenza. Solo nelle stanze con selezione intelligente della fonte; decidono sempre le regole della caldaia (richieste, valvole aperte, attesa).",
+  "statistics.setting.power_wait_radiator_minutes": "Termosifoni dopo attesa di potenza (min)"
 }

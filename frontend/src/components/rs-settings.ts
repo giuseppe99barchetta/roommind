@@ -131,6 +131,7 @@ export class RsSettings extends LitElement {
   @state() private _copCold = 0;
   @state() private _outdoorHysteresis = 0.3;
   @state() private _minSwitchMinutes = 0;
+  @state() private _powerWaitMinutes = 0;
   @state() private _loaded = false;
   // Load failed: the fields hold defaults, so nothing may be saved (it would reset settings).
   @state() private _loadFailed = false;
@@ -240,6 +241,7 @@ export class RsSettings extends LitElement {
       this._copCold = s.heat_pump_cop_cold ?? 0;
       this._outdoorHysteresis = s.heat_source_outdoor_hysteresis ?? 0.3;
       this._minSwitchMinutes = s.heat_source_min_switch_minutes ?? 0;
+      this._powerWaitMinutes = s.power_wait_radiator_minutes ?? 0;
       this._savedPayload = snapshotSettings(this._buildPayload());
     } catch (err) {
       // eslint-disable-next-line no-console
@@ -368,6 +370,7 @@ export class RsSettings extends LitElement {
           .copCold=${this._copCold}
           .outdoorHysteresis=${this._outdoorHysteresis}
           .minSwitchMinutes=${this._minSwitchMinutes}
+          .powerWaitMinutes=${this._powerWaitMinutes}
           @setting-changed=${this._onSettingChanged}
         ></rs-settings-heating-system>
       </div>
@@ -859,6 +862,7 @@ export class RsSettings extends LitElement {
       heat_pump_cop_cold: this._copCold,
       heat_source_outdoor_hysteresis: this._outdoorHysteresis,
       heat_source_min_switch_minutes: this._minSwitchMinutes,
+      power_wait_radiator_minutes: this._powerWaitMinutes,
       mold_detection_enabled: this._moldDetectionEnabled,
       mold_humidity_threshold: this._moldHumidityThreshold,
       mold_sustained_minutes: this._moldSustainedMinutes,

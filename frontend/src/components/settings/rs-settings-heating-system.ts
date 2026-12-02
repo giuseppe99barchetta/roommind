@@ -54,6 +54,7 @@ export class RsSettingsHeatingSystem extends LitElement {
   @property({ type: Number }) public copCold = 0;
   @property({ type: Number }) public outdoorHysteresis = 0.3;
   @property({ type: Number }) public minSwitchMinutes = 0;
+  @property({ type: Number }) public powerWaitMinutes = 0;
   @state() private _powerModeState: PowerSensorModeState = {
     value: "available",
     hasLocalChange: false,
@@ -316,6 +317,15 @@ export class RsSettingsHeatingSystem extends LitElement {
           240,
           1,
           { suffix: "min", hint: localize("settings.source_switch.minutes_hint", l) },
+        )}
+        ${number(
+          "powerWaitMinutes",
+          this.powerWaitMinutes,
+          localize("settings.source_switch.power_wait", l),
+          0,
+          240,
+          1,
+          { suffix: "min", hint: localize("settings.source_switch.power_wait_hint", l) },
         )}
       </div>
       <div class="section">

@@ -1791,5 +1791,8 @@
   "statistics.setting.boiler_min_radiator_watts": "Puissance minimale des radiateurs (W)",
   "compressor.max_power": "Puissance maximale de l'unité extérieure",
   "compressor.max_power_hint": "Sert au budget de puissance, 0 = inconnue. Les unités sur une même unité extérieure consomment ensemble au plus cette valeur, donc chaque climatiseur ne réserve que ce qui reste au groupe. Prenez la puissance absorbée de la fiche technique avec une marge ; le compteur de la maison reste contrôlé.",
-  "statistics.setting.max_power_watts": "Puissance maximale de l'unité extérieure (W)"
+  "statistics.setting.max_power_watts": "Puissance maximale de l'unité extérieure (W)",
+  "settings.source_switch.power_wait": "Radiateurs après une attente de puissance",
+  "settings.source_switch.power_wait_hint": "0 = désactivé. Si le climatiseur d'une pièce attend de la puissance aussi longtemps (par exemple pendant que le lave-linge chauffe), les radiateurs chauffent jusqu'à ce qu'il en ait de nouveau. Uniquement dans les pièces avec sélection intelligente de la source ; les règles de la chaudière (demandes, vannes ouvertes, attente) décident toujours.",
+  "statistics.setting.power_wait_radiator_minutes": "Radiateurs après attente de puissance (min)"
 }

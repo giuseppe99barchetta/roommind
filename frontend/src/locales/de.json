@@ -1791,5 +1791,8 @@
   "statistics.setting.boiler_min_radiator_watts": "Mindestleistung der Heizkörper (W)",
   "compressor.max_power": "Höchstleistung des Außengeräts",
   "compressor.max_power_hint": "Für das Leistungsbudget, 0 = unbekannt. Geräte an einem Außengerät ziehen zusammen höchstens so viel, daher reserviert ein Klimagerät nur, was der Gruppe noch bleibt. Nimm die Leistungsaufnahme aus dem Datenblatt mit Reserve; der Hauszähler wird weiter geprüft.",
-  "statistics.setting.max_power_watts": "Höchstleistung des Außengeräts (W)"
+  "statistics.setting.max_power_watts": "Höchstleistung des Außengeräts (W)",
+  "settings.source_switch.power_wait": "Heizkörper nach Warten auf Leistung",
+  "settings.source_switch.power_wait_hint": "0 = aus. Wartet das Klimagerät eines Raums so lange auf Leistung (etwa während die Waschmaschine heizt), heizen die Heizkörper, bis es wieder Leistung bekommt. Nur in Räumen mit intelligenter Quellenwahl; über den Kessel entscheiden weiter seine Regeln (Anforderungen, offene Ventile, Wartezeit).",
+  "statistics.setting.power_wait_radiator_minutes": "Heizkörper nach Warten auf Leistung (min)"
 }

@@ -436,6 +436,7 @@ export interface GlobalSettings {
   heat_pump_cop_cold?: number;
   heat_source_outdoor_hysteresis?: number;
   heat_source_min_switch_minutes?: number;
+  power_wait_radiator_minutes?: number;
   boost_applied_at?: Record<string, number>;
 }
 
