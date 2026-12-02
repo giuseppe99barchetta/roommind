@@ -1788,5 +1788,8 @@
   "statistics.cost_no_outdoor": "No comparison for the current outdoor temperature: it is unknown or below -7 °C.",
   "statistics.cost_note": "This is an estimate from your values, not a measurement. It never changes the heat source, and the boiler's safety checks always apply.",
   "statistics.setting.modulate_minutes": "Run on near the target (min)",
-  "statistics.setting.boiler_min_radiator_watts": "Minimum radiator power (W)"
+  "statistics.setting.boiler_min_radiator_watts": "Minimum radiator power (W)",
+  "compressor.max_power": "Most power of the outdoor unit",
+  "compressor.max_power_hint": "Used by the power budget, 0 = unknown. Units on one outdoor unit draw at most this together, so an AC reserves no more than what the group has left. Take the data sheet's input power and add a margin; the house meter is still checked.",
+  "statistics.setting.max_power_watts": "Most power of the outdoor unit (W)"
 }

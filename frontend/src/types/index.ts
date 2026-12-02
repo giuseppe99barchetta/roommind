@@ -256,6 +256,8 @@ export interface CompressorGroup {
   start_margin?: number;
   /** Minutes the last AC may run on gently near its target; missing or 0 = off. */
   modulate_minutes?: number;
+  /** Most the outdoor unit draws with all members on (W); missing or 0 = unknown. */
+  max_power_watts?: number;
   master_entity: string;
   conflict_resolution: ConflictResolution;
   action_script: string;

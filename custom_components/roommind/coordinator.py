@@ -236,6 +236,7 @@ def _watched_settings(settings: dict, rooms: dict[str, dict]) -> dict[str, Any]:
             ("min_off_minutes", DEFAULT_COMPRESSOR_MIN_OFF_MINUTES),
             ("start_margin", BANGBANG_HEAT_HYSTERESIS),
             ("modulate_minutes", 0),
+            ("max_power_watts", 0),
         ):
             watched[f"group:{group['id']}|{key}"] = group.get(key, default)
     for area_id, room in rooms.items():
@@ -697,7 +698,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._power_budget_manager.begin_cycle(
             self.hass,
             settings,
-            **read_loads(self.hass, self._energy_manager, rooms),
+            **read_loads(self.hass, self._energy_manager, rooms, cap=self._group_power_cap),
             one_at_a_time=self.starts_one_at_a_time(),
         )
 
@@ -1514,6 +1515,41 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             return False
         return self._compressor_manager.keep_modulating(entity_id)
 
+    def _room_power_limit(self, area_id: str) -> tuple[float, list[str]] | None:
+        """The lowest power limit among the groups of the room's ACs, with that group's members."""
+        room = self.hass.data[DOMAIN]["store"].get_room(area_id) or {}
+        limits = [
+            limit
+            for eid in get_ac_eids(room.get("devices", []))
+            if (limit := self._compressor_manager.power_limit(eid)) is not None
+        ]
+        return min(limits, key=lambda limit: limit[0]) if limits else None
+
+    def _group_power_cap(self, area_id: str) -> float | None:
+        """The most the room's ACs can draw: their outdoor unit's limit, None when unknown."""
+        limit = self._room_power_limit(area_id)
+        return limit[0] if limit is not None else None
+
+    def _ac_budget_w(self, area_id: str, mode: str, nominal_w: float) -> float:
+        """Power to reserve for the room's ACs: their estimate, but no more than their outdoor unit has left.
+
+        Units that share an outdoor unit draw at most its power together, so the rest of the
+        group takes away what it reserved or draws now (the larger of both, per room).
+        """
+        watts = self._energy_manager.budget_power_w(area_id, mode, nominal_w)
+        limit = self._room_power_limit(area_id)
+        if limit is None or watts <= 0:
+            return watts
+        cap, members = limit
+        used = 0.0
+        for other_id, other in self.hass.data[DOMAIN]["store"].get_rooms().items():
+            if other_id == area_id or not set(members) & set(get_ac_eids(other.get("devices", []))):
+                continue
+            drawn = sum(w for eid, w in self._energy_manager.read_power_breakdown(other)[2].items() if eid in members)
+            used += max(self._power_budget_manager.committed(other_id), drawn)
+        # A full group still admits a member: joining adds about nothing. Zero would read as "unknown".
+        return max(1.0, min(watts, cap - used))
+
     def _update_manual_priority(self, area_id: str, room: dict, state: dict | None) -> None:
         """After processing, keep a request in front only while the room needs it.
 
@@ -2199,9 +2235,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     )
                     if not self._power_budget_manager.request_heat_pump(
                         area_id,
-                        self._energy_manager.budget_power_w(
-                            area_id, "heating", float(room.get("heat_pump_power_watts", 0) or 0)
-                        ),
+                        self._ac_budget_w(area_id, "heating", float(room.get("heat_pump_power_watts", 0) or 0)),
                         running,
                     ):
                         heat_pump_denied = True
@@ -2239,9 +2273,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                         native_budget_checked = True
                         within_dwell = self._power_budget_manager.request_heat_pump(
                             area_id,
-                            self._energy_manager.budget_power_w(
-                                area_id, "heating", float(room.get("heat_pump_power_watts", 0) or 0)
-                            ),
+                            self._ac_budget_w(area_id, "heating", float(room.get("heat_pump_power_watts", 0) or 0)),
                             any(
                                 (state := self.hass.states.get(eid)) is not None
                                 and state.state in ("heat", "cool", "dry")
@@ -2373,7 +2405,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             )
             if not self._power_budget_manager.request_heat_pump(
                 area_id,
-                self._energy_manager.budget_power_w(
+                self._ac_budget_w(
                     area_id,
                     "heating" if mode == MODE_HEATING else "cooling",
                     nominal_w,
@@ -2680,9 +2712,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     # Without a device to start (all held) nothing is reserved
                     budget_ok = bool(dry_acs or not held_acs) and self._power_budget_manager.request_heat_pump(
                         area_id,
-                        self._energy_manager.budget_power_w(
-                            area_id, "dry", float(room.get("heat_pump_power_watts", 0) or 0)
-                        ),
+                        self._ac_budget_w(area_id, "dry", float(room.get("heat_pump_power_watts", 0) or 0)),
                         already_running,
                     )
                     if budget_ok:
@@ -2754,9 +2784,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                         if mold_restore_mode == "dry" and restore_candidates:
                             budget_ok = self._power_budget_manager.request_heat_pump(
                                 area_id,
-                                self._energy_manager.budget_power_w(
-                                    area_id, "dry", float(room.get("heat_pump_power_watts", 0) or 0)
-                                ),
+                                self._ac_budget_w(area_id, "dry", float(room.get("heat_pump_power_watts", 0) or 0)),
                                 restore_already_running,
                             )
                         if budget_ok:
@@ -2787,9 +2815,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                             continue
                         if not self._power_budget_manager.request_heat_pump(
                             area_id,
-                            self._energy_manager.budget_power_w(
-                                area_id, "dry", float(room.get("heat_pump_power_watts", 0) or 0)
-                            ),
+                            self._ac_budget_w(area_id, "dry", float(room.get("heat_pump_power_watts", 0) or 0)),
                             ac_state.state not in ("off", "unknown", "unavailable", "fan_only"),
                         ):
                             continue
@@ -4050,7 +4076,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             """Reserve the power of a compressor that the next setpoint may restart."""
             area_id = room["area_id"]
             nominal_w = float(room.get("heat_pump_power_watts", 0) or 0)
-            watts = self._energy_manager.budget_power_w(area_id, "heating", nominal_w)
+            watts = self._ac_budget_w(area_id, "heating", nominal_w)
             granted = self._power_budget_manager.request_heat_pump(area_id, watts, True, restart=True)
             if granted:
                 self._power_budget_manager.start(area_id)

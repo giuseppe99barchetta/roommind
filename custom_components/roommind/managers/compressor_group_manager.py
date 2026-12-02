@@ -37,6 +37,8 @@ class CompressorGroupConfig:
     start_margin: float = BANGBANG_HEAT_HYSTERESIS
     # How long the last AC may run on gently once its room is warm enough (0 = off)
     modulate_seconds: float = 0.0
+    # Most the outdoor unit draws with all its members on (W, 0 = unknown)
+    max_power_w: float = 0.0
 
 
 @dataclass
@@ -81,6 +83,7 @@ class CompressorGroupManager:
                 enforce_uniform_mode=g.get("enforce_uniform_mode", False),
                 start_margin=float(g.get("start_margin", BANGBANG_HEAT_HYSTERESIS)),
                 modulate_seconds=float(g.get("modulate_minutes", 0)) * 60,
+                max_power_w=float(g.get("max_power_watts", 0) or 0),
             )
             for eid in g.get("members", []):
                 new_entity_map[eid] = gid
@@ -123,6 +126,13 @@ class CompressorGroupManager:
         if group is None or group.start_margin <= BANGBANG_HEAT_HYSTERESIS:
             return None
         return group.start_margin
+
+    def power_limit(self, entity_id: str) -> tuple[float, list[str]] | None:
+        """The power limit of the entity's group and its members, None without one."""
+        group = self._groups.get(self._entity_to_group.get(entity_id, ""))
+        if group is None or group.max_power_w <= 0:
+            return None
+        return group.max_power_w, group.members
 
     def group_members(self, entity_id: str) -> tuple[list[str], set[str]]:
         """All members of the entity's group, and those tracked as active."""

@@ -485,3 +485,10 @@ test("running on near the target is off for older groups and can be set", () => 
     .flatMap((e) => e.value);
   assert.ok(changes.some((group) => group.modulate_minutes === 7));
 });
+
+test("the outdoor unit's power is set per group and off for older groups", () => {
+  const groups = touchEveryPanel()
+    .filter((e) => e.key === "compressorGroups")
+    .flatMap((e) => e.value);
+  assert.ok(groups.some((group) => group.max_power_watts === 7));
+});

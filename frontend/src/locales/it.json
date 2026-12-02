@@ -1788,5 +1788,8 @@
   "statistics.cost_no_outdoor": "Nessun confronto per la temperatura esterna attuale: è sconosciuta o sotto -7 °C.",
   "statistics.cost_note": "È una stima basata sui tuoi valori, non una misura. Non cambia mai la fonte di calore e i controlli di sicurezza della caldaia valgono sempre.",
   "statistics.setting.modulate_minutes": "Continua vicino all'obiettivo (min)",
-  "statistics.setting.boiler_min_radiator_watts": "Potenza minima dei radiatori (W)"
+  "statistics.setting.boiler_min_radiator_watts": "Potenza minima dei radiatori (W)",
+  "compressor.max_power": "Potenza massima dell'unità esterna",
+  "compressor.max_power_hint": "Serve al limite di potenza, 0 = sconosciuta. I condizionatori sulla stessa unità esterna insieme assorbono al massimo questo valore, quindi ognuno prenota solo quanto resta al gruppo. Usa la potenza assorbita della scheda tecnica con un margine; il contatore di casa viene comunque controllato.",
+  "statistics.setting.max_power_watts": "Potenza massima dell'unità esterna (W)"
 }

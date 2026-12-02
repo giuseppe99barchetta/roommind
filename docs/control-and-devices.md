@@ -387,6 +387,16 @@ The change must come from a Home Assistant user or through Home Assistant's Home
 - Reservations, including drops, are not saved. After a restart, devices that are already on are not counted as new starts, even if they have just started.
 - If the stored setting `power_budget_unavailable_behavior` is `allow`, starts are not limited while the meter has no valid reading. The default, `boiler`, refuses them.
 
+### Outdoor Unit Limit
+
+ACs on one outdoor unit share its compressor, so together they draw about as much as the outdoor unit can, not the sum of their own estimates. Set **Most power of the outdoor unit** (`max_power_watts`, under **Advanced** in each compressor group; 0 turns it off) to let the power budget use this:
+
+- An AC never reserves more than this limit.
+- While other members of the group run, or have a start reserved, an AC reserves only what is left: the limit minus, for each other room, the larger of its reservation and its measured power.
+- When the group is already at its limit, another member may still start: it adds about nothing.
+
+Take the input power from the data sheet and add a margin, because an outdoor unit can draw more than its rated input at full speed, in the cold or while its heaters run. The house meter is still checked for every start. A room with ACs in several groups uses the group with the lowest limit.
+
 ## Suspending An AC (Load Shedding)
 
 `roommind.suspend_device` keeps one AC off until it is resumed or the suspension expires. It does not change the room's mode, targets, schedule or overrides. Other devices in the room keep working.

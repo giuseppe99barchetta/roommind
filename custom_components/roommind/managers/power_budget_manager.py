@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from time import monotonic
@@ -37,8 +37,16 @@ _DEHUMIDIFIER = "dehumidifier:"
 Measurements = Mapping[str, list[tuple[float, datetime]]]
 
 
-def read_loads(hass: HomeAssistant, energy: EnergyManager, rooms: dict[str, dict]) -> dict[str, Any]:
-    """Describe the loads RoomMind manages, as keyword arguments for the budget."""
+def read_loads(
+    hass: HomeAssistant,
+    energy: EnergyManager,
+    rooms: dict[str, dict],
+    cap: Callable[[str], float | None] | None = None,
+) -> dict[str, Any]:
+    """Describe the loads RoomMind manages, as keyword arguments for the budget.
+
+    *cap*: the most a room's ACs can draw (their outdoor unit's limit), None when unknown.
+    """
     running: dict[str, float] = {}
     unknown: set[str] = set()
     measured: dict[str, list[tuple[float, datetime]]] = {}
@@ -54,6 +62,9 @@ def read_loads(hass: HomeAssistant, energy: EnergyManager, rooms: dict[str, dict
             # A mode that cannot be classified (such as heat_cool or auto) counts as heating
             mode = mode if mode in ("heating", "cooling", "dry") else "heating"
             running[area_id] = energy.budget_power_w(area_id, mode, float(room.get("heat_pump_power_watts", 0) or 0))
+            limit = cap(area_id) if cap is not None else None
+            if limit is not None:
+                running[area_id] = min(running[area_id], limit)
             power = energy.read_power_breakdown(room)[2]
             for device in room.get("devices", []):
                 sensor = hass.states.get(device.get("power_sensor_entity_id") or "")
@@ -415,6 +426,11 @@ class PowerBudgetManager:
         if watts is not None:
             now = monotonic()
             self._starts[load] = _Start(watts, self._available, utcnow(), now, now)
+
+    def committed(self, load: str) -> float:
+        """Power granted to the load in this cycle or still reserved for its start (W)."""
+        start = self._starts.get(load)
+        return max(self._grants.get(load, 0.0), start.reserved if start is not None else 0.0)
 
     def denial(self, load: str) -> str | None:
         """Why the load's last request in this cycle was refused."""

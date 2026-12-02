@@ -1788,5 +1788,8 @@
   "statistics.cost_no_outdoor": "Kein Vergleich für die aktuelle Außentemperatur: Sie ist unbekannt oder unter -7 °C.",
   "statistics.cost_note": "Eine Schätzung aus deinen Werten, keine Messung. Sie ändert die Wärmequelle nie, und die Sicherheitsprüfungen des Kessels gelten immer.",
   "statistics.setting.modulate_minutes": "Nahe der Zieltemperatur weiterlaufen (min)",
-  "statistics.setting.boiler_min_radiator_watts": "Mindestleistung der Heizkörper (W)"
+  "statistics.setting.boiler_min_radiator_watts": "Mindestleistung der Heizkörper (W)",
+  "compressor.max_power": "Höchstleistung des Außengeräts",
+  "compressor.max_power_hint": "Für das Leistungsbudget, 0 = unbekannt. Geräte an einem Außengerät ziehen zusammen höchstens so viel, daher reserviert ein Klimagerät nur, was der Gruppe noch bleibt. Nimm die Leistungsaufnahme aus dem Datenblatt mit Reserve; der Hauszähler wird weiter geprüft.",
+  "statistics.setting.max_power_watts": "Höchstleistung des Außengeräts (W)"
 }

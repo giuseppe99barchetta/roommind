@@ -348,6 +348,13 @@ def test_radiator_power_and_modulation_are_limited():
     assert _settings(compressor_groups=[group])["compressor_groups"][0]["modulate_minutes"] == 0
     with pytest.raises(vol.Invalid):
         _settings(compressor_groups=[{**group, "modulate_minutes": 121}])
+    assert _settings(compressor_groups=[group])["compressor_groups"][0]["max_power_watts"] == 0
+    assert (
+        _settings(compressor_groups=[{**group, "max_power_watts": 2000}])["compressor_groups"][0]["max_power_watts"]
+        == 2000
+    )
+    with pytest.raises(vol.Invalid):
+        _settings(compressor_groups=[{**group, "max_power_watts": -1}])
 
 
 async def test_the_new_room_settings_are_stored_and_have_defaults(ws_hass, store):
