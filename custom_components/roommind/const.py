@@ -221,7 +221,10 @@ RESIDUAL_HEAT_CUTOFF = 0.02  # below this q_residual is treated as zero
 HEAD_OFFSET_SETTLE_S = 240  # Running time before readings count: the offset builds up with the airflow after a start
 HEAD_OFFSET_ALPHA = 0.05  # EMA weight per reading (one per 30 s cycle: ~10 min of running to follow a change)
 HEAD_OFFSET_MIN_SAMPLES = 10  # Readings before the offset is applied to setpoints
-HEAD_OFFSET_MAX_K = 4.0  # Larger differences are a misplaced or broken sensor, not a bias to correct
+# Larger differences are a misplaced or broken sensor, not a bias to correct. A wall unit under the
+# ceiling reads 5-8 K above the room while heating; at 4 K those readings were dropped, which held
+# the learned offset near 3.5 K and stopped the unit with the room still too cold.
+HEAD_OFFSET_MAX_K = 10.0
 HEAD_OFFSET_GRID_K = 0.5  # Applied offsets are multiples of this; below a quarter of a degree nothing changes
 HEAD_OFFSET_HYSTERESIS_K = 0.375  # The applied offset moves only once the learned one is this far from it
 # Without hvac_action the compressor counts as running above this draw (Hisense: 0-22 W stopped,

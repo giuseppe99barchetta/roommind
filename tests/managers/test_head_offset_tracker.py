@@ -95,10 +95,26 @@ def test_non_finite_readings_and_stored_values_are_ignored():
 
 
 def test_implausible_offset_is_ignored():
-    """Four kelvin and more is a misplaced or broken sensor, not a bias to correct."""
+    """More than ten kelvin is a misplaced or broken sensor, not a bias to correct."""
     tracker = HeadOffsetTracker()
-    feed(tracker, "heat", 27.0, 21.0)
+    feed(tracker, "heat", 31.5, 21.0)
     assert tracker.get_state() == {}
+
+
+@pytest.mark.parametrize(("device", "expected"), [(23.0, 5.5), (25.0, 7.5), (27.5, 10.0)])
+def test_a_wall_unit_reading_far_warmer_while_heating_is_learned(device, expected):
+    """A unit under the ceiling read 5 to 8 K above the room while heating. Those readings were
+    dropped, so the learned offset stayed near 3.5 K and the unit stopped with the room too cold."""
+    tracker = HeadOffsetTracker()
+    feed(tracker, "heat", device, 17.5)
+    assert tracker.offset(AC, "heat") == pytest.approx(expected)
+
+
+def test_dropping_large_readings_no_longer_holds_the_offset_down():
+    tracker = HeadOffsetTracker()
+    tracker.load_state({AC: {"heat": [3.5, 14]}})
+    feed(tracker, "heat", 24.5, 17.5, n=120)
+    assert tracker.offset(AC, "heat") == pytest.approx(7.0, abs=0.1)
 
 
 def test_follows_a_changing_offset():
@@ -116,7 +132,7 @@ def test_state_round_trips_and_skips_malformed_entries():
     restored.load_state(
         {
             **tracker.get_state(),
-            "climate.broken": {"heat": "x", "cool": [9.0, 50], "vent": [1.0, 50]},
+            "climate.broken": {"heat": "x", "cool": [10.5, 50], "vent": [1.0, 50]},
             "climate.junk": 3,
         }
     )
