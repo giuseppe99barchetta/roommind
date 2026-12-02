@@ -55,6 +55,7 @@ export class RsSettingsHeatingSystem extends LitElement {
   @property({ type: Number }) public outdoorHysteresis = 0.3;
   @property({ type: Number }) public minSwitchMinutes = 0;
   @property({ type: Number }) public powerWaitMinutes = 0;
+  @property({ type: Boolean }) public overloadShedding = true;
   @state() private _powerModeState: PowerSensorModeState = {
     value: "available",
     hasLocalChange: false,
@@ -399,6 +400,16 @@ export class RsSettingsHeatingSystem extends LitElement {
           .checked=${this.budgetEnabled}
           @toggle-changed=${(e: CustomEvent<boolean>) => fire("budgetEnabled", e.detail)}
         ></rs-list-row>
+        ${this.budgetEnabled
+          ? html`<rs-list-row
+              switch
+              wrap
+              .heading=${localize("settings.power_budget.overload", l)}
+              .secondary=${localize("settings.power_budget.overload_hint", l)}
+              .checked=${this.overloadShedding}
+              @toggle-changed=${(e: CustomEvent<boolean>) => fire("overloadShedding", e.detail)}
+            ></rs-list-row>`
+          : nothing}
         ${this.budgetEnabled
           ? html`<ha-entity-picker
                 .hass=${this.hass}

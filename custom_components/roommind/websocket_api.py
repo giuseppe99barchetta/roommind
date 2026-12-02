@@ -333,6 +333,7 @@ _SETTINGS_SAVE_FIELDS = (
     "heat_source_outdoor_hysteresis",
     "heat_source_min_switch_minutes",
     "power_wait_radiator_minutes",
+    "power_overload_shedding",
 )
 
 
@@ -1147,6 +1148,7 @@ SETTINGS_SAVE_SCHEMA = {
     vol.Optional("heat_source_outdoor_hysteresis"): vol.All(_FLOAT, vol.Range(min=HEAT_SOURCE_HYSTERESIS, max=5)),
     vol.Optional("heat_source_min_switch_minutes"): vol.All(_FLOAT, vol.Range(min=0, max=240)),
     vol.Optional("power_wait_radiator_minutes"): vol.All(_FLOAT, vol.Range(min=0, max=240)),
+    vol.Optional("power_overload_shedding"): bool,
     vol.Optional("boiler_entity"): str,
     vol.Optional("boiler_control_type"): vol.In(["climate", "switch"]),
     vol.Optional("boiler_startup_delay_seconds"): vol.All(_FLOAT, vol.Range(min=0, max=3600)),

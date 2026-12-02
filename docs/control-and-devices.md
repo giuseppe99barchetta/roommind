@@ -397,13 +397,25 @@ The change must come from a Home Assistant user or through Home Assistant's Home
 
 ### Outdoor Unit Limit
 
-ACs on one outdoor unit share its compressor, so together they draw about as much as the outdoor unit can, not the sum of their own estimates. Set **Most power of the outdoor unit** (`max_power_watts`, under **Advanced** in each compressor group; 0 turns it off) to let the power budget use this:
+**Most power of the outdoor unit** (`max_power_watts`, under **Advanced** in each compressor group; 0 turns it off) caps the reservation of each AC in the group. It only lowers a single AC's reservation; the reservations of several ACs still add up.
 
-- An AC never reserves more than this limit.
-- While other members of the group run, or have a start reserved, an AC reserves only what is left: the limit minus, for each other room, the larger of its reservation and its measured power.
-- When the group is already at its limit, another member may still start: it adds about nothing.
+Version 1.23.0 also assumed that units on one outdoor unit draw no more together than this limit, and let a second unit start with almost nothing reserved. That was wrong: in one home three units drew about 3.5 kW together and the supply tripped. Since 1.25.0 the limit no longer does that. Leave it at 0 unless an AC's learned estimate is clearly too high.
 
-Take the input power from the data sheet and add a margin, because an outdoor unit can draw more than its rated input at full speed, in the cold or while its heaters run. The house meter is still checked for every start. A room with ACs in several groups uses the group with the lowest limit.
+### Power Measured On The House Meter
+
+An AC's own power reading can be far off. When an AC starts while no other AC runs or starts, RoomMind measures how much the house meter rises in the next 5 minutes. After 3 such starts, a room's heating reservation is at least the higher of these rises plus 10 %; the outdoor unit limit never lowers it. The room shows the source as "measured on the meter". The last 10 starts per room are kept.
+
+Another appliance switched on during those 5 minutes makes a rise too high, which only makes the reservation safer.
+
+### Overload Protection
+
+**Switch off an AC on overload** (`power_overload_shedding`, under the power budget; on by default) acts when the meter shows the house above the limit in two new readings in a row, at least 30 seconds apart:
+
+- The AC that started last is switched off for 5 minutes, also within its minimum run. You get a notice.
+- The next AC is switched off only after two more readings above the limit.
+- Stale or missing readings switch nothing off.
+
+It cannot catch a peak shorter than the meter's update interval, about a minute for many meters. Overload is detected only with a power sensor in **consumption** mode: an **available** reading below zero counts as invalid.
 
 ## Suspending An AC (Load Shedding)
 

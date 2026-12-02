@@ -72,31 +72,30 @@ def test_a_smaller_estimate_is_kept(hass, mock_config_entry):
     assert coordinator._ac_budget_w("study", "heating", 0) == 900.0
 
 
-def test_a_running_member_leaves_only_the_rest(hass, mock_config_entry):
-    coordinator, _ = _home(hass, mock_config_entry, watts={"living": 1100})
-    assert coordinator._ac_budget_w("study", "heating", 0) == 900.0
-
-
-def test_a_start_that_the_meter_does_not_show_yet_counts(hass, mock_config_entry):
-    coordinator, budget = _home(hass, mock_config_entry, watts={"living": 0})
+def test_other_members_never_lower_a_reservation(hass, mock_config_entry):
+    """Three units drew about 3.5 kW together, not the limit: each one reserves its own power."""
+    coordinator, budget = _home(hass, mock_config_entry, watts={"living": 1100})
+    assert coordinator._ac_budget_w("study", "heating", 0) == 2000.0
     assert budget.request_heat_pump("living", coordinator._ac_budget_w("living", "heating", 0), False)
     budget.start("living")
-    assert coordinator._ac_budget_w("study", "heating", 0) == 1.0  # the group is at its limit
+    assert coordinator._ac_budget_w("study", "heating", 0) == 2000.0
 
 
-def test_the_larger_of_reservation_and_reading_counts(hass, mock_config_entry):
-    coordinator, budget = _home(hass, mock_config_entry, watts={"living": 1500}, estimate=1200.0)
-    assert budget.request_heat_pump("living", 1200.0, False)
-    budget.start("living")
-    assert coordinator._ac_budget_w("study", "heating", 0) == 500.0
+def test_reservations_add_up_after_a_restart(hass, mock_config_entry):
+    """The blackout: all three were admitted in one cycle with 2000 + 1 + 1 W reserved."""
+    coordinator, budget = _home(hass, mock_config_entry)
+    budget._available = 2480.0
+    granted = [
+        budget.request_heat_pump(area, coordinator._ac_budget_w(area, "heating", 0), False)
+        for area in ("living", "study")
+    ]
+    assert granted == [True, False]
 
 
-def test_a_full_group_lets_another_member_join(hass, mock_config_entry):
-    """The second unit adds about nothing once the outdoor unit runs at its limit."""
-    coordinator, budget = _home(hass, mock_config_entry, watts={"living": 2100})
-    watts = coordinator._ac_budget_w("study", "heating", 0)
-    assert watts == 1.0
-    assert budget.request_heat_pump("study", watts, False)
+def test_the_meter_learned_power_is_never_cut_by_the_limit(hass, mock_config_entry):
+    coordinator, _ = _home(hass, mock_config_entry, estimate=900.0)
+    coordinator._start_power.load_state({"study": [1900.0, 2100.0, 2000.0]})
+    assert coordinator._ac_budget_w("study", "heating", 0) == pytest.approx(2100.0 * 1.1)
 
 
 def test_running_loads_are_capped_as_well(hass, mock_config_entry):
@@ -104,5 +103,5 @@ def test_running_loads_are_capped_as_well(hass, mock_config_entry):
     sensors = hass.states.get.side_effect
     units = {LIVING: SimpleNamespace(state="heat", attributes={}), STUDY: SimpleNamespace(state="off", attributes={})}
     hass.states.get.side_effect = lambda eid: units.get(eid) or sensors(eid)
-    loads = read_loads(hass, coordinator._energy_manager, ROOMS, cap=coordinator._group_power_cap)
+    loads = read_loads(hass, coordinator._energy_manager, ROOMS, budget_w=coordinator._ac_budget_w)
     assert loads["running_loads"] == {"living": 2000.0}

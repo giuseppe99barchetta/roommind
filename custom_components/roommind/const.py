@@ -282,6 +282,11 @@ DEFAULT_HEAT_SOURCE_OUTDOOR_THRESHOLD = 5.0  # °C outdoor: above = prefer AC, b
 # Gross energy of a standard cubic metre of natural gas; the bill shows the real value
 DEFAULT_GAS_KWH_PER_M3 = 10.69
 
+# An AC switched off for an overload stays off this long (s)
+OVERLOAD_HOLD_SECONDS = 300
+# Margin on the rise the house meter showed when an AC started on its own
+START_POWER_MARGIN = 1.1
+
 # Cold room alert, per room (°C, 0 = off) and how long the room must be cold or without a reading
 DEFAULT_COLD_ALERT_TEMPERATURE = 15.0
 DEFAULT_COLD_ALERT_MINUTES = 30

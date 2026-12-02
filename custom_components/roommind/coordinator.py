@@ -78,8 +78,10 @@ from .const import (
     OUTDOOR_GATE_RESCUE_DELTA,
     OUTDOOR_UNAVAILABLE_NOTIFICATION_ID,
     OUTDOOR_UNAVAILABLE_NOTIFY_CYCLES,
+    OVERLOAD_HOLD_SECONDS,
     SCHEDULE_STATE_ON,
     SENSOR_STALE_REPAIR_DELAY,
+    START_POWER_MARGIN,
     STATISTICS_SAVE_SECONDS,
     TARGET_REASON_AWAY,
     TARGET_REASON_OVERRIDE,
@@ -147,6 +149,7 @@ from .managers.room_climate import (
     fan_mode_from_physical,
     fan_mode_to_physical,
 )
+from .managers.start_power_learner import StartPowerLearner
 from .managers.valve_manager import ValveManager
 from .managers.weather_manager import WeatherManager
 from .managers.window_impact_manager import WindowImpactManager
@@ -228,6 +231,7 @@ def _watched_settings(settings: dict, rooms: dict[str, dict]) -> dict[str, Any]:
         "boiler_min_open_valves": None,
         "boiler_min_radiator_watts": 0,
         "power_wait_radiator_minutes": 0,
+        "power_overload_shedding": True,
     }
     watched: dict[str, Any] = {"version": VERSION}
     watched.update({key: settings.get(key, default) for key, default in defaults.items()})
@@ -479,6 +483,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._afterglow_reading = AfterglowReading()
         # Learns each AC's own-sensor offset from the room sensor (#461); applied only with the setting
         self._head_offsets = HeadOffsetTracker()
+        self._start_power = StartPowerLearner()
         # External holds (load shedding); the stop progress per device is memory only
         self._device_holds = DeviceHoldManager()
         self._hold_stops: dict[str, _HoldStop] = {}
@@ -612,6 +617,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 settings.get("dehumidifier_owned", [])
             )
             self._head_offsets.load_state(settings.get("ac_head_offsets", {}))
+            self._start_power.load_state(settings.get("ac_start_power", {}))
             self._device_holds.load(settings.get("device_holds"), time.time())
             for held_eid in self._device_holds.held_devices():
                 self._compressor_manager.assume_just_stopped(held_eid)
@@ -699,9 +705,17 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._power_budget_manager.begin_cycle(
             self.hass,
             settings,
-            **read_loads(self.hass, self._energy_manager, rooms, cap=self._group_power_cap),
+            **read_loads(self.hass, self._energy_manager, rooms, budget_w=self._ac_budget_w),
             one_at_a_time=self.starts_one_at_a_time(),
         )
+        # Before any room may start an AC: the meter says too much is running already
+        meter_load = self._power_budget_manager.house_load
+        if self._power_budget_manager.reading_is_new:
+            self._start_power.reading(meter_load, time.monotonic())
+        try:
+            await self._async_shed_overload(rooms, settings)
+        except Exception:
+            _LOGGER.exception("Switching off an AC for the overload failed")
 
         room_states: dict[str, dict] = {}
 
@@ -775,6 +789,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 self._model_inputs.unusable(area_id)
                 continue
             room_began = time.monotonic()
+            was_on = {
+                eid for eid in get_ac_eids(room.get("devices", [])) if is_compressor_active(self.hass.states.get(eid))
+            }
             processed: dict | None = None
             try:
                 processed = room_state = await self._async_process_room(
@@ -802,8 +819,17 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 # A cycle without training: this interval's model inputs are not replayable
                 self._model_inputs.unusable(area_id)
             finally:
-                if any(activated_since(eid, room_began) for eid in get_ac_eids(room.get("devices", []))):
+                activated = {eid for eid in get_ac_eids(room.get("devices", [])) if activated_since(eid, room_began)}
+                if activated:
                     self._power_budget_manager.start(area_id)
+                if started := activated - was_on:
+                    others = {e for r in rooms.values() for e in get_ac_eids(r.get("devices", []))} - started
+                    self._start_power.started(
+                        area_id,
+                        meter_load,
+                        time.monotonic(),
+                        alone=not any(is_compressor_active(self.hass.states.get(e)) for e in others),
+                    )
                 self._update_manual_priority(area_id, room, processed)
 
         self._humidity_sensor_snapshot = {}
@@ -845,6 +871,12 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             if not _room_has_power_sensor(room):
                 continue
             room_state.update(self._energy_manager.update_room(area_id, room, room_state, self.outdoor_temp_effective))
+            measured = self._start_power.estimate(area_id)
+            heating = room_state.get("power_budget_estimates", {}).get("heating")
+            if measured is not None and heating is not None and measured * START_POWER_MARGIN > heating["watts"]:
+                # The meter's rise at the room's starts decides the reservation (_ac_budget_w)
+                samples = len(self._start_power.get_state().get(area_id, []))
+                heating.update(watts=round(measured * START_POWER_MARGIN, 1), source="meter", samples=samples)
             price = max(0.0, float(settings.get("energy_price_per_kwh", 0) or 0))
             room_state["energy_cost_today_eur"] = (
                 round(room_state["ac_energy_today_kwh"] * price, 2)
@@ -1023,6 +1055,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         if self._head_offsets.dirty and self._thermal_save_count == 0:
             await store.async_save_settings({"ac_head_offsets": self._head_offsets.get_state()})
             self._head_offsets.dirty = False
+        if self._start_power.dirty:
+            await store.async_save_settings({"ac_start_power": self._start_power.get_state()})
+            self._start_power.dirty = False
 
         # Persist valve actuation timestamps (piggyback on thermal save cycle)
         if self._valve_manager.actuation_dirty and self._thermal_save_count == 0:
@@ -1516,6 +1551,68 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             return False
         return self._compressor_manager.keep_modulating(entity_id)
 
+    async def _async_shed_overload(self, rooms: dict[str, dict], settings: dict) -> None:
+        """Above the supply limit for two readings in a row: switch off the AC that started last.
+
+        The budget only admits starts, and the meter or a device can show a start late, so the
+        house can still end up above the limit. One AC per confirmed overload, then new readings
+        are needed. It is held off for a few minutes even within its minimum run: a tripped
+        meter switches off everything.
+        """
+        budget = self._power_budget_manager
+        if (
+            not settings.get("power_budget_enabled", False)
+            or not settings.get("power_overload_shedding", True)
+            or not budget.overload_confirmed()
+        ):
+            return
+        running = [
+            eid
+            for room in rooms.values()
+            for eid in get_ac_eids(room.get("devices", []))
+            if not is_held(eid) and is_compressor_active(self.hass.states.get(eid))
+        ]
+        if not running:
+            return
+        newest = max(running, key=lambda eid: self.hass.states.get(eid).last_changed.timestamp())
+        budget.note_shed()
+        _LOGGER.warning("House above its power limit (%s W): switching off %s", budget.house_load, newest)
+        self._device_holds.suspend(
+            newest,
+            "roommind",
+            "overload",
+            min_duration=OVERLOAD_HOLD_SECONDS,
+            expires_in=OVERLOAD_HOLD_SECONDS,
+            urgent=True,
+            allow_fallback=False,
+            heat_source=self._heat_source_states.get(self._ac_area(newest) or ""),
+            now=time.time(),
+        )
+        self._hold_stops[newest] = _HoldStop()
+        await self._async_save_holds()
+        await self._async_stop_held(newest, urgent=True)
+        state = self.hass.states.get(newest)
+        name = (state.attributes.get("friendly_name") if state is not None else None) or newest
+        italian = str(self.hass.config.language or "").startswith("it")
+        load = round(budget.house_load or 0)
+        if italian:
+            title = "RoomMind: sovraccarico elettrico"
+            message = f"La casa assorbiva {load} W, oltre il limite. Ho spento {name} per qualche minuto."
+        else:
+            title = "RoomMind: power overload"
+            message = f"The house drew {load} W, above its limit. {name} is switched off for a few minutes."
+        try:
+            await async_send_mold_notification(
+                self.hass,
+                "power",
+                settings.get("mold_notification_targets", []),
+                message=message,
+                title=title,
+                tag_suffix="overload",
+            )
+        except Exception:
+            _LOGGER.warning("Sending the overload notice failed", exc_info=True)
+
     def _waited_for_power(self, area_id: str, settings: dict) -> bool:
         """Whether the room's AC has waited for power at least as long as set (0 = never)."""
         minutes = float(settings.get("power_wait_radiator_minutes", 0) or 0)
@@ -1532,30 +1629,20 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         ]
         return min(limits, key=lambda limit: limit[0]) if limits else None
 
-    def _group_power_cap(self, area_id: str) -> float | None:
-        """The most the room's ACs can draw: their outdoor unit's limit, None when unknown."""
-        limit = self._room_power_limit(area_id)
-        return limit[0] if limit is not None else None
-
     def _ac_budget_w(self, area_id: str, mode: str, nominal_w: float) -> float:
-        """Power to reserve for the room's ACs: their estimate, but no more than their outdoor unit has left.
+        """Power to reserve for the room's ACs: their estimate, at most their outdoor unit's limit.
 
-        Units that share an outdoor unit draw at most its power together, so the rest of the
-        group takes away what it reserved or draws now (the larger of both, per room).
+        Reservations add up. One blackout came from assuming that units on one outdoor unit
+        draw no more together than the limit: three of them drew about 3.5 kW. The rise the
+        house meter showed at the room's own starts (heating) is a floor no limit lowers.
         """
         watts = self._energy_manager.budget_power_w(area_id, mode, nominal_w)
         limit = self._room_power_limit(area_id)
-        if limit is None or watts <= 0:
-            return watts
-        cap, members = limit
-        used = 0.0
-        for other_id, other in self.hass.data[DOMAIN]["store"].get_rooms().items():
-            if other_id == area_id or not set(members) & set(get_ac_eids(other.get("devices", []))):
-                continue
-            drawn = sum(w for eid, w in self._energy_manager.read_power_breakdown(other)[2].items() if eid in members)
-            used += max(self._power_budget_manager.committed(other_id), drawn)
-        # A full group still admits a member: joining adds about nothing. Zero would read as "unknown".
-        return max(1.0, min(watts, cap - used))
+        if limit is not None and watts > 0:
+            watts = min(watts, limit[0])
+        measured = self._start_power.estimate(area_id) if mode == "heating" else None
+        # What the house meter showed at its starts is never cut: the AC's own reading can be far too low
+        return max(watts, measured * START_POWER_MARGIN) if measured is not None else watts
 
     def _update_manual_priority(self, area_id: str, room: dict, state: dict | None) -> None:
         """After processing, keep a request in front only while the room needs it.

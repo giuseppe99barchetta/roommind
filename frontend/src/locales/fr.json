@@ -1794,5 +1794,9 @@
   "statistics.setting.max_power_watts": "Puissance maximale de l'unité extérieure (W)",
   "settings.source_switch.power_wait": "Radiateurs après une attente de puissance",
   "settings.source_switch.power_wait_hint": "0 = désactivé. Si le climatiseur d'une pièce attend de la puissance aussi longtemps (par exemple pendant que le lave-linge chauffe), les radiateurs chauffent jusqu'à ce qu'il en ait de nouveau. Uniquement dans les pièces avec sélection intelligente de la source ; les règles de la chaudière (demandes, vannes ouvertes, attente) décident toujours.",
-  "statistics.setting.power_wait_radiator_minutes": "Radiateurs après attente de puissance (min)"
+  "statistics.setting.power_wait_radiator_minutes": "Radiateurs après attente de puissance (min)",
+  "settings.power_budget.overload": "Éteindre un climatiseur en cas de surcharge",
+  "settings.power_budget.overload_hint": "Si le compteur indique la maison au-dessus de la limite sur deux mesures de suite, le dernier climatiseur démarré est éteint 5 minutes, même pendant sa durée minimale. Vous recevez une notification. Un climatiseur par surcharge confirmée.",
+  "heat_source.budget_meter": "mesuré au compteur",
+  "statistics.setting.power_overload_shedding": "Éteindre un climatiseur en cas de surcharge"
 }

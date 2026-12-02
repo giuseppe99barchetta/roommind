@@ -31,6 +31,9 @@ _DROP_WATTS = 400.0
 _DROP_WINDOW_SECONDS = 180.0
 _DROP_RESERVATION_SECONDS = 600.0
 _PRIORITY_SECONDS = 1800.0
+# Overload: new meter readings in a row above the limit, at least this far apart in total
+_OVERLOAD_READINGS = 2
+_OVERLOAD_SECONDS = 30.0
 _DEHUMIDIFIER = "dehumidifier:"
 
 # Device power readings of a load: watts and when the value last changed
@@ -41,11 +44,11 @@ def read_loads(
     hass: HomeAssistant,
     energy: EnergyManager,
     rooms: dict[str, dict],
-    cap: Callable[[str], float | None] | None = None,
+    budget_w: Callable[[str, str, float], float] | None = None,
 ) -> dict[str, Any]:
     """Describe the loads RoomMind manages, as keyword arguments for the budget.
 
-    *cap*: the most a room's ACs can draw (their outdoor unit's limit), None when unknown.
+    *budget_w(area_id, mode, nominal_w)*: what a room's ACs reserve, by default their estimate.
     """
     running: dict[str, float] = {}
     unknown: set[str] = set()
@@ -61,10 +64,8 @@ def read_loads(
             mode = energy._physical_mode(hass, room, "idle")
             # A mode that cannot be classified (such as heat_cool or auto) counts as heating
             mode = mode if mode in ("heating", "cooling", "dry") else "heating"
-            running[area_id] = energy.budget_power_w(area_id, mode, float(room.get("heat_pump_power_watts", 0) or 0))
-            limit = cap(area_id) if cap is not None else None
-            if limit is not None:
-                running[area_id] = min(running[area_id], limit)
+            nominal_w = float(room.get("heat_pump_power_watts", 0) or 0)
+            running[area_id] = (budget_w or energy.budget_power_w)(area_id, mode, nominal_w)
             power = energy.read_power_breakdown(room)[2]
             for device in room.get("devices", []):
                 sensor = hass.states.get(device.get("power_sensor_entity_id") or "")
@@ -164,6 +165,8 @@ class PowerBudgetManager:
         self._denied: dict[str, str] = {}
         self._already_running: set[str] = set()
         self._reading_is_new = False
+        self._house_load: float | None = None  # Whole house (W), from the last valid reading
+        self._over: list[float] = []  # Times of the new readings in a row above the limit
         self._one_at_a_time = False
         self._enabled = False
         self._conservative = True
@@ -338,8 +341,26 @@ class PowerBudgetManager:
         drawn = sum(watts for watts, changed in measured.get(load, []) if start.at < changed < self._meter_changed)
         start.shown = max(start.shown, min(start.watts, drawn, start.headroom - self._available))
 
+    @property
+    def reading_is_new(self) -> bool:
+        return self._reading_is_new
+
+    @property
+    def house_load(self) -> float | None:
+        """What the whole house draws (W) by the last valid reading, None without one."""
+        return self._house_load
+
+    def overload_confirmed(self) -> bool:
+        """Whether new readings in a row have been above the limit for long enough to act."""
+        return len(self._over) >= _OVERLOAD_READINGS and self._over[-1] - self._over[0] >= _OVERLOAD_SECONDS
+
+    def note_shed(self) -> None:
+        """A load was switched off: the next one needs new readings above the limit again."""
+        self._over.clear()
+
     def _read_meter(self, hass: HomeAssistant, settings: dict) -> None:
         self._headroom = None
+        self._house_load = None
         self._reading_is_new = False
         self._sensor_age_seconds = None
         self._sensor_healthy = True
@@ -356,6 +377,7 @@ class PowerBudgetManager:
                 if age > _MAX_POWER_READING_AGE_SECONDS or age < -60:
                     self._available = None
                     self._sensor_healthy = False
+                    self._over.clear()
                     return
         raw = read_sensor_value(hass, sensor, "global", "available power")
         try:
@@ -367,12 +389,14 @@ class PowerBudgetManager:
         if value is None or not math.isfinite(value) or value < 0:
             self._available = None
             self._sensor_healthy = False
+            self._over.clear()
             return
         max_power = float(settings.get("power_budget_max_watts", 0) or 0)
         reserve = float(settings.get("power_budget_reserve_watts", 0) or 0)
         mode = settings.get("power_sensor_mode")
         self._headroom = (max_power - value if mode == "consumption" else value) - reserve
         self._available = max(0.0, self._headroom)
+        self._house_load = value if mode == "consumption" else max_power - value
 
         config = (sensor, mode, max_power, reserve)
         if config != self._meter_config:
@@ -383,6 +407,10 @@ class PowerBudgetManager:
             self._meter_value = value
             self._meter_changed = changed if isinstance(changed, datetime) else None
             self._reading_is_new = True
+            if max_power > 0 and self._house_load > max_power:
+                self._over.append(monotonic())
+            else:
+                self._over.clear()
 
     def request_heat_pump(self, load: str, watts: float, already_running: bool, *, restart: bool = False) -> bool:
         """Grant a requested start, without charging it twice.
@@ -426,11 +454,6 @@ class PowerBudgetManager:
         if watts is not None:
             now = monotonic()
             self._starts[load] = _Start(watts, self._available, utcnow(), now, now)
-
-    def committed(self, load: str) -> float:
-        """Power granted to the load in this cycle or still reserved for its start (W)."""
-        start = self._starts.get(load)
-        return max(self._grants.get(load, 0.0), start.reserved if start is not None else 0.0)
 
     def denial(self, load: str) -> str | None:
         """Why the load's last request in this cycle was refused."""

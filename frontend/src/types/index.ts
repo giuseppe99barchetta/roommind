@@ -85,7 +85,7 @@ export interface RoomLiveData {
     "heating" | "cooling" | "dry",
     {
       watts: number;
-      source: "learned" | "fallback" | "unknown";
+      source: "learned" | "fallback" | "meter" | "unknown";
       samples: number;
     }
   >;
@@ -437,6 +437,8 @@ export interface GlobalSettings {
   heat_source_outdoor_hysteresis?: number;
   heat_source_min_switch_minutes?: number;
   power_wait_radiator_minutes?: number;
+  /** Switch off the newest AC when the meter stays above the limit; missing = on. */
+  power_overload_shedding?: boolean;
   boost_applied_at?: Record<string, number>;
 }
 

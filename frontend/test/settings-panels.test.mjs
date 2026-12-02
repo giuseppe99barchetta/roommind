@@ -165,6 +165,7 @@ test("the fork's own settings are reachable from their panels and land in the pa
     ["copWarm", "heat_pump_cop_warm"],
     ["copCold", "heat_pump_cop_cold"],
     ["powerWaitMinutes", "power_wait_radiator_minutes"],
+    ["overloadShedding", "power_overload_shedding"],
   ]) {
     assert.ok(keys.has(field), `${field} emitted (got ${[...keys].join(",")})`);
     assert.ok(payloadKey in s._buildPayload(), payloadKey);

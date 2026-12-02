@@ -132,6 +132,7 @@ export class RsSettings extends LitElement {
   @state() private _outdoorHysteresis = 0.3;
   @state() private _minSwitchMinutes = 0;
   @state() private _powerWaitMinutes = 0;
+  @state() private _overloadShedding = true;
   @state() private _loaded = false;
   // Load failed: the fields hold defaults, so nothing may be saved (it would reset settings).
   @state() private _loadFailed = false;
@@ -242,6 +243,7 @@ export class RsSettings extends LitElement {
       this._outdoorHysteresis = s.heat_source_outdoor_hysteresis ?? 0.3;
       this._minSwitchMinutes = s.heat_source_min_switch_minutes ?? 0;
       this._powerWaitMinutes = s.power_wait_radiator_minutes ?? 0;
+      this._overloadShedding = s.power_overload_shedding ?? true;
       this._savedPayload = snapshotSettings(this._buildPayload());
     } catch (err) {
       // eslint-disable-next-line no-console
@@ -371,6 +373,7 @@ export class RsSettings extends LitElement {
           .outdoorHysteresis=${this._outdoorHysteresis}
           .minSwitchMinutes=${this._minSwitchMinutes}
           .powerWaitMinutes=${this._powerWaitMinutes}
+          .overloadShedding=${this._overloadShedding}
           @setting-changed=${this._onSettingChanged}
         ></rs-settings-heating-system>
       </div>
@@ -863,6 +866,7 @@ export class RsSettings extends LitElement {
       heat_source_outdoor_hysteresis: this._outdoorHysteresis,
       heat_source_min_switch_minutes: this._minSwitchMinutes,
       power_wait_radiator_minutes: this._powerWaitMinutes,
+      power_overload_shedding: this._overloadShedding,
       mold_detection_enabled: this._moldDetectionEnabled,
       mold_humidity_threshold: this._moldHumidityThreshold,
       mold_sustained_minutes: this._moldSustainedMinutes,

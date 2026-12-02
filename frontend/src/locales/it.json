@@ -1794,5 +1794,9 @@
   "statistics.setting.max_power_watts": "Potenza massima dell'unità esterna (W)",
   "settings.source_switch.power_wait": "Termosifoni dopo un'attesa di potenza",
   "settings.source_switch.power_wait_hint": "0 = disattivato. Se il condizionatore di una stanza aspetta potenza per questo tempo (per esempio mentre la lavatrice scalda), scaldano i termosifoni finché il condizionatore non ha di nuovo potenza. Solo nelle stanze con selezione intelligente della fonte; decidono sempre le regole della caldaia (richieste, valvole aperte, attesa).",
-  "statistics.setting.power_wait_radiator_minutes": "Termosifoni dopo attesa di potenza (min)"
+  "statistics.setting.power_wait_radiator_minutes": "Termosifoni dopo attesa di potenza (min)",
+  "settings.power_budget.overload": "Spegni un condizionatore in caso di sovraccarico",
+  "settings.power_budget.overload_hint": "Se il contatore segna la casa oltre il limite in due letture di fila, il condizionatore acceso per ultimo viene spento per 5 minuti, anche durante il tempo minimo di funzionamento. Ricevi una notifica. Un condizionatore per ogni sovraccarico confermato.",
+  "heat_source.budget_meter": "misurato dal contatore",
+  "statistics.setting.power_overload_shedding": "Spegni un condizionatore in caso di sovraccarico"
 }

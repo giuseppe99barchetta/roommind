@@ -1794,5 +1794,9 @@
   "statistics.setting.max_power_watts": "Most power of the outdoor unit (W)",
   "settings.source_switch.power_wait": "Radiators after waiting for power",
   "settings.source_switch.power_wait_hint": "0 = off. When a room's AC has waited this long for power (for example while the washing machine heats), its radiators heat until the AC gets power again. Only rooms with smart source selection; the boiler's own rules (requests, open valves, waiting) still decide.",
-  "statistics.setting.power_wait_radiator_minutes": "Radiators after waiting for power (min)"
+  "statistics.setting.power_wait_radiator_minutes": "Radiators after waiting for power (min)",
+  "settings.power_budget.overload": "Switch off an AC on overload",
+  "settings.power_budget.overload_hint": "When the meter shows the house above the limit in two readings in a row, the AC that started last is switched off for 5 minutes, also within its minimum run. You get a notice. One AC per confirmed overload.",
+  "heat_source.budget_meter": "measured on the meter",
+  "statistics.setting.power_overload_shedding": "Switch off an AC on overload"
 }
