@@ -36,6 +36,7 @@
 - **Outdoor Areas** - Mark rooms as outdoor (e.g. balcony) to disable climate control while keeping monitoring.
 - **Analytics Dashboard** - Temperature charts with heating power, solar irradiance, and model predictions over 24h to 90 days.
 - **Heating Statistics** - How often and how long the heating runs, its energy use, comfort and waiting times, compared with the period before, and an estimate of what heat costs from gas and from the ACs.
+- **Heat Source By Hand** - Choose radiators, air conditioners or both for the whole house or one room, for a time or until changed; the boiler's safety rules still apply.
 - **Cold Room Alert** - A notification when a room stays cold or has no usable temperature, whatever the heating is doing. It only informs.
 - **Mobile Ready** - Responsive layout with HA-native toolbar for the companion app.
 - **Multilingual** - English, German, and French, auto-detected from your HA language setting.

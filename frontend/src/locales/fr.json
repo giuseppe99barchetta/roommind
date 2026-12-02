@@ -1798,5 +1798,21 @@
   "settings.power_budget.overload": "Éteindre un climatiseur en cas de surcharge",
   "settings.power_budget.overload_hint": "Si le compteur indique la maison au-dessus de la limite sur deux mesures de suite, le dernier climatiseur démarré est éteint 5 minutes, même pendant sa durée minimale. Vous recevez une notification. Un climatiseur par surcharge confirmée.",
   "heat_source.budget_meter": "mesuré au compteur",
-  "statistics.setting.power_overload_shedding": "Éteindre un climatiseur en cas de surcharge"
+  "statistics.setting.power_overload_shedding": "Éteindre un climatiseur en cas de surcharge",
+  "heat_choice.label": "Source de chaleur",
+  "heat_choice.house": "Comme la maison",
+  "heat_choice.auto": "Automatique",
+  "heat_choice.radiators": "Radiateurs",
+  "heat_choice.ac": "Climatiseurs",
+  "heat_choice.both": "Les deux",
+  "heat_choice.duration": "Pendant",
+  "heat_choice.hours": "{n} h",
+  "heat_choice.until_changed": "jusqu'à modification",
+  "heat_choice.until": "Jusqu'à {time}.",
+  "heat_choice.hint": "Radiateurs : les pièces avec radiateur chauffent uniquement avec lui ; celles avec seulement un climatiseur le gardent. Climatiseurs : la chaudière ne démarre pas. La chaudière garde ses règles (demandes et deux vannes ouvertes) et la limite de puissance s'applique toujours.",
+  "heat_choice.room_title": "Source de chaleur",
+  "heat_choice.house_title": "Source de chaleur pour toute la maison",
+  "heat_choice.default_minutes": "Durée par défaut d'un choix",
+  "heat_choice.default_minutes_hint": "Utilisée par les entités et l'action sans durée. 0 = jusqu'à modification.",
+  "statistics.setting.heat_source_choice": "Source de chaleur de la maison"
 }

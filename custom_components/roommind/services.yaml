@@ -49,3 +49,25 @@ resume_device:
       example: load_shedding
       selector:
         text:
+
+set_heat_source:
+  fields:
+    mode:
+      required: true
+      example: radiators
+      selector:
+        select:
+          options:
+            - auto
+            - radiators
+            - ac
+            - both
+            - house
+    area_id:
+      example: living_room
+      selector:
+        area:
+    duration:
+      example: "02:00:00"
+      selector:
+        duration:

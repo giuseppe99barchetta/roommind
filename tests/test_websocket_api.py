@@ -113,6 +113,7 @@ async def test_list_rooms_empty(ws_hass, store, connection):
             "outdoor_temp": None,
             "outdoor_humidity": None,
             "vacation_active": False,
+            "heat_source_choice_minutes": 120,
             "vacation_temp": None,
             "vacation_until": None,
             "hidden_rooms": [],
@@ -2041,7 +2042,7 @@ def test_register_websocket_commands(hass):
 
     with patch("custom_components.roommind.websocket_api.websocket_api.async_register_command") as mock_reg:
         async_register_websocket_commands(hass)
-    assert mock_reg.call_count == 17
+    assert mock_reg.call_count == 18
 
 
 # ---------------------------------------------------------------------------

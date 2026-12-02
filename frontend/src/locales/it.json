@@ -1798,5 +1798,21 @@
   "settings.power_budget.overload": "Spegni un condizionatore in caso di sovraccarico",
   "settings.power_budget.overload_hint": "Se il contatore segna la casa oltre il limite in due letture di fila, il condizionatore acceso per ultimo viene spento per 5 minuti, anche durante il tempo minimo di funzionamento. Ricevi una notifica. Un condizionatore per ogni sovraccarico confermato.",
   "heat_source.budget_meter": "misurato dal contatore",
-  "statistics.setting.power_overload_shedding": "Spegni un condizionatore in caso di sovraccarico"
+  "statistics.setting.power_overload_shedding": "Spegni un condizionatore in caso di sovraccarico",
+  "heat_choice.label": "Fonte di calore",
+  "heat_choice.house": "Come la casa",
+  "heat_choice.auto": "Automatica",
+  "heat_choice.radiators": "Termosifoni",
+  "heat_choice.ac": "Condizionatori",
+  "heat_choice.both": "Entrambi",
+  "heat_choice.duration": "Per",
+  "heat_choice.hours": "{n} h",
+  "heat_choice.until_changed": "finché non la cambio",
+  "heat_choice.until": "Fino alle {time}.",
+  "heat_choice.hint": "Termosifoni: le stanze con termosifone si scaldano solo con quelli; quelle con solo il condizionatore continuano a usarlo. Condizionatori: la caldaia non parte. La caldaia segue sempre le sue regole (richieste e due valvole aperte) e il limite di potenza vale sempre.",
+  "heat_choice.room_title": "Fonte di calore",
+  "heat_choice.house_title": "Fonte di calore per tutta la casa",
+  "heat_choice.default_minutes": "Durata predefinita di una scelta",
+  "heat_choice.default_minutes_hint": "Usata dalle entità e dal servizio senza durata. 0 = finché non la cambi.",
+  "statistics.setting.heat_source_choice": "Fonte di calore della casa"
 }

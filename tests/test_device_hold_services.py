@@ -48,7 +48,11 @@ async def test_the_integration_registers_the_services(hass):
     with patch("custom_components.roommind.async_register_websocket_commands"):
         assert await async_setup(hass, {})
     registered = {call.args[:2] for call in hass.services.async_register.call_args_list}
-    assert registered == {("roommind", "suspend_device"), ("roommind", "resume_device")}
+    assert registered == {
+        ("roommind", "suspend_device"),
+        ("roommind", "resume_device"),
+        ("roommind", "set_heat_source"),
+    }
 
 
 def test_both_services_can_return_a_response(services):

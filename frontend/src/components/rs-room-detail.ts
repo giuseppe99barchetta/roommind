@@ -27,6 +27,7 @@ import "./rs-comfort-section";
 import "./rs-presence-section";
 import "./rs-covers-section";
 import "./rs-heat-source-section";
+import "./shared/rs-heat-source-choice";
 import "../components/shared/rs-toggle-row";
 import "../components/shared/rs-edit-dialog";
 import "../components/shared/rs-info-icon";
@@ -72,6 +73,8 @@ export class RsRoomDetail extends LitElement {
   @property({ type: String }) public scheduleOffAction: "eco" | "off" = "eco";
   @property({ type: String }) public controlMode: "mpc" | "bangbang" = "bangbang";
   @property({ type: Boolean }) public vacationActive = false;
+  /** Default length (min) of a new heat source choice, from the settings. */
+  @property({ type: Number }) public heatSourceChoiceMinutes = 120;
   @property({ attribute: false }) public vacationUntil: number | null = null;
   @property({ attribute: false }) public outdoorTemp: number | null = null;
   // The override section's effective override (optimistic), shown in the hero
@@ -788,6 +791,18 @@ export class RsRoomDetail extends LitElement {
               : nothing}
           </rs-room-hero>
           ${outdoor ? nothing : this._renderControlCard()}
+          ${!outdoor && this.config && this._devices.length
+            ? html`<rs-list-card .heading=${localize("heat_choice.room_title", l)}>
+                <div class="choice">
+                  <rs-heat-source-choice
+                    .hass=${this.hass}
+                    .areaId=${this.area.area_id}
+                    .choice=${this.config.heat_source_choice}
+                    .defaultMinutes=${this.heatSourceChoiceMinutes}
+                  ></rs-heat-source-choice>
+                </div>
+              </rs-list-card>`
+            : nothing}
         </div>
         <div class="col right">
           ${outdoor ? nothing : this._renderSectionCards()}

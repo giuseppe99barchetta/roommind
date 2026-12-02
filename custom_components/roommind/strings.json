@@ -71,6 +71,25 @@
           "humidifier": "Dehumidifier",
           "switch": "Switch"
         }
+      },
+      "heat_source_choice": {
+        "name": "Heat source",
+        "state": {
+          "auto": "Automatic",
+          "radiators": "Radiators",
+          "ac": "Air conditioners",
+          "both": "Both"
+        }
+      },
+      "room_heat_source_choice": {
+        "name": "{room} heat source",
+        "state": {
+          "auto": "Automatic",
+          "radiators": "Radiators",
+          "ac": "Air conditioners",
+          "both": "Both",
+          "house": "As the house"
+        }
       }
     },
     "humidifier": {
@@ -137,6 +156,24 @@
         "reason": {
           "name": "Reason",
           "description": "Why it is suspended. Use the same value to resume."
+        }
+      }
+    },
+    "set_heat_source": {
+      "name": "Set heat source",
+      "description": "Choose the heat source for the whole house or one room, for a time or until changed. The boiler's own rules and the power budget still apply.",
+      "fields": {
+        "mode": {
+          "name": "Heat source",
+          "description": "auto, radiators, ac, both; for a room also house (follow the house)."
+        },
+        "area_id": {
+          "name": "Room",
+          "description": "RoomMind room (area ID). Leave empty for the whole house."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "How long the choice lasts. 0 keeps it until changed; empty uses the default from the settings."
         }
       }
     }

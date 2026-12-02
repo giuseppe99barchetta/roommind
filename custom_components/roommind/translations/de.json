@@ -71,6 +71,25 @@
           "humidifier": "Entfeuchter",
           "switch": "Schalter"
         }
+      },
+      "heat_source_choice": {
+        "name": "Wärmequelle",
+        "state": {
+          "auto": "Automatisch",
+          "radiators": "Heizkörper",
+          "ac": "Klimageräte",
+          "both": "Beide"
+        }
+      },
+      "room_heat_source_choice": {
+        "name": "Wärmequelle {room}",
+        "state": {
+          "auto": "Automatisch",
+          "radiators": "Heizkörper",
+          "ac": "Klimageräte",
+          "both": "Beide",
+          "house": "Wie das Haus"
+        }
       }
     },
     "humidifier": {
@@ -137,6 +156,24 @@
         "reason": {
           "name": "Grund",
           "description": "Warum das Gerät pausiert. Zum Freigeben denselben Wert verwenden."
+        }
+      }
+    },
+    "set_heat_source": {
+      "name": "Wärmequelle festlegen",
+      "description": "Wählt die Wärmequelle für das ganze Haus oder einen Raum, für eine Zeit oder bis zur nächsten Änderung. Die Regeln des Kessels und das Leistungsbudget gelten weiter.",
+      "fields": {
+        "mode": {
+          "name": "Wärmequelle",
+          "description": "auto, radiators, ac, both; für einen Raum auch house (wie das Haus)."
+        },
+        "area_id": {
+          "name": "Raum",
+          "description": "RoomMind-Raum (Bereichs-ID). Leer für das ganze Haus."
+        },
+        "duration": {
+          "name": "Dauer",
+          "description": "Wie lange die Wahl gilt. 0 bis zur nächsten Änderung; leer nimmt die Standarddauer aus den Einstellungen."
         }
       }
     }

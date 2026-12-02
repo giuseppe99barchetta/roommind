@@ -197,6 +197,21 @@ In that case RoomMind can decide which source should heat:
 
 It uses temperature gap and outdoor conditions to make that choice.
 
+### Choosing The Heat Source By Hand
+
+**Heat source** sets the source for the whole house (**Settings → Heating system**, `select.roommind_heat_source_choice`) or for one room (its page, `select.roommind_<room>_heat_source_choice`, where **As the house** follows the house):
+
+| Choice | Rooms with radiators and an AC | Rooms with radiators only | Rooms with an AC only |
+| --- | --- | --- | --- |
+| Automatic | as configured | radiators | AC |
+| Radiators | radiators only, no AC as a stand-in while the boiler waits | radiators | AC |
+| Air conditioners | AC only | no heating | AC |
+| Both | radiators and AC together | radiators | AC |
+
+A choice lasts for the time picked (1, 2 or 4 hours, or until changed); the entities and the action `roommind.set_heat_source` use the **Default length of a choice** (2 hours). Then it goes back to automatic. A room's own choice comes before the house's.
+
+It only routes the heat. A room heats only below its target, the boiler keeps its requests, minimum open valves and waits, and the power limit always applies. A suspended AC comes first. Rooms without smart source selection that have both radiators and an AC are not routed.
+
 ### Radiators While The AC Waits For Power
 
 **Radiators after waiting for power** (`power_wait_radiator_minutes`, under **Heating system**; 0 turns it off) helps when another appliance, such as a washing machine heating its water, leaves too little power for the AC. Once a room's AC has waited this long for power, its radiators heat until the AC gets power again; then the AC takes over.

@@ -1,6 +1,6 @@
 import { LitElement, html, css, nothing, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import type { HomeAssistant } from "../../types";
+import type { HomeAssistant, HeatSourceChoice } from "../../types";
 import {
   normalizeBypassEntities,
   selectPowerSensorMode,
@@ -10,6 +10,7 @@ import {
 import { getSelectValue } from "../../utils/events";
 import { localize } from "../../utils/localize";
 import { DEFAULT_GAS_KWH_PER_M3 } from "../../utils/constants";
+import "../shared/rs-heat-source-choice";
 import "../shared/rs-list-row";
 import "../shared/rs-number-field";
 
@@ -56,6 +57,8 @@ export class RsSettingsHeatingSystem extends LitElement {
   @property({ type: Number }) public minSwitchMinutes = 0;
   @property({ type: Number }) public powerWaitMinutes = 0;
   @property({ type: Boolean }) public overloadShedding = true;
+  @property({ attribute: false }) public heatSourceChoice?: HeatSourceChoice;
+  @property({ type: Number }) public heatSourceChoiceMinutes = 120;
   @state() private _powerModeState: PowerSensorModeState = {
     value: "available",
     hasLocalChange: false,
@@ -298,6 +301,26 @@ export class RsSettingsHeatingSystem extends LitElement {
                 0.1,
               )}`
           : nothing}
+      </div>
+      <div class="section">
+        <b>${localize("heat_choice.house_title", l)}</b>
+        <rs-heat-source-choice
+          .hass=${this.hass}
+          .choice=${this.heatSourceChoice}
+          .defaultMinutes=${this.heatSourceChoiceMinutes}
+          @heat-source-choice-changed=${(e: CustomEvent<HeatSourceChoice>) => {
+            this.heatSourceChoice = e.detail;
+          }}
+        ></rs-heat-source-choice>
+        ${number(
+          "heatSourceChoiceMinutes",
+          this.heatSourceChoiceMinutes,
+          localize("heat_choice.default_minutes", l),
+          0,
+          10080,
+          15,
+          { suffix: "min", hint: localize("heat_choice.default_minutes_hint", l) },
+        )}
       </div>
       <div class="section">
         <b>${localize("settings.source_switch.title", l)}</b>

@@ -434,3 +434,27 @@ test("room insights render as list cards with rows, not an ha-card", () => {
   assert.equal(own(bare, "<rs-list-card", ".heading").length, 1, "no readiness, no score");
   assert.ok(own(bare, "<rs-list-row", ".heading").length === 1, "idle reason only");
 });
+
+test("heat source choice: options, an ended choice and the request it sends", async () => {
+  const { RsHeatSourceChoice } = await server.ssrLoadModule(
+    "/src/components/shared/rs-heat-source-choice.ts",
+  );
+  const sent = [];
+  const c = new RsHeatSourceChoice();
+  c.requestUpdate = () => {};
+  c.dispatchEvent = () => true;
+  c.hass = { ...hass, callWS: async (msg) => (sent.push(msg), { mode: msg.mode, until: null }) };
+  assert.equal(c._current(), "auto");
+  c.areaId = "sala";
+  assert.equal(c._current(), "house");
+  c.choice = { mode: "radiators", until: Date.now() / 1000 - 1 };
+  assert.equal(c._current(), "house", "an ended choice follows the house again");
+  c.choice = { mode: "radiators", until: null };
+  assert.equal(c._current(), "radiators");
+  c._minutes = 240;
+  await c._set("both");
+  assert.deepEqual(sent, [
+    { type: "roommind/heat_source/set", mode: "both", area_id: "sala", minutes: 240 },
+  ]);
+  assert.equal(c.choice.mode, "both");
+});

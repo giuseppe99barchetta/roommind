@@ -1798,5 +1798,21 @@
   "settings.power_budget.overload": "Bei Überlast ein Klimagerät ausschalten",
   "settings.power_budget.overload_hint": "Zeigt der Zähler das Haus in zwei Messungen hintereinander über dem Limit, wird das zuletzt gestartete Klimagerät für 5 Minuten ausgeschaltet, auch während seiner Mindestlaufzeit. Du bekommst eine Nachricht. Ein Gerät pro bestätigter Überlast.",
   "heat_source.budget_meter": "am Zähler gemessen",
-  "statistics.setting.power_overload_shedding": "Bei Überlast ein Klimagerät ausschalten"
+  "statistics.setting.power_overload_shedding": "Bei Überlast ein Klimagerät ausschalten",
+  "heat_choice.label": "Wärmequelle",
+  "heat_choice.house": "Wie das Haus",
+  "heat_choice.auto": "Automatisch",
+  "heat_choice.radiators": "Heizkörper",
+  "heat_choice.ac": "Klimageräte",
+  "heat_choice.both": "Beide",
+  "heat_choice.duration": "Für",
+  "heat_choice.hours": "{n} Std.",
+  "heat_choice.until_changed": "bis zur Änderung",
+  "heat_choice.until": "Bis {time}.",
+  "heat_choice.hint": "Heizkörper: Räume mit Heizkörper heizen nur damit; Räume nur mit Klimagerät behalten es. Klimageräte: der Kessel startet nicht. Der Kessel braucht weiter seine Anforderungen und zwei offene Ventile, und das Leistungslimit gilt immer.",
+  "heat_choice.room_title": "Wärmequelle",
+  "heat_choice.house_title": "Wärmequelle für das ganze Haus",
+  "heat_choice.default_minutes": "Standarddauer einer Wahl",
+  "heat_choice.default_minutes_hint": "Für die Entitäten und die Aktion ohne Dauer. 0 = bis zur Änderung.",
+  "statistics.setting.heat_source_choice": "Wärmequelle des Hauses"
 }

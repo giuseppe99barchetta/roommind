@@ -51,6 +51,7 @@ export class RoomMindPanel extends LitElement {
   @state() private _selectedAreaId: string | null = null;
   @state() private _analyticsRoom = "";
   @state() private _vacationActive = false;
+  @state() private _heatSourceChoiceMinutes = 120;
   @state() private _vacationTemp: number | null = null;
   @state() private _vacationUntil: number | null = null;
   @state() private _hiddenRooms: string[] = [];
@@ -702,6 +703,7 @@ export class RoomMindPanel extends LitElement {
             .vacationActive=${this._vacationActive}
             .vacationUntil=${this._vacationUntil}
             .outdoorTemp=${this._outdoorTemp}
+            .heatSourceChoiceMinutes=${this._heatSourceChoiceMinutes}
             @back-clicked=${this._onBackFromDetail}
             @room-updated=${this._onRoomUpdated}
           ></rs-room-detail>
@@ -809,6 +811,7 @@ export class RoomMindPanel extends LitElement {
         rooms: Record<string, RoomConfig>;
         rooms_without_area?: RoomWithoutArea[];
         vacation_active: boolean;
+        heat_source_choice_minutes?: number;
         server_time?: number;
         vacation_temp: number | null;
         vacation_until: number | null;
@@ -831,6 +834,7 @@ export class RoomMindPanel extends LitElement {
       this._rooms = result.rooms;
       this._roomsWithoutArea = result.rooms_without_area ?? [];
       this._vacationActive = result.vacation_active ?? false;
+      this._heatSourceChoiceMinutes = result.heat_source_choice_minutes ?? 120;
       this._vacationTemp = result.vacation_temp ?? null;
       this._vacationUntil = result.vacation_until ?? null;
       if (layoutEpoch === this._layoutEpoch) {

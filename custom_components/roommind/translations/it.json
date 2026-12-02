@@ -49,6 +49,25 @@
           "humidifier": "Deumidificatore",
           "switch": "Interruttore"
         }
+      },
+      "heat_source_choice": {
+        "name": "Fonte di calore",
+        "state": {
+          "auto": "Automatica",
+          "radiators": "Termosifoni",
+          "ac": "Condizionatori",
+          "both": "Entrambi"
+        }
+      },
+      "room_heat_source_choice": {
+        "name": "Fonte di calore {room}",
+        "state": {
+          "auto": "Automatica",
+          "radiators": "Termosifoni",
+          "ac": "Condizionatori",
+          "both": "Entrambi",
+          "house": "Come la casa"
+        }
       }
     },
     "humidifier": {
@@ -115,6 +134,24 @@
         "reason": {
           "name": "Motivo",
           "description": "Perché il dispositivo è sospeso. Usa lo stesso valore per rimuovere la sospensione."
+        }
+      }
+    },
+    "set_heat_source": {
+      "name": "Imposta fonte di calore",
+      "description": "Sceglie la fonte di calore per tutta la casa o una stanza, per un tempo o finché non la cambi. Restano valide le regole della caldaia e il limite di potenza.",
+      "fields": {
+        "mode": {
+          "name": "Fonte di calore",
+          "description": "auto, radiators, ac, both; per una stanza anche house (come la casa)."
+        },
+        "area_id": {
+          "name": "Stanza",
+          "description": "Stanza di RoomMind (ID area). Vuoto per tutta la casa."
+        },
+        "duration": {
+          "name": "Durata",
+          "description": "Quanto dura la scelta. 0 finché non la cambi; vuoto usa la durata predefinita delle impostazioni."
         }
       }
     }

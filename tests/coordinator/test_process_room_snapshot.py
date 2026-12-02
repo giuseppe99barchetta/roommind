@@ -84,6 +84,7 @@ NORMAL_ROOM_KEYS = {
     "active_heat_sources",
     "heat_source",
     "heat_source_reason",
+    "heat_source_choice",
     "compressor_protection_active",
     "compressor_protection_reason",
     "active_profile",

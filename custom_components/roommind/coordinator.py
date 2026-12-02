@@ -172,6 +172,10 @@ from .utils.device_utils import (
     room_contributes_to_group,
 )
 from .utils.device_utils import room_has_power_sensor as _room_has_power_sensor
+from .utils.heat_source_choice import DEFAULT_MINUTES as HEAT_SOURCE_CHOICE_MINUTES
+from .utils.heat_source_choice import FOLLOW_HOUSE, choose, effective_choice
+from .utils.heat_source_choice import KEY as HEAT_SOURCE_CHOICE
+from .utils.heat_source_choice import MODES as HEAT_SOURCE_MODES
 from .utils.history_store import HistoryStore
 from .utils.humidity_targets import current_season, room_humidity_target
 from .utils.mold_utils import absolute_humidity, airing_recommended, mold_exposure_hours
@@ -235,6 +239,8 @@ def _watched_settings(settings: dict, rooms: dict[str, dict]) -> dict[str, Any]:
     }
     watched: dict[str, Any] = {"version": VERSION}
     watched.update({key: settings.get(key, default) for key, default in defaults.items()})
+    choice = settings.get("heat_source_choice")
+    watched["heat_source_choice"] = choice.get("mode", "auto") if isinstance(choice, dict) else "auto"
     for group in settings.get("compressor_groups", []):
         for key, default in (
             ("min_run_minutes", DEFAULT_COMPRESSOR_MIN_RUN_MINUTES),
@@ -288,6 +294,7 @@ ROOM_ENTITY_SUFFIXES = (
     "_climate_control",
     "_dehumidification",
     "_dry_entity_type",
+    "_heat_source_choice",
     "_fan",
     "_cover_auto",
     "_cover_paused",
@@ -383,7 +390,7 @@ def _match_room_entity(parts: str, rooms: dict) -> tuple[str, str] | None:
     return None
 
 
-def _keep_heat_source(plan: HeatSourcePlan, source: str, power_fraction: float) -> None:
+def _keep_heat_source(plan: HeatSourcePlan, source: str, power_fraction: float, reason: str = "energy_hold") -> None:
     """Route a plan that heats to *source* instead of the one just evaluated."""
     if plan.active_sources in ("none", "inactive"):
         return
@@ -395,9 +402,9 @@ def _keep_heat_source(plan: HeatSourcePlan, source: str, power_fraction: float) 
     for command in plan.commands:
         command.active = command.device_type in active_types
         command.power_fraction = power_fraction if command.active else 0.0
-        command.reason = "energy_hold"
+        command.reason = reason
     plan.active_sources = source
-    plan.reason = "energy_hold"
+    plan.reason = reason
 
 
 @dataclass
@@ -484,6 +491,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         # Learns each AC's own-sensor offset from the room sensor (#461); applied only with the setting
         self._head_offsets = HeadOffsetTracker()
         self._start_power = StartPowerLearner()
+        self._heat_source_choices: dict[str, str] = {}  # area -> the choice this cycle used
         # External holds (load shedding); the stop progress per device is memory only
         self._device_holds = DeviceHoldManager()
         self._hold_stops: dict[str, _HoldStop] = {}
@@ -541,6 +549,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._dry_switch_entity_areas: set[str] = set()
         self._dry_humidifier_entity_areas: set[str] = set()
         self._dry_entity_type_select_areas: set[str] = set()
+        self._heat_source_select_areas: set[str] = set()
         self._binary_sensor_entity_areas: set[str] = set()
         self._air_quality_entity_areas: set[str] = set()
         self._energy_hold_entity_areas: set[str] = set()
@@ -1551,6 +1560,29 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             return False
         return self._compressor_manager.keep_modulating(entity_id)
 
+    async def async_set_heat_source(
+        self, mode: str, area_id: str | None = None, minutes: float | None = None
+    ) -> dict[str, Any]:
+        """Store a person's heat source choice for the house (*area_id* None) or one room.
+
+        *minutes* None takes the default time from the settings, 0 keeps it until changed.
+        """
+        store = self.hass.data[DOMAIN]["store"]
+        if minutes is None:
+            minutes = float(store.get_settings().get("heat_source_choice_minutes", HEAT_SOURCE_CHOICE_MINUTES))
+        if mode not in (*HEAT_SOURCE_MODES, FOLLOW_HOUSE) or (area_id is None and mode == FOLLOW_HOUSE):
+            raise ServiceValidationError(f"{mode} is not a heat source choice here")
+        entry = choose(mode, minutes, time.time())
+        if area_id is None:
+            await store.async_save_settings({HEAT_SOURCE_CHOICE: entry})
+        else:
+            if store.get_room(area_id) is None:
+                raise ServiceValidationError(f"{area_id} is not a RoomMind room")
+            await store.async_update_room(area_id, {HEAT_SOURCE_CHOICE: entry})
+        self.async_update_listeners()
+        await self.async_request_refresh()
+        return entry
+
     async def _async_shed_overload(self, rooms: dict[str, dict], settings: dict) -> None:
         """Above the supply limit for two readings in a row: switch off the AC that started last.
 
@@ -2282,6 +2314,19 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         held_acs = {eid for eid in get_ac_eids(room.get("devices", [])) if is_held(eid)}
         requested_mode, requested_power = mode, power_fraction
         fixed_source = self._device_holds.fixed_heat_source(held_acs)
+        # A person's choice of source for the house or this room (a hold comes first)
+        choice = effective_choice(settings, room, time.time())
+        self._heat_source_choices[area_id] = choice
+        chosen_source = None
+        if choice != "auto" and fixed_source is None:
+            native = room.get("native_heat_source", False)
+            chosen_source = {
+                "radiators": "boiler" if native else "primary",
+                "ac": "heat_pump" if native else "secondary",
+                "both": "hybrid" if native else "both",
+            }[choice]
+        if choice == "ac" and mode == MODE_HEATING and not get_ac_eids(room.get("devices", [])):
+            mode, power_fraction = MODE_IDLE, 0.0  # radiators only: nothing may heat
         # Every hold allows another source and no other AC is left: the radiators take over
         hold_fallback = (
             bool(held_acs) and fixed_source is None and held_acs >= set(get_ac_eids(room.get("devices", [])))
@@ -2407,6 +2452,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 if (
                     heat_source_plan is not None
                     and fixed_source is None
+                    and chosen_source is None
                     and heat_source_plan.active_sources in ("primary", "secondary")
                     and heat_source_plan.active_sources != last_source
                 ):
@@ -2417,6 +2463,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     )
             if heat_source_plan is not None and fixed_source is not None:
                 _keep_heat_source(heat_source_plan, fixed_source, power_fraction)
+            elif heat_source_plan is not None and chosen_source is not None:
+                _keep_heat_source(heat_source_plan, chosen_source, power_fraction, "manual_choice")
             if heat_source_plan is not None:
                 if heat_source_plan.active_sources != previous_source:
                     self._heat_source_changed_at[area_id] = time.monotonic()
@@ -2442,6 +2490,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             and mode == MODE_HEATING
             and settings.get("boiler_entity")
             and not self._boiler_manager.heat_available
+            and choice != "radiators"  # the person asked for the boiler, not for a stand-in
             and not any(c.device_type == "ac" and c.active for c in heat_source_plan.commands)
         ):
             for command in heat_source_plan.commands:
@@ -2512,7 +2561,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 if mode == MODE_COOLING or not get_trv_eids(room.get("devices", [])):
                     mode = MODE_IDLE
                     power_fraction = 0.0
-                elif heat_source_plan is not None and self._waited_for_power(area_id, settings):
+                elif heat_source_plan is not None and choice != "ac" and self._waited_for_power(area_id, settings):
                     # Waited long enough: the radiators heat until the AC gets power again
                     radiators = [c for c in heat_source_plan.commands if c.device_type == "thermostat"]
                     for command in radiators:
@@ -3954,6 +4003,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             "active_heat_sources": self._heat_source_states.get(area_id),
             "heat_source": self._heat_source_states.get(area_id, "inactive"),
             "heat_source_reason": heat_source_plan.reason if heat_source_plan else "inactive",
+            "heat_source_choice": self._heat_source_choices.get(area_id, "auto"),
             "compressor_protection_active": compressor_protection_reason is not None,
             "compressor_protection_reason": compressor_protection_reason,
         }
@@ -5153,6 +5203,17 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             self.async_add_switch_entities([RoomMindClimateControlSwitch(self, area_id)])
             self._climate_control_switch_areas.add(area_id)
 
+        if (
+            not room.get("is_outdoor", False)
+            and room.get("devices")
+            and area_id not in self._heat_source_select_areas
+            and self.async_add_select_entities
+        ):
+            from .select import RoomMindHeatSourceSelect
+
+            self.async_add_select_entities([RoomMindHeatSourceSelect(self, area_id)])
+            self._heat_source_select_areas.add(area_id)
+
         if not room.get("is_outdoor", False) and get_ac_eids(room.get("devices", [])):
             if area_id not in self._dry_entity_type_select_areas and self.async_add_select_entities:
                 from .select import RoomMindDryEntityTypeSelect
@@ -5317,6 +5378,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._dry_switch_entity_areas.discard(area_id)
         self._dry_humidifier_entity_areas.discard(area_id)
         self._dry_entity_type_select_areas.discard(area_id)
+        self._heat_source_select_areas.discard(area_id)
         self._binary_sensor_entity_areas.discard(area_id)
         self._climate_entity_areas.discard(area_id)
         self._fan_entity_areas.discard(area_id)

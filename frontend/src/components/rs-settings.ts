@@ -12,6 +12,7 @@ import type {
   RoomWithoutArea,
   NotificationTarget,
   CompressorGroup,
+  HeatSourceChoice,
 } from "../types";
 import { localize } from "../utils/localize";
 import { fireSaveStatus } from "../utils/events";
@@ -133,6 +134,8 @@ export class RsSettings extends LitElement {
   @state() private _minSwitchMinutes = 0;
   @state() private _powerWaitMinutes = 0;
   @state() private _overloadShedding = true;
+  @state() private _heatSourceChoice?: HeatSourceChoice;
+  @state() private _heatSourceChoiceMinutes = 120;
   @state() private _loaded = false;
   // Load failed: the fields hold defaults, so nothing may be saved (it would reset settings).
   @state() private _loadFailed = false;
@@ -244,6 +247,8 @@ export class RsSettings extends LitElement {
       this._minSwitchMinutes = s.heat_source_min_switch_minutes ?? 0;
       this._powerWaitMinutes = s.power_wait_radiator_minutes ?? 0;
       this._overloadShedding = s.power_overload_shedding ?? true;
+      this._heatSourceChoice = s.heat_source_choice;
+      this._heatSourceChoiceMinutes = s.heat_source_choice_minutes ?? 120;
       this._savedPayload = snapshotSettings(this._buildPayload());
     } catch (err) {
       // eslint-disable-next-line no-console
@@ -374,6 +379,8 @@ export class RsSettings extends LitElement {
           .minSwitchMinutes=${this._minSwitchMinutes}
           .powerWaitMinutes=${this._powerWaitMinutes}
           .overloadShedding=${this._overloadShedding}
+          .heatSourceChoice=${this._heatSourceChoice}
+          .heatSourceChoiceMinutes=${this._heatSourceChoiceMinutes}
           @setting-changed=${this._onSettingChanged}
         ></rs-settings-heating-system>
       </div>
@@ -867,6 +874,7 @@ export class RsSettings extends LitElement {
       heat_source_min_switch_minutes: this._minSwitchMinutes,
       power_wait_radiator_minutes: this._powerWaitMinutes,
       power_overload_shedding: this._overloadShedding,
+      heat_source_choice_minutes: this._heatSourceChoiceMinutes,
       mold_detection_enabled: this._moldDetectionEnabled,
       mold_humidity_threshold: this._moldHumidityThreshold,
       mold_sustained_minutes: this._moldSustainedMinutes,

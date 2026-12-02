@@ -120,6 +120,8 @@ export interface RoomLiveData {
   active_heat_sources: string | null;
   heat_source?: "inactive" | "heat_pump" | "hybrid" | "boiler" | string;
   heat_source_reason?: string;
+  /** The heat source choice that applies to the room now (its own, else the house's). */
+  heat_source_choice?: HeatSourceMode;
   learning_paused_reason: "outdoor_unavailable" | null;
   compressor_protection_active: boolean;
   compressor_protection_reason: "min_off" | "min_run" | "start_margin" | "modulating" | null;
@@ -311,6 +313,7 @@ export interface RoomConfig {
   /** °C, 0 = no alert; missing = 15. */
   cold_alert_temperature?: number;
   cold_alert_minutes?: number;
+  heat_source_choice?: HeatSourceChoice;
   night_start?: string;
   night_end?: string;
   night_heat_delta?: number;
@@ -439,6 +442,9 @@ export interface GlobalSettings {
   power_wait_radiator_minutes?: number;
   /** Switch off the newest AC when the meter stays above the limit; missing = on. */
   power_overload_shedding?: boolean;
+  heat_source_choice?: HeatSourceChoice;
+  /** Default length of a new choice (min); 0 = until changed. */
+  heat_source_choice_minutes?: number;
   boost_applied_at?: Record<string, number>;
 }
 
@@ -741,6 +747,14 @@ export interface HeatingCosts {
   outdoor: number | null;
   cheaper: "ac" | "boiler" | "similar" | null;
   missing: string[];
+}
+
+export type HeatSourceMode = "auto" | "radiators" | "ac" | "both";
+
+/** A person's heat source choice; "house" (rooms only) follows the house. */
+export interface HeatSourceChoice {
+  mode: HeatSourceMode | "house";
+  until: number | null;
 }
 
 export interface HeatingStatistics {

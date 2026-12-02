@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback, valid_entity_id
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -58,6 +59,8 @@ from .utils.device_utils import (
     get_valve_entities,
     is_ac_type,
 )
+from .utils.heat_source_choice import FOLLOW_HOUSE
+from .utils.heat_source_choice import MODES as HEAT_SOURCE_MODES
 from .utils.room_insights import build_decision_reasons, build_room_readiness
 
 _LOGGER = logging.getLogger(__name__)
@@ -334,6 +337,7 @@ _SETTINGS_SAVE_FIELDS = (
     "heat_source_min_switch_minutes",
     "power_wait_radiator_minutes",
     "power_overload_shedding",
+    "heat_source_choice_minutes",
 )
 
 
@@ -531,6 +535,7 @@ async def websocket_list_rooms(
             "smart_ventilation_active": live.get("smart_ventilation_active", False),
             "force_off": live.get("force_off", False),
             "heat_source_reason": live.get("heat_source_reason", "inactive"),
+            "heat_source_choice": live.get("heat_source_choice", "auto"),
         }
         room_data["readiness"] = build_room_readiness(room_config, settings, outdoor_available)
         room_data["profile_targets"] = profile_targets(room_config)
@@ -551,6 +556,7 @@ async def websocket_list_rooms(
             "outdoor_temp": coordinator.outdoor_temp_effective if coordinator else None,
             "outdoor_humidity": coordinator.outdoor_humidity if coordinator else None,
             "vacation_active": vacation_active,
+            "heat_source_choice_minutes": settings.get("heat_source_choice_minutes", 120),
             "vacation_temp": settings.get("vacation_temp") if vacation_active else None,
             "vacation_until": vacation_until if vacation_active else None,
             "hidden_rooms": settings.get("hidden_rooms", []),
@@ -1149,6 +1155,7 @@ SETTINGS_SAVE_SCHEMA = {
     vol.Optional("heat_source_min_switch_minutes"): vol.All(_FLOAT, vol.Range(min=0, max=240)),
     vol.Optional("power_wait_radiator_minutes"): vol.All(_FLOAT, vol.Range(min=0, max=240)),
     vol.Optional("power_overload_shedding"): bool,
+    vol.Optional("heat_source_choice_minutes"): vol.All(_FLOAT, vol.Range(min=0, max=10080)),
     vol.Optional("boiler_entity"): str,
     vol.Optional("boiler_control_type"): vol.In(["climate", "switch"]),
     vol.Optional("boiler_startup_delay_seconds"): vol.All(_FLOAT, vol.Range(min=0, max=3600)),
@@ -1587,9 +1594,38 @@ async def websocket_covers_clear_override(
 
 
 @callback
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "roommind/heat_source/set",
+        vol.Required("mode"): vol.In([*HEAT_SOURCE_MODES, FOLLOW_HOUSE]),
+        vol.Optional("area_id"): str,
+        vol.Optional("minutes"): vol.All(_FLOAT, vol.Range(min=0, max=10080)),
+    }
+)
+@websocket_api.async_response
+async def websocket_set_heat_source(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict,
+) -> None:
+    """Set a person's heat source choice for the house or one room."""
+    coordinator = _get_coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "RoomMind is not loaded")
+        return
+    try:
+        entry = await coordinator.async_set_heat_source(msg["mode"], msg.get("area_id"), msg.get("minutes"))
+    except ServiceValidationError as err:
+        connection.send_error(msg["id"], "invalid", str(err))
+        return
+    connection.send_result(msg["id"], entry)
+
+
 def async_register_websocket_commands(hass: HomeAssistant) -> None:
     """Register all RoomMind WebSocket commands."""
     websocket_api.async_register_command(hass, websocket_list_rooms)
+    websocket_api.async_register_command(hass, websocket_set_heat_source)
     websocket_api.async_register_command(hass, websocket_save_room)
     websocket_api.async_register_command(hass, websocket_delete_room)
     websocket_api.async_register_command(hass, websocket_dehumidifier_adopt)

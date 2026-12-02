@@ -1798,5 +1798,21 @@
   "settings.power_budget.overload": "Switch off an AC on overload",
   "settings.power_budget.overload_hint": "When the meter shows the house above the limit in two readings in a row, the AC that started last is switched off for 5 minutes, also within its minimum run. You get a notice. One AC per confirmed overload.",
   "heat_source.budget_meter": "measured on the meter",
-  "statistics.setting.power_overload_shedding": "Switch off an AC on overload"
+  "statistics.setting.power_overload_shedding": "Switch off an AC on overload",
+  "heat_choice.label": "Heat source",
+  "heat_choice.house": "As the house",
+  "heat_choice.auto": "Automatic",
+  "heat_choice.radiators": "Radiators",
+  "heat_choice.ac": "Air conditioners",
+  "heat_choice.both": "Both",
+  "heat_choice.duration": "For",
+  "heat_choice.hours": "{n} h",
+  "heat_choice.until_changed": "until changed",
+  "heat_choice.until": "Until {time}.",
+  "heat_choice.hint": "Radiators: rooms with radiators heat only with them; rooms with an AC only keep it. Air conditioners: the boiler does not start. The boiler still needs its requests and two open valves, and the power limit always applies.",
+  "heat_choice.room_title": "Heat source",
+  "heat_choice.house_title": "Heat source for the whole house",
+  "heat_choice.default_minutes": "Default length of a choice",
+  "heat_choice.default_minutes_hint": "Used by the entities and the action without a duration. 0 = until changed.",
+  "statistics.setting.heat_source_choice": "Heat source for the house"
 }
