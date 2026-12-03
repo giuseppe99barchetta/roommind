@@ -29,6 +29,7 @@ from .device_hold_services import async_register_device_hold_services
 from .heat_source_services import async_register_heat_source_services
 from .store import RoomMindStore
 from .utils.area_utils import rooms_with_area
+from .utils.climate_commands import clear_sent
 from .utils.device_utils import configured_valves, get_all_entity_ids
 from .websocket_api import async_register_websocket_commands
 
@@ -175,6 +176,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         coordinator = hass.data[DOMAIN].pop(entry.entry_id)
         await coordinator.async_save_statistics()
         hass.data[DOMAIN].pop("coordinator", None)
+        clear_sent()
 
     # Remove panel if no loaded entries remain (store/flags stay in hass.data)
     if not any(e.entry_id in hass.data[DOMAIN] for e in hass.config_entries.async_entries(DOMAIN)):

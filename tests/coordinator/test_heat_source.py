@@ -532,6 +532,11 @@ class TestHeatSourceOrchestration:
         assert room_state["mode"] == MODE_IDLE, (
             "cool_only room with blocked AC should be IDLE even when a TRV is present"
         )
+        # The room is idled as a whole, yet the AC still says what it waits for
+        chain = {entry["entity_id"]: entry for entry in room_state["device_chain"]}
+        assert chain["climate.living_room_ac"]["requested"] == "cool"
+        assert chain["climate.living_room_ac"]["wait"] == "compressor"
+        assert chain["climate.living_room_trv"]["requested"] == "idle"
 
     @staticmethod
     def _grouped_ac_coordinator(hass, mock_config_entry, room, temp, ac_modes):

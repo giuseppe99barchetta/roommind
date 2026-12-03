@@ -224,3 +224,16 @@ async def test_a_capped_device_without_a_room_speed_is_never_raised(hass, mock_c
         await apply(coordinator, config)
     sent = [c.args[2]["fan_mode"] for c in call.await_args_list]
     assert sent == ([written] if written else [])
+
+
+@pytest.mark.asyncio
+async def test_a_hand_picked_speed_holds_the_night_speed_of_a_plain_ac(hass, mock_config_entry):
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    set_ac(hass, speed="high")
+    with patch.object(hass.services, "async_call", new_callable=AsyncMock) as call:
+        coordinator.hold_adaptive_fan("bedroom")
+        await coordinator._async_apply_night_fan_mode("bedroom", room(enabled=False), "heating", True)
+        call.assert_not_awaited()
+        coordinator._adaptive_fan_manual_until.clear()  # the hold ends
+        await coordinator._async_apply_night_fan_mode("bedroom", room(enabled=False), "heating", True)
+        assert call.await_args.args == ("climate", "set_fan_mode", {"entity_id": AC, "fan_mode": "low"})

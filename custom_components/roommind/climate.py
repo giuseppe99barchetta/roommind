@@ -918,11 +918,8 @@ class RoomMindClimate(RoomMindOverrideClimate):
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         if fan_mode not in self._capabilities().fan_modes:
             raise ValueError(f"Unsupported fan mode: {fan_mode}")
-        if any(
-            is_ac_type(d) and (d.get("adaptive_heating_fan", False) or d.get("max_fan_mode"))
-            for d in (self._room() or {}).get("devices", [])
-        ):
-            self.coordinator.hold_adaptive_fan(self._area_id)
+        # The chosen speed holds over RoomMind's own speeds (adaptive, night, profile) for a while
+        self.coordinator.hold_adaptive_fan(self._area_id)
         await self._set_ac_option(
             "room_fan_mode",
             "set_fan_mode",

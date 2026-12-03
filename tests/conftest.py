@@ -184,10 +184,12 @@ def _clear_module_tracking():
     notification_utils._pending_deliveries.clear()
     presence_utils._stateless_since.clear()
     climate_commands.set_held_devices(set())
+    climate_commands.clear_sent()
     yield
     notification_utils._pending_deliveries.clear()
     presence_utils._stateless_since.clear()
     climate_commands.set_held_devices(set())
+    climate_commands.clear_sent()
 
 
 @pytest.fixture

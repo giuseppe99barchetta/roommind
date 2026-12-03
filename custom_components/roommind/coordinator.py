@@ -168,7 +168,7 @@ from .managers.weather_manager import WeatherManager
 from .managers.window_impact_manager import WindowImpactManager
 from .managers.window_manager import WindowManager
 from .utils.area_utils import REST_SHUTDOWN_EXPIRED, REST_SWITCHED_OFF, has_area, rooms_with_area
-from .utils.climate_commands import START_GATE, activated_since, async_climate_call, is_held
+from .utils.climate_commands import START_GATE, activated_since, async_climate_call, is_held, last_sent
 from .utils.comfort_insights import (
     ComfortHistory,
     ComfortHistorySummary,
@@ -3305,6 +3305,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         all_device_eids = get_all_entity_ids(room.get("devices", []))
         compressor_forced_on: set[str] = set()
         compressor_forced_off: set[str] = set()
+        compressor_idled: set[str] = set()  # ACs the group idles the whole room for (the set is cleared below)
         modulating_acs: set[str] = set()
         compressor_protection_reason: str | None = None
         block_reasons: set[str] = set()
@@ -3389,6 +3390,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             if compressor_forced_off and _mode_relevant_eids and compressor_forced_off >= _mode_relevant_eids:
                 mode = MODE_IDLE
                 power_fraction = 0.0
+                compressor_idled = set(compressor_forced_off)
                 compressor_forced_off.clear()
 
         # Central boiler gate.  A room may *want* radiator heat (and keeps
@@ -3962,6 +3964,23 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         room_state["smart_ventilation_active"] = self._smart_ventilation_until.get(area_id, 0) > time.monotonic()
         room_state["smart_ventilation_until"] = self._smart_ventilation_until.get(area_id)
         room_state["power_budget_blocked"] = bool(budget_blocked_acs)
+        room_state["device_chain"] = self._device_chain(
+            room,
+            requested_mode,
+            heat_source_plan,
+            [
+                ("power_budget", budget_blocked_acs),
+                ("start_margin", margin_acs),
+                ("compressor", compressor_forced_off | compressor_idled),
+                ("valve_exercise", cycling_eids),
+                ("boiler_waiting", boiler_wait_eids),
+            ],
+            policy_off_acs | policy_closed_trvs,
+        )
+        changed = self._heat_source_changed_at.get(area_id)
+        room_state["heat_source_changed_at"] = (
+            None if changed is None else round(time.time() - (time.monotonic() - changed))
+        )
         # What the room asks for, before holds, budget and compressor protection limit it
         room_state["requested_mode"] = requested_mode
         room_state["requested_power"] = round(requested_power * 100) if requested_mode != MODE_IDLE else 0
@@ -4514,8 +4533,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             self._night_fan_modes.pop(area_id, None)
             for key in retired:
                 self._adaptive_fan_attempts.pop(key, None)
-        if not desired or self._night_fan_modes.get(area_id) == desired:
-            return
+        if not desired or self._night_fan_modes.get(area_id) == desired or self.adaptive_fan_is_held(area_id):
+            return  # A speed picked by hand holds; the night speed follows once the hold ends
         applied = False
         for entity_id in get_ac_eids(room.get("devices", [])):
             if entity_id in adaptive:
@@ -4769,6 +4788,68 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             except Exception:
                 # A fan-speed failure must not interrupt the HVAC control cycle.
                 _LOGGER.warning("Adaptive fan command failed for %s", entity_id, exc_info=True)
+
+    def _device_chain(
+        self,
+        room: dict,
+        requested_mode: str,
+        plan: HeatSourcePlan | None,
+        waits: list[tuple[str, set[str]]],
+        parked: set[str],
+    ) -> list[dict]:
+        """Per climate device: what RoomMind asks, why it holds it back, what it last sent, what the device reports."""
+        devices = [d for d in room.get("devices", []) if d.get("type") in ("ac", "trv")]
+        if not devices:
+            return []
+        _, _, powers = self._energy_manager.read_power_breakdown(room)
+        plan_active = {c.entity_id: c.active for c in plan.commands} if plan is not None else {}
+        aux = room.get("room_hvac_mode") if room.get("room_hvac_mode") in ("dry", "fan_only") else None
+        chain: list[dict] = []
+        for device in devices:
+            eid = device["entity_id"]
+            is_ac = is_ac_type(device)
+            if requested_mode == MODE_HEATING:
+                requested = "heat" if plan_active.get(eid, plan is None) else "idle"
+            elif requested_mode == MODE_COOLING:
+                requested = "cool" if is_ac else "idle"
+            else:
+                requested = aux if is_ac and aux else "idle"
+            wait = None
+            if is_held(eid):
+                wait = "device_hold"
+            elif requested in ("heat", "cool"):
+                wait = next((code for code, eids in waits if eid in eids), None)
+            if wait is None and eid in parked:
+                wait = "strategy_parked"
+            state = self.hass.states.get(eid)
+            reported = None
+            delivering: bool | None = None
+            if state is not None and state.state not in ("unavailable", "unknown"):
+                action = state.attributes.get("hvac_action")
+                reported = {
+                    "state": state.state,
+                    "hvac_action": action,
+                    "setpoint": state.attributes.get("temperature"),
+                }
+                if action is not None:
+                    delivering = action == {"heat": "heating", "cool": "cooling"}.get(requested, "")
+                elif state.state == "off":
+                    delivering = False
+                elif is_ac and eid in powers and state.state in ("heat", "cool"):
+                    # Hisense reports no hvac_action: the same power rule as the swing policy
+                    delivering = powers[eid] >= HEAD_OFFSET_RUNNING_W
+            chain.append(
+                {
+                    "entity_id": eid,
+                    "type": "ac" if is_ac else "thermostat",
+                    "requested": requested,
+                    "wait": wait,
+                    "sent": last_sent(eid),
+                    "reported": reported,
+                    "delivering": delivering,
+                }
+            )
+        return chain
 
     def _build_room_state_dict(
         self,

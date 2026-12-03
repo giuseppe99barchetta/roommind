@@ -1152,6 +1152,8 @@ async def test_fan_option_edited_while_off_is_deferred(mock_coordinator):
 
     store.async_update_room.assert_awaited_once_with("living_room", {"room_fan_mode": "high"})
     coordinator.hass.services.async_call.assert_not_called()
+    # A plain AC too: the chosen speed holds over the night and profile speeds
+    coordinator.hold_adaptive_fan.assert_called_once_with("living_room")
 
 
 @pytest.mark.asyncio

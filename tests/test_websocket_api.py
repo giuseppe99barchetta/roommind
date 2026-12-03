@@ -1141,6 +1141,8 @@ async def test_list_rooms_includes_readiness_and_ordered_decision_reasons(ws_has
             "mode": "heating",
             "window_open": True,
             "power_budget_blocked": True,
+            "device_chain": [{"entity_id": "climate.studio_trv", "wait": "boiler_waiting"}],
+            "heat_source_changed_at": 1700000000,
             "power_budget_estimates": {
                 "cooling": {"watts": 650.0, "source": "learned", "samples": 12},
             },
@@ -1156,6 +1158,8 @@ async def test_list_rooms_includes_readiness_and_ordered_decision_reasons(ws_has
     room = connection.send_result.call_args[0][1]["rooms"]["studio"]
     assert room["readiness"]["level"] == "ready"
     assert room["live"]["decision_reasons"] == ["window_open", "power_budget"]
+    assert room["live"]["device_chain"] == [{"entity_id": "climate.studio_trv", "wait": "boiler_waiting"}]
+    assert room["live"]["heat_source_changed_at"] == 1700000000
     assert room["live"]["power_budget_estimates"]["cooling"] == {
         "watts": 650.0,
         "source": "learned",

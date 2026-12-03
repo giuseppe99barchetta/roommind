@@ -552,6 +552,8 @@ async def websocket_list_rooms(
             "heat_source_strategy": live.get("heat_source_strategy", "auto"),
             "heat_source_strategy_configured": configured_strategy(room_config),
             "heat_source_response": live.get("heat_source_response"),
+            "heat_source_changed_at": live.get("heat_source_changed_at"),
+            "device_chain": live.get("device_chain", []),
         }
         room_data["readiness"] = build_room_readiness(room_config, settings, outdoor_available)
         room_data["profile_targets"] = profile_targets(room_config)
