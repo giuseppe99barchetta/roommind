@@ -3475,3 +3475,17 @@ def test_save_room_schema_rejects_a_bad_capacity_priority(extra):
     schema({**base, "capacity_priority": "low", "capacity_priority_entity": ""})
     with pytest.raises(vol.Invalid):
         schema({**base, **extra})
+
+
+@pytest.mark.asyncio
+async def test_rooms_list_sends_the_capacity_priority_and_cap_detail(ws_hass, store, connection):
+    await store.async_load()
+    await store.async_save_room("sala", {"thermostats": ["climate.sala"]})
+    tier = {"base": 1, "effective": 2, "waiting_minutes": 50, "reason": "aging"}
+    coordinator = MagicMock()
+    coordinator.rooms = {"sala": {"capacity_priority": tier, "compressor_protection_detail": "cap_only"}}
+    coordinator.async_request_refresh = AsyncMock()
+    ws_hass.data[DOMAIN]["coordinator"] = coordinator
+    await _list_rooms(ws_hass, connection, {"id": 1, "type": "roommind/rooms/list"})
+    live = connection.send_result.call_args[0][1]["rooms"]["sala"]["live"]
+    assert (live["capacity_priority"], live["compressor_protection_detail"]) == (tier, "cap_only")

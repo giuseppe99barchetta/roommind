@@ -2277,9 +2277,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         granted = budget.granted(area_id)
         if granted is not None:
             watts = max(watts, granted)  # Never below what its decision site set
-        if not budget.request_heat_pump(area_id, watts, False, restart=restart):
+        if not budget.request_heat_pump(area_id, watts, False, restart=restart, entity_id=entity_id):
             return False
-        budget.start(area_id)
+        budget.start(area_id, entity_id)
         return True
 
     def _discard_restart_intents(self, room: dict) -> None:

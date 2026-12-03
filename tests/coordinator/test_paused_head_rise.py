@@ -156,3 +156,36 @@ def test_a_boiler_stand_in_refused_at_its_command_is_no_group_demand(hass, mock_
     _other_start_pending(home)
     assert home.coordinator._gate_start("set_hvac_mode", {"entity_id": AC, "hvac_mode": "heat"}) is False
     assert home.coordinator._boiler_standin_acs[AREA] == set()
+
+
+AC2 = "climate.living_ac_2"
+
+
+def test_a_rooms_second_head_sees_the_first_heads_pending_start(hass, mock_config_entry):
+    """HS20-01 through the command gate: the room's own pending start counts for its other head."""
+    home = TwoRooms(hass, mock_config_entry, watts=2000)
+    home.room["devices"] = [{"entity_id": eid, "type": "ac", "role": "auto"} for eid in (AC, AC2)]
+    home.states[AC] = home.ac("off")
+    home.states[AC2] = home.ac("off")
+    coordinator = home.coordinator
+    coordinator._head_area = {AC: AREA, AC2: AREA, OTHER: STUDIO}
+    budget = coordinator._power_budget_manager
+    budget._enabled, budget._available, budget._meter_changed = True, 2800.0, None
+
+    assert coordinator._gate_start("set_hvac_mode", {"entity_id": AC, "hvac_mode": "heat"}) is True
+    assert budget._starts[AREA].parts == {AC: 2000}
+    budget._last_start = None  # The meter moved for another load: only the power is left to hold it
+    assert coordinator._gate_start("set_hvac_mode", {"entity_id": AC2, "hvac_mode": "heat"}) is False
+    assert budget.denial(AREA) == "insufficient_power"
+
+
+@pytest.mark.asyncio
+async def test_a_refused_setpoint_after_a_mode_change_says_so_without_control(hass, mock_config_entry):
+    home = _home(hass, mock_config_entry, hvac_action="idle")
+    home.states[AC].attributes["hvac_modes"] = ["off", "heat", "cool"]
+    entity = _manual(home, controlled=False)
+    entity._logical_targets = MagicMock(return_value=(22.0, 26.0))
+    _other_start_pending(home)
+    with pytest.raises(ValueError, match="not admitted now"):
+        await entity.async_set_hvac_mode(HVACMode.HEAT)
+    assert not [c for c in home.calls if c[1] == "set_temperature" and c[2].get("entity_id") == AC]

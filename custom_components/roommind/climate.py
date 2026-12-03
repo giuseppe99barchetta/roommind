@@ -704,8 +704,8 @@ class RoomMindClimate(RoomMindOverrideClimate):
         # AUTO edits are overrides handled by RoomMind's control loop.
         direction = selected.value
 
+        refused: list[str] = []
         if direction == "heat":
-            controlled = self.coordinator._live_climate_control_active() and room.get("climate_control_enabled", True)
             raw_target = celsius_to_ha_temp(hass, heat)
             for entity_id in trvs:
                 target = quantize_temperature_for_entity(hass, entity_id, raw_target, fallback_step=0.5)
@@ -726,10 +726,9 @@ class RoomMindClimate(RoomMindOverrideClimate):
                         {"entity_id": entity_id, "temperature": target},
                         blocking=True,
                     )
-                    if not sent and not is_held(entity_id) and not controlled:
-                        # A paused unit restarts with it and another start is not in the meter yet;
-                        # under control the next cycle sends the saved target again
-                        raise ValueError(f"The start of {entity_id} is not admitted now; try again in a few minutes")
+                    if not sent:
+                        refused.append(entity_id)
+            self._raise_unsent_setpoints(refused)
             return
 
         if direction in ("cool", "dry"):
@@ -858,6 +857,7 @@ class RoomMindClimate(RoomMindOverrideClimate):
         if not acs:
             return
         compressor = self.coordinator._compressor_manager
+        refused: list[str] = []
         for entity_id in acs:
             state = hass.states.get(entity_id)
             supported = state.attributes.get("hvac_modes", []) if state else []
@@ -889,13 +889,27 @@ class RoomMindClimate(RoomMindOverrideClimate):
                     data["temperature"] = quantize_temperature_for_entity(
                         hass, entity_id, celsius_to_ha_temp(hass, target), fallback_step=1.0
                     )
-                await async_climate_call(hass, "set_temperature", data, blocking=True)
+                if not await async_climate_call(hass, "set_temperature", data, blocking=True):
+                    refused.append(entity_id)
             if is_held(entity_id):  # The hold blocked the commands above
                 continue
             if mode in ("heat", "cool", "dry"):
                 compressor.update_member(entity_id, True)
             else:
                 self.coordinator._stop_member(entity_id)
+        self._raise_unsent_setpoints(refused)
+
+    def _raise_unsent_setpoints(self, refused: list[str]) -> None:
+        """A setpoint refused at its command (a paused unit would restart beside another start).
+
+        Under control the next cycle sends the saved target again; otherwise the user is told.
+        """
+        room = self._room() or {}
+        if self.coordinator._live_climate_control_active() and room.get("climate_control_enabled", True):
+            return
+        unsent = [eid for eid in refused if not is_held(eid)]
+        if unsent:
+            raise ValueError(f"The setpoint of {', '.join(unsent)} is not admitted now; try again in a few minutes")
 
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         if fan_mode not in self._capabilities().fan_modes:
