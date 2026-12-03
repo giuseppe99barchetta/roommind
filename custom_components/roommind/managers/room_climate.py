@@ -8,6 +8,7 @@ from homeassistant.components.climate import ClimateEntityFeature
 from homeassistant.core import HomeAssistant
 
 from ..const import make_roommind_context
+from ..control.adaptive_fan import SPEED_RANK, limit_fan_mode
 from ..utils.climate_commands import async_climate_call
 from ..utils.device_utils import get_ac_eids, get_trv_eids
 
@@ -67,6 +68,23 @@ def fan_mode_from_physical(modes: tuple[str, ...], fan_mode: str) -> str:
     if not _has_inverted_ultra_fan_modes(modes):
         return fan_mode
     return _INVERTED_ULTRA_FAN_MODES.get(fan_mode.lower(), fan_mode)
+
+
+def capped_fan_mode(speeds: list[str], desired: str | None, maximum: str | None, current: str | None) -> str | None:
+    """The physical speed to write under the device's ceiling (`max_fan_mode`), None for no write.
+
+    Without a wish RoomMind only lowers a device that runs above the ceiling; it never raises it.
+    """
+    if not maximum:
+        return desired or None
+    modes = tuple(speeds)
+    if desired:
+        return limit_fan_mode(speeds, fan_mode_from_physical(modes, desired), maximum)
+    logical = fan_mode_from_physical(modes, current) if current else ""
+    rank, cap = SPEED_RANK.get(logical.lower()), SPEED_RANK.get(maximum)
+    if rank is None or cap is None or rank <= cap:
+        return None
+    return limit_fan_mode(speeds, logical, maximum)
 
 
 def room_capabilities(hass: HomeAssistant, room: dict) -> RoomClimateCapabilities:

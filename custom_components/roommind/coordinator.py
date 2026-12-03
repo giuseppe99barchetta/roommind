@@ -111,7 +111,6 @@ from .control.adaptive_fan import (
     MIN_CHANGE_SECONDS,
     HeatingTrend,
     choose_heating_fan_mode,
-    limit_fan_mode,
 )
 from .control.direct_valve import async_release_orphaned_valves, async_release_valve, held_opening
 from .control.mpc_controller import (
@@ -159,7 +158,7 @@ from .managers.recent_temps import RECENT_WINDOW_S, RecentTemps
 from .managers.residual_heat_tracker import AfterglowReading, ResidualHeatLearner, ResidualHeatTracker
 from .managers.room_climate import (
     async_apply_ac_auxiliary_mode,
-    fan_mode_from_physical,
+    capped_fan_mode,
     fan_mode_to_physical,
 )
 from .managers.start_power_learner import StartPowerLearner
@@ -4656,8 +4655,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             physical = state.attributes.get("fan_mode")
             key = (area_id, entity_id)
             previous = self._adaptive_fan_attempts.get(key)
-            if manual_hold and not night_or_profile:
-                continue
+            if manual_hold:
+                continue  # The user's speed holds, at night and in a profile too
             if entity_id in eligible and temperature is not None and target is not None:
                 policy = "adaptive"
                 # Use the device's own names. The real ultra_low/ultra_high speeds
@@ -4679,10 +4678,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 )
                 if desired and (night_active or profile):
                     desired = fan_mode_to_physical(tuple(speeds), desired)
-            maximum = opted_in[entity_id].get("max_fan_mode")
-            if maximum:
-                logical = fan_mode_from_physical(tuple(speeds), desired) if desired else None
-                desired = limit_fan_mode(speeds, logical, maximum)
+            desired = capped_fan_mode(speeds, desired, opted_in[entity_id].get("max_fan_mode"), physical)
             if not desired or desired not in speeds or desired == physical:
                 continue
             # Night/profile transitions take precedence, while all adaptive

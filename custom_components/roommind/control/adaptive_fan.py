@@ -8,7 +8,7 @@ MIN_CHANGE_SECONDS = 300
 MANUAL_HOLD_SECONDS = 7200
 _TIER_LIMITS = (0.5, 1.0, 2.0, 3.0)
 _HYSTERESIS = 0.2
-_SPEED_RANK = {
+SPEED_RANK = {
     "quiet": 0,
     "silent": 0,
     "low": 1,
@@ -36,7 +36,7 @@ def choose_heating_fan_mode(
     """
     if not all(math.isfinite(v) for v in (temperature, target, demand)):
         return None
-    speeds = {mode: _SPEED_RANK[mode.lower()] for mode in supported if mode.lower() in _SPEED_RANK}
+    speeds = {mode: SPEED_RANK[mode.lower()] for mode in supported if mode.lower() in SPEED_RANK}
     if len(set(speeds.values())) < 2:
         return None
     error = max(0.0, target - temperature)
@@ -62,14 +62,14 @@ def choose_heating_fan_mode(
 
 def limit_fan_mode(supported: list[str], desired: str | None, maximum: str) -> str | None:
     """Select a supported discrete logical speed without exceeding the ceiling."""
-    cap = _SPEED_RANK.get(maximum)
+    cap = SPEED_RANK.get(maximum)
     if cap is None:
         return desired
-    allowed = {mode: _SPEED_RANK[mode.lower()] for mode in supported if mode.lower() in _SPEED_RANK}
+    allowed = {mode: SPEED_RANK[mode.lower()] for mode in supported if mode.lower() in SPEED_RANK}
     allowed = {mode: rank for mode, rank in allowed.items() if rank <= cap}
     if not allowed:
         return None
-    wanted = _SPEED_RANK.get((desired or "").lower(), cap)
+    wanted = SPEED_RANK.get((desired or "").lower(), cap)
     return max(allowed, key=lambda mode: (min(allowed[mode], wanted), -abs(allowed[mode] - wanted), mode))
 
 

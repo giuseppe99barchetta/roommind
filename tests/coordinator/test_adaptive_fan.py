@@ -60,13 +60,16 @@ async def test_high_demand_uses_the_highest_unambiguous_speed(hass, mock_config_
 
 
 @pytest.mark.asyncio
-async def test_night_profile_and_manual_hold_take_priority(hass, mock_config_entry):
+async def test_a_manual_speed_holds_at_night_then_night_and_profile_apply(hass, mock_config_entry):
     coordinator = _create_coordinator(hass, mock_config_entry)
     set_ac(hass)
     with patch.object(hass.services, "async_call", new_callable=AsyncMock) as call:
         coordinator.hold_adaptive_fan("bedroom")
         await apply(coordinator)
-        call.assert_not_awaited()
+        await apply(coordinator, night=True)
+        await apply(coordinator, {**room(), "active_profile": "work"})
+        call.assert_not_awaited()  # The user's speed holds, at night and in a profile too
+        coordinator._adaptive_fan_manual_until["bedroom"] = 0  # The hold ends
         await apply(coordinator, night=True)
         call.assert_awaited_once()
         assert call.await_args.args[2]["fan_mode"] == "low"
@@ -191,3 +194,33 @@ async def test_capped_preferences_never_send_an_ambiguous_ultra_speed(
     with patch.object(hass.services, "async_call", new_callable=AsyncMock) as call:
         await apply(coordinator, config, night=night)
         assert call.await_args.args[2]["fan_mode"] == expected
+
+
+@pytest.mark.parametrize(
+    ("desired", "current", "expected"),
+    [
+        ("", "auto", None),  # No wish: a device on auto is not forced up to the ceiling
+        ("", "low", None),
+        ("", "high", "medium"),  # Only lowered when it runs above the ceiling
+        ("high", "auto", "medium"),
+        ("low", "auto", "low"),
+    ],
+)
+def test_the_ceiling_only_lowers(desired, current, expected):
+    from custom_components.roommind.managers.room_climate import capped_fan_mode
+
+    assert capped_fan_mode(["auto", "low", "medium", "high"], desired, "medium", current) == expected
+    assert capped_fan_mode(["auto", "low", "medium", "high"], desired, "", current) == (desired or None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("speed", "written"), [("auto", None), ("high", "medium")])
+async def test_a_capped_device_without_a_room_speed_is_never_raised(hass, mock_config_entry, speed, written):
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    set_ac(hass, speed=speed)
+    config = {**room(enabled=False), "room_fan_mode": ""}
+    config["devices"][0]["max_fan_mode"] = "medium"
+    with patch.object(hass.services, "async_call", new_callable=AsyncMock) as call:
+        await apply(coordinator, config)
+    sent = [c.args[2]["fan_mode"] for c in call.await_args_list]
+    assert sent == ([written] if written else [])
