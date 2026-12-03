@@ -496,6 +496,9 @@ async def websocket_list_rooms(
             "mold_risk_level": live.get("mold_risk_level", "ok"),
             "mold_surface_rh": live.get("mold_surface_rh"),
             "mold_prevention_active": live.get("mold_prevention_active", False),
+            "mold_prevention_reason": live.get("mold_prevention_reason"),
+            "humidity_problem": live.get("humidity_problem"),
+            "mold_exposure_hours_7d": live.get("mold_exposure_hours_7d"),
             "mold_prevention_strategy": live.get("mold_prevention_strategy"),
             # Air quality for the dashboard hints (#267)
             "co2": live.get("co2"),

@@ -71,6 +71,8 @@ NORMAL_ROOM_KEYS = {
     "mold_risk_level",
     "mold_surface_rh",
     "mold_prevention_active",
+    "mold_prevention_reason",
+    "humidity_problem",
     "mold_prevention_strategy",
     "shading_factor",
     "q_occupancy",
@@ -146,6 +148,8 @@ OUTDOOR_ROOM_KEYS = {
     "mold_risk_level",
     "mold_surface_rh",
     "mold_prevention_active",
+    "mold_prevention_reason",
+    "humidity_problem",
     "shading_factor",
     "n_observations",
     "blind_position",
@@ -337,7 +341,7 @@ class TestProcessRoomSnapshot:
                 extra={"climate.bedroom_ac": ("dry", {"hvac_modes": ["off", "heat", "cool", "dry"]})},
             )
         )
-        coordinator._evaluate_mold_risk = AsyncMock(return_value=("ok", 65.9, True, "dry", None))
+        coordinator._evaluate_mold_risk = AsyncMock(return_value=("ok", 65.9, True, "dry", None, True, None))
 
         result = await coordinator._async_process_room(room, store.get_settings(), [])
 
@@ -553,3 +557,38 @@ async def test_preconditioning_switch_decides_the_schedule_lookahead(
     await coordinator._async_process_room(room, store.get_settings(), [])
 
     assert resolvers and all((r is not None) is looks_ahead for r in resolvers)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("exposure", "reliable", "prevention", "modes", "expected"),
+    [
+        (30.0, True, True, ["off", "cool", "dry"], "persistent"),
+        (10.0, True, True, ["off", "cool", "dry"], None),  # Not a day this week
+        (30.0, False, True, ["off", "cool", "dry"], None),  # The wall is only guessed
+        (30.0, True, False, ["off", "cool", "dry"], None),  # Prevention off
+        (30.0, True, True, ["off", "cool"], None),  # Nothing could dry it
+    ],
+)
+async def test_humidity_problem_only_when_drying_could_have_helped(
+    hass, mock_config_entry, exposure, reliable, prevention, modes, expected
+):
+    room = {
+        **SAMPLE_ROOM,
+        "devices": [{"entity_id": "climate.bedroom_ac", "type": "ac", "role": "auto"}],
+        "thermostats": [],
+        "acs": ["climate.bedroom_ac"],
+    }
+    settings = {"outdoor_temp_sensor": "sensor.outdoor_temp", "mold_prevention_enabled": prevention}
+    coordinator, store = _setup_coordinator(hass, mock_config_entry, {room["area_id"]: room}, settings)
+    hass.states.get = MagicMock(
+        side_effect=make_mock_states_get(
+            temp="21.0", humidity="70.0", extra={"climate.bedroom_ac": ("off", {"hvac_modes": modes})}
+        )
+    )
+    coordinator._mold_exposure[room["area_id"]] = exposure
+    reason = None if reliable else "estimate_unreliable"
+    coordinator._evaluate_mold_risk = AsyncMock(return_value=("warning", 75.0, False, None, None, reliable, reason))
+    result = await coordinator._async_process_room(room, store.get_settings(), [])
+    assert result["humidity_problem"] == expected
+    assert result["mold_prevention_reason"] == reason

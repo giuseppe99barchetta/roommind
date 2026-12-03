@@ -871,3 +871,105 @@ async def test_italian_notifications_tell_what_to_do(mm):
     assert "82%" in risk["message"] and "Apri le finestre" in risk["message"] and "30 h" in risk["message"]
     prevention = next(c.kwargs for c in send.call_args_list if c.kwargs["tag_suffix"] == "prevention")
     assert prevention["message"].startswith("Avviato il DRY")
+
+
+# --- Without an outdoor temperature prevention acts on the measured air, not the guess (P4 M1) ---
+
+_PREVENT = {
+    "mold_prevention_enabled": True,
+    "mold_prevention_sustained_minutes": 0,
+    "mold_notifications_enabled": False,
+}
+
+
+@pytest.mark.asyncio
+async def test_without_outdoor_the_guessed_wall_does_not_start_dry(mm):
+    result = await mm.evaluate("bed", "Bed", 24.0, 65, None, _PREVENT, can_dry=True)
+    assert result.risk_level == "warning"  # Shown as before: air 65 % + 10
+    assert not result.prevention_active
+    assert (result.estimate_reliable, result.prevention_reason) == (False, "estimate_unreliable")
+
+
+@pytest.mark.asyncio
+async def test_without_outdoor_a_humid_air_still_starts_dry(mm):
+    result = await mm.evaluate("bed", "Bed", 24.0, 72, None, _PREVENT, can_dry=True)
+    assert result.prevention_active and result.prevention_strategy == "dry"
+    assert result.prevention_reason is None
+
+
+@pytest.mark.asyncio
+async def test_without_outdoor_a_guessed_critical_wall_does_not_wake_the_night(mm):
+    result = await mm.evaluate("bed", "Bed", 24.0, 72, None, _PREVENT, can_dry=True, night_phase="night")
+    assert result.risk_level == "critical"  # Guessed 82 %
+    assert not result.prevention_active
+
+
+@pytest.mark.asyncio
+async def test_the_reason_needs_prevention_on(mm):
+    settings = {**_PREVENT, "mold_prevention_enabled": False, "mold_detection_enabled": True}
+    result = await mm.evaluate("bed", "Bed", 24.0, 65, None, settings, can_dry=True)
+    assert result.prevention_reason is None
+    off = await mm.evaluate("liv", "Liv", 24.0, 65, None, _PREVENT, can_dry=True, automation_enabled=False)
+    assert off.prevention_reason is None
+
+
+@pytest.mark.asyncio
+async def test_without_outdoor_a_session_keeps_its_hysteresis_and_minimum_run(mm):
+    with (
+        patch("custom_components.roommind.managers.mold_manager.time") as clock,
+        patch("custom_components.roommind.managers.mold_manager.dismiss_mold_notification"),
+    ):
+        clock.time.return_value = 1000
+        assert (await mm.evaluate("bed", "Bed", 24.0, 72, None, _PREVENT, can_dry=True)).prevention_active
+        clock.time.return_value = 1300
+        assert (await mm.evaluate("bed", "Bed", 24.0, 67, None, _PREVENT, can_dry=True)).prevention_active
+        assert (await mm.evaluate("bed", "Bed", 24.0, 60, None, _PREVENT, can_dry=True)).prevention_active
+        clock.time.return_value = 1601
+        assert not (await mm.evaluate("bed", "Bed", 24.0, 64, None, _PREVENT, can_dry=True)).prevention_active
+
+
+@pytest.mark.asyncio
+async def test_bootstrap_without_outdoor_does_not_seed_prevention_from_the_guess(mm):
+    now = 100_000.0
+    rows = _humid_rows(now - 150 * 60, now - 60, current_humidity="66", outdoor_temp="")
+    mm.bootstrap("bed", rows, _EARLY, now=now)
+    assert "bed" not in mm._surface_risk_since
+    assert "bed" in mm._early_risk_since  # Air 66 % is past the early zone on its own
+
+
+def _released_mold_manager():
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    name = "custom_components.roommind.managers._mold_released"
+    spec = importlib.util.spec_from_loader(name, loader=None)
+    released = importlib.util.module_from_spec(spec)
+    released.__package__ = "custom_components.roommind.managers"
+    sys.modules[name] = released
+    source = (Path(__file__).parent / "released_mold_manager_v1_31_0.py.txt").read_text(encoding="utf-8")
+    exec(compile(source, "mold_released.py", "exec"), released.__dict__)
+    return released
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("temp", [16.0, 21.0, 24.0])
+@pytest.mark.parametrize("rh", [55, 64, 68, 72, 78, 85])
+@pytest.mark.parametrize("night", [None, "night"])
+async def test_with_an_outdoor_temperature_decisions_are_unchanged(hass, temp, rh, night):
+    released = _released_mold_manager()
+    results = []
+    for module in (released, __import__("custom_components.roommind.managers.mold_manager", fromlist=["x"])):
+        manager = module.MoldManager(hass)
+        with (
+            patch.object(module, "time") as clock,
+            patch.object(module, "dismiss_mold_notification"),
+            patch.object(module, "async_send_mold_notification", AsyncMock()),
+        ):
+            out = []
+            for t, step_rh in ((0, rh), (1800, rh), (3600, rh - 8)):
+                clock.time.return_value = 1000 + t
+                r = await manager.evaluate("bed", "Bed", temp, step_rh, 4.0, _PREVENT, can_dry=True, night_phase=night)
+                out.append((r.risk_level, r.surface_rh, r.prevention_active, r.prevention_strategy))
+            results.append(out)
+    assert results[0] == results[1]

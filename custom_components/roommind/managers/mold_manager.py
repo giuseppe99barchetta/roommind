@@ -32,6 +32,7 @@ from ..const import (
     MOLD_SURFACE_RH_WARNING,
 )
 from ..utils.mold_utils import (
+    _risk_from_surface_rh,
     air_rh_for_surface,
     airing_recommended,
     calculate_mold_risk,
@@ -70,6 +71,32 @@ def _risk_flags(
             "risk": rh_room >= threshold or surface_risky,
             # Only a dedicated dehumidifier acts this early (no thermal side effect).
             "early_risk": surface_rh >= MOLD_SURFACE_RH_EARLY,
+            "surface_risk": surface_risky,
+            "critical_risk": risk_level == MOLD_RISK_CRITICAL,
+        },
+    )
+
+
+def _prevention_flags(
+    t_room: float,
+    rh_room: float,
+    t_outdoor: float | None,
+    threshold: float,
+    f_rsi: float = DEFAULT_MOLD_F_RSI,
+) -> tuple[str, float, dict[str, bool]]:
+    """What prevention acts on. Without an outdoor temperature the wall is only guessed (air RH + 10):
+    prevention then takes the measured air RH as the wall's, its lower bound, and never acts on the guess.
+    """
+    if t_outdoor is not None:
+        return _risk_flags(t_room, rh_room, t_outdoor, threshold, f_rsi)
+    risk_level = _risk_from_surface_rh(rh_room)
+    surface_risky = risk_level in (MOLD_RISK_WARNING, MOLD_RISK_CRITICAL)
+    return (
+        risk_level,
+        rh_room,
+        {
+            "risk": rh_room >= threshold or surface_risky,
+            "early_risk": rh_room >= MOLD_SURFACE_RH_EARLY,
             "surface_risk": surface_risky,
             "critical_risk": risk_level == MOLD_RISK_CRITICAL,
         },
@@ -122,6 +149,10 @@ class MoldResult:
     prevention_strategy: str | None = None
     # Air RH a dedicated dehumidifier must reach to dry the wall (mold runs).
     dehumidify_target: float | None = None
+    # False while no outdoor temperature is known: the wall is only guessed, prevention uses the air RH
+    estimate_reliable: bool = True
+    # "estimate_unreliable": the guessed wall would start prevention, the measured air does not
+    prevention_reason: str | None = None
 
 
 class MoldManager:
@@ -185,6 +216,10 @@ class MoldManager:
         )
         result.risk_level = risk_level
         result.surface_rh = surface_rh
+        result.estimate_reliable = self._outdoor_ema[0] is not None
+        p_level, p_srh, p_flags = _prevention_flags(
+            current_temp, current_humidity, self._outdoor_ema[0], threshold, f_rsi
+        )
 
         is_risky = flags["risk"]
         sustained_minutes = settings.get(
@@ -253,16 +288,16 @@ class MoldManager:
             self._risk_since.pop(area_id, None)
             self._throttler.clear(f"detect_{area_id}")
 
-        surface_risky = flags["surface_risk"]
+        surface_risky = p_flags["surface_risk"]
         if surface_risky:
             self._surface_risk_since.setdefault(area_id, now)
         else:
             self._surface_risk_since.pop(area_id, None)
-        if risk_level == MOLD_RISK_CRITICAL:
+        if p_level == MOLD_RISK_CRITICAL:
             self._critical_risk_since.setdefault(area_id, now)
         else:
             self._critical_risk_since.pop(area_id, None)
-        if flags["early_risk"]:
+        if p_flags["early_risk"]:
             self._early_risk_since.setdefault(area_id, now)
         else:
             self._early_risk_since.pop(area_id, None)
@@ -282,14 +317,14 @@ class MoldManager:
             surface_risky
             and (
                 now - self._surface_risk_since[area_id] >= sustained
-                or (risk_level == MOLD_RISK_CRITICAL and now - self._critical_risk_since[area_id] >= critical_sustained)
+                or (p_level == MOLD_RISK_CRITICAL and now - self._critical_risk_since[area_id] >= critical_sustained)
             )
-        ) or (use_dehumidifier and flags["early_risk"] and now - self._early_risk_since[area_id] >= sustained)
+        ) or (use_dehumidifier and p_flags["early_risk"] and now - self._early_risk_since[area_id] >= sustained)
         # Once active, hold for at least ten minutes (unless the room gets
         # too cold); later stop when the surface is clearly below the start zone.
         start_zone = MOLD_SURFACE_RH_EARLY if use_dehumidifier else MOLD_SURFACE_RH_WARNING
         held = activated and (
-            surface_rh >= start_zone - MOLD_HYSTERESIS
+            p_srh >= start_zone - MOLD_HYSTERESIS
             or now - self._prevention_started.get(area_id, now) < MOLD_PREVENTION_MIN_RUN_MINUTES * 60
         )
         # Earlier RoomMind settings allowed DRY as low as 20°C. Respect any
@@ -314,7 +349,7 @@ class MoldManager:
         # At night the AC compressor only runs for a serious risk: a critical
         # wall or one that spent many hours near condensation this week.
         # (A dedicated dehumidifier gets no night_phase and may run anyway.)
-        serious = risk_level == MOLD_RISK_CRITICAL or (exposure_hours or 0.0) >= MOLD_EXPOSURE_HIGH_HOURS
+        serious = p_level == MOLD_RISK_CRITICAL or (exposure_hours or 0.0) >= MOLD_EXPOSURE_HIGH_HOURS
         quiet_night = night_phase == "night" and not serious
         # An open window ends the session without a retry pause: nothing can
         # be dried meanwhile, so it must not burn the session's runtime cap.
@@ -373,7 +408,7 @@ class MoldManager:
                         self.hass,
                         area_id,
                         prev_targets,
-                        message=text[f"prevention_{result.prevention_strategy}"].format(srh=f"{surface_rh:.0f}"),
+                        message=text[f"prevention_{result.prevention_strategy}"].format(srh=f"{p_srh:.0f}"),
                         title=text["prevention_title"].format(room=area_name),
                         tag_suffix="prevention",
                     )
@@ -392,6 +427,18 @@ class MoldManager:
 
         if not is_risky and surface_rh < MOLD_SURFACE_RH_WARNING - MOLD_HYSTERESIS:
             dismiss_mold_notification(self.hass, area_id, "risk")
+
+        guessed = flags["surface_risk"] or (use_dehumidifier and flags["early_risk"])
+        measured = p_flags["surface_risk"] or (use_dehumidifier and p_flags["early_risk"])
+        if (
+            not result.estimate_reliable
+            and settings.get("mold_prevention_enabled")
+            and automation_enabled
+            and not result.prevention_active
+            and guessed
+            and not measured
+        ):
+            result.prevention_reason = "estimate_unreliable"
 
         return result
 
@@ -448,7 +495,12 @@ class MoldManager:
             previous_ts = ts
             if t_out is not None:
                 smoothed, smoothed_ts = smooth_outdoor(smoothed, smoothed_ts, t_out, ts), ts
-            for name, active in _risk_flags(t, rh, smoothed, threshold, f_rsi)[2].items():
+            # The notification timer follows the shown estimate, prevention's timers what prevention acts on
+            flags = {
+                **_prevention_flags(t, rh, smoothed, threshold, f_rsi)[2],
+                "risk": _risk_flags(t, rh, smoothed, threshold, f_rsi)[2]["risk"],
+            }
+            for name, active in flags.items():
                 if active:
                     since.setdefault(name, ts)
                 else:

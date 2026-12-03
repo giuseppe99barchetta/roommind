@@ -77,6 +77,7 @@ from .const import (
     MODE_IDLE,
     MOLD_BOOTSTRAP_LOOKBACK_SECONDS,
     MOLD_EXPOSURE_DAYS,
+    MOLD_EXPOSURE_HIGH_HOURS,
     MOLD_EXPOSURE_REFRESH_SECONDS,
     MOLD_PREVENTION_DRY_STOP_TEMPERATURE,
     MOLD_PREVENTION_MAX_RUN_MINUTES,
@@ -1413,8 +1414,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         current_humidity: float | None,
         settings: dict,
         room: dict,
-    ) -> tuple[str, float | None, bool, str | None, float | None]:
-        """Evaluate mold risk and select an automatic prevention strategy."""
+    ) -> tuple[str, float | None, bool, str | None, float | None, bool, str | None]:
+        """Evaluate mold risk and select an automatic prevention strategy.
+
+        Also whether the wall estimate is reliable (an outdoor temperature is known) and why prevention waits.
+        """
         ac_modes: set[str] = set()
         for eid in get_ac_eids(room.get("devices", [])):
             state = self.hass.states.get(eid)
@@ -1451,6 +1455,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             mold.prevention_active,
             mold.prevention_strategy,
             mold.dehumidify_target,
+            mold.estimate_reliable,
+            mold.prevention_reason,
         )
 
     async def _notify_window_open(
@@ -2591,6 +2597,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 "mold_risk_level": "ok",
                 "mold_surface_rh": None,
                 "mold_prevention_active": False,
+                "mold_prevention_reason": None,
+                "humidity_problem": None,
                 "shading_factor": 1.0,
                 "n_observations": 0,
                 "blind_position": None,
@@ -2610,6 +2618,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             mold_prevention_active_room,
             mold_prevention_strategy,
             _,
+            mold_estimate_reliable,
+            mold_prevention_reason,
         ) = (
             self._humidity_mold_snapshot[area_id]
             if area_id in self._humidity_mold_snapshot
@@ -3981,7 +3991,22 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         else:
             self._airing_rooms.discard(area_id)
         room_state["airing_recommended"] = airing
-        room_state["mold_exposure_hours_7d"] = self._mold_exposure.get(area_id)
+        exposure = self._mold_exposure.get(area_id)
+        room_state["mold_exposure_hours_7d"] = exposure
+        room_state["mold_prevention_reason"] = mold_prevention_reason
+        # A wall humid for a day or more this week although something could dry it: not a control problem
+        can_dry = any(
+            "dry" in ((state.attributes.get("hvac_modes") or []) if state else [])
+            for state in (self.hass.states.get(eid) for eid in get_ac_eids(room.get("devices", [])))
+        )
+        room_state["humidity_problem"] = (
+            "persistent"
+            if (exposure or 0.0) >= MOLD_EXPOSURE_HIGH_HOURS
+            and settings.get("mold_prevention_enabled")
+            and mold_estimate_reliable
+            and (can_dry or self._dehumidifier_manager.suppress_ac_dry(area_id))
+            else None
+        )
         room_state["indoor_abs_humidity"] = (
             round(absolute_humidity(current_temp, current_humidity), 1)
             if current_temp is not None and current_humidity is not None
