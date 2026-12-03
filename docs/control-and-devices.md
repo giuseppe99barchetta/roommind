@@ -212,6 +212,41 @@ A choice lasts for the time picked (1, 2 or 4 hours, or until changed); the enti
 
 It only routes the heat. A room heats only below its target, the boiler keeps its requests, minimum open valves and waits, and the power limit always applies. A suspended AC comes first. Rooms without smart source selection that have both radiators and an AC are not routed.
 
+### Heat Source Strategy
+
+**Source strategy**, on the room's page, is a lasting choice of which source heats the room. It is apart from the timed **Heat source** choice above, which comes first while it runs. Device suspensions and every protection also come first. The strategy applies only to rooms with smart source selection, while heating, and not to **Heat pump / Hybrid / Boiler**.
+
+| Strategy | Meaning |
+| --- | --- |
+| Automatic | RoomMind picks the source, as configured above. This is the default. |
+| Prefer heat pump (AC) | The AC heats, even when it is cold outside. The radiators only help in the cases allowed below. |
+| Prefer radiators | The radiators heat. The AC only helps in the cases allowed below. |
+| Heat pump (AC) only | Only the AC heats. If it cannot run, the room waits. |
+| Radiators only | Only the radiators heat. The AC never heats the room. |
+
+With a **Prefer** strategy, **When the other source may help** sets when the other source steps in:
+
+| Case | Default | Meaning |
+| --- | --- | --- |
+| Preferred source unavailable | on | After 10 minutes without a usable device (offline or suspended). Waiting for power, compressor protection or the boiler does not count. |
+| Too cold for the AC | on | Below the AC's minimum outdoor temperature. |
+| Long wait for power | off | The radiators heat while the AC waits for power longer than **Radiators after waiting for power**. |
+| Large temperature gap | off | Both sources heat together when the room is far below its target. |
+| Preferred source too weak | off | The other source helps when RoomMind has learned that the preferred one cannot reach the target on its own, for example a radiator behind a door. See below. |
+
+The room's page shows the strategy in use and why the other source is or is not helping.
+
+### What Each Source Can Do
+
+In a room with both radiators and an AC, RoomMind learns how fast each one heats the room. It learns from half-hour stretches where one source heats alone, once that source has run for 20 minutes. The first minutes after a source starts or stops and open windows are left out. Stretches where both heat teach only the sum of the two.
+
+- **Analytics → Model** shows each source's heating rate, how sure RoomMind is, and the highest temperature above outdoors it can hold. A source needs several hours of its own heating first.
+- **Relearn** on each source's tile forgets only what was learned about that source. Use it after moving furniture away from a radiator or servicing the AC. The rest of the room's model stays.
+- Once a source is known, the controller plans with that source's own rate. Until then, nothing changes.
+- **Preferred source too weak** uses this: the other source helps when the preferred one, at its learned rate, cannot reach the target at the current outdoor temperature. The verdict holds for at least 30 minutes. Without enough learning, the room says so and nothing changes.
+
+Learning never changes the strategy or any other setting.
+
 ### Radiators While The AC Waits For Power
 
 **Radiators after waiting for power** (`power_wait_radiator_minutes`, under **Heating system**; 0 turns it off) helps when another appliance, such as a washing machine heating its water, leaves too little power for the AC. Once a room's AC has waited this long for power, its radiators heat until the AC gets power again; then the AC takes over.
