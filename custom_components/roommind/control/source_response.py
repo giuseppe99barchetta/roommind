@@ -171,7 +171,7 @@ class SourceResponse:
         p00 = self.P[0][0] - k[0] * ph[0]
         p01 = self.P[0][1] - k[0] * ph[1]
         p11 = self.P[1][1] - k[1] * ph[1]
-        self.P = [[max(p00, 1e-9), p01], [p01, max(p11, 1e-9)]]
+        self.P = _psd(p00, p01, p11)
         if pf_rad >= SOURCE_RESPONSE_EXCLUSIVE_MIN and pf_ac <= SOURCE_RESPONSE_EXCLUSIVE_MAX:
             self.n[RADIATORS] += batches
         elif pf_ac >= SOURCE_RESPONSE_EXCLUSIVE_MIN and pf_rad <= SOURCE_RESPONSE_EXCLUSIVE_MAX:
@@ -205,7 +205,8 @@ class SourceResponse:
             b = [float(v) for v in data["b"]]
             P = [[float(v) for v in row] for row in data["P"]]
             n = [int(v) for v in data["n"]]
-        except (KeyError, TypeError, ValueError):
+            n_mixed = int(data.get("n_mixed", 0) or 0)
+        except (KeyError, TypeError, ValueError, OverflowError):
             return None
         if len(b) != 2 or len(n) != 2 or len(P) != 2 or any(len(row) != 2 for row in P):
             return None
@@ -213,7 +214,15 @@ class SourceResponse:
             return None
         learner = cls(b[0], 1.0, **bounds)
         learner.b = [min(max(v, learner._rate_min), learner._rate_max) for v in b]
-        learner.P = [[max(P[0][0], 1e-9), P[0][1]], [P[0][1], max(P[1][1], 1e-9)]]
+        learner.P = _psd(P[0][0], P[0][1], P[1][1])
         learner.n = [max(0, v) for v in n]
-        learner.n_mixed = max(0, int(data.get("n_mixed", 0) or 0))
+        learner.n_mixed = max(0, n_mixed)
         return learner
+
+
+def _psd(p00: float, p01: float, p11: float) -> list[list[float]]:
+    """A symmetric covariance kept positive (semi)definite despite rounding and floors."""
+    p00, p11 = max(p00, 1e-9), max(p11, 1e-9)
+    bound = math.sqrt(p00 * p11) * 0.999
+    p01 = min(max(p01, -bound), bound)
+    return [[p00, p01], [p01, p11]]

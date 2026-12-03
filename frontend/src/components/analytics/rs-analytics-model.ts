@@ -558,7 +558,7 @@ export class RsAnalyticsModel extends LitElement {
           html`<rs-confirm-button
             .label=${localize(`analytics.relearn_${source}`, l)}
             .confirmMessage=${localize("analytics.relearn_confirm", l, {
-              source: localize(`analytics.source_${source}`, l),
+              source: localize(`analytics.source_name_${source}`, l),
             })}
             icon="mdi:restart"
             @confirmed=${() => this._relearn(source)}

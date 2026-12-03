@@ -137,11 +137,12 @@ def route(
         return reason
 
     if usable_preferred:
+        # Before the boiler hold: a weak AC keeps heating beside the radiators it called in
+        if insufficient and pol.allows("response") and usable_other:
+            return heat_with(usable_preferred | usable_other, "fallback_insufficient_response")
         if hold_radiators and preferred == "ac" and usable_other:
             # The AC is back, but the boiler run the fallback started is still young
             return heat_with(usable_other, "fallback_hold_boiler_min_run")
-        if insufficient and pol.allows("response") and usable_other:
-            return heat_with(usable_preferred | usable_other, "fallback_insufficient_response")
         if plan.active_sources == "both" and pol.allows("deficit") and usable_other:
             return heat_with(usable_preferred | usable_other, "fallback_deficit", keep_fractions=True)
         return heat_with(usable_preferred, "preferred_heat_pump" if preferred == "ac" else "preferred_radiators")

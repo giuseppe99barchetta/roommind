@@ -427,6 +427,8 @@
   "analytics.relearn_radiators": "Réapprendre les radiateurs",
   "analytics.relearn_ac": "Réapprendre la clim",
   "analytics.relearn_confirm": "Oublier ce qui a été appris sur {source} dans cette pièce ? À utiliser après avoir déplacé un radiateur ou un capteur, ou remplacé un appareil. Le reste du modèle est conservé.",
+  "analytics.source_name_radiators": "les radiateurs",
+  "analytics.source_name_ac": "la clim",
   "analytics.relearn_done": "L'apprentissage recommence pour cette source.",
   "analytics.cooling_rate": "Puissance de refroidissement",
   "analytics.solar_gain": "Gain solaire",

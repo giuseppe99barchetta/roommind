@@ -427,6 +427,8 @@
   "analytics.relearn_radiators": "Heizkörper neu lernen",
   "analytics.relearn_ac": "Klimagerät neu lernen",
   "analytics.relearn_confirm": "Das Gelernte über {source} in diesem Raum vergessen? Nach dem Versetzen eines Heizkörpers oder Sensors oder dem Tausch eines Geräts. Der Rest des Modells bleibt.",
+  "analytics.source_name_radiators": "die Heizkörper",
+  "analytics.source_name_ac": "das Klimagerät",
   "analytics.relearn_done": "Das Lernen beginnt für diese Quelle neu.",
   "analytics.cooling_rate": "Kühlstärke",
   "analytics.solar_gain": "Solargewinn",

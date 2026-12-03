@@ -24,6 +24,7 @@ from custom_components.roommind.websocket_api import (
     websocket_list_rooms,
     websocket_override_clear,
     websocket_override_set,
+    websocket_reset_source,
     websocket_save_room,
     websocket_save_settings,
     websocket_thermal_reset,
@@ -3419,3 +3420,29 @@ async def test_rooms_list_sends_the_heat_source_strategy(ws_hass, store, connect
     assert rooms["studio"]["live"]["heat_source_strategy"] == "prefer_ac"
     assert rooms["studio"]["heat_source_strategy"] == "prefer_ac"
     assert rooms["sala"]["heat_source_fallback_power"] is False
+
+
+_reset_source = inspect.unwrap(websocket_reset_source)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("known", "sent"), [(True, "result"), (False, "error")])
+async def test_relearning_one_source(ws_hass, connection, known, sent):
+    coordinator = MagicMock()
+    coordinator.reset_heat_source_response = MagicMock(return_value=known)
+    ws_hass.data[DOMAIN]["coordinator"] = coordinator
+    msg = {"id": 7, "type": "roommind/model/reset_source", "area_id": "bed", "source": "radiators"}
+    await _reset_source(ws_hass, connection, msg)
+    coordinator.reset_heat_source_response.assert_called_once_with("bed", "radiators")
+    if sent == "result":
+        connection.send_result.assert_called_once_with(7, {"success": True})
+    else:
+        connection.send_error.assert_called_once_with(7, "not_found", ANY)
+
+
+def test_relearning_needs_a_known_source():
+    import voluptuous as vol
+
+    schema = websocket_reset_source._ws_schema
+    with pytest.raises(vol.Invalid):
+        schema({"id": 1, "type": "roommind/model/reset_source", "area_id": "bed", "source": "boiler"})
