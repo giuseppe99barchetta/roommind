@@ -102,12 +102,19 @@ def test_requested_follows_the_room_mode(hass, mock_config_entry):
 
 @pytest.mark.parametrize(
     ("mode", "window", "force", "expected"),
-    [("dry", True, False, "idle"), ("fan_only", True, False, "fan_only"), ("fan_only", False, True, "idle")],
+    [
+        ("dry", True, False, "idle"),
+        ("fan_only", True, False, "fan_only"),
+        ("fan_only", False, True, "idle"),
+        ("fan_only_no_keep", True, False, "idle"),
+    ],
 )
 def test_a_window_or_a_forced_stop_pauses_the_auxiliary_mode(hass, mock_config_entry, mode, window, force, expected):
     coordinator = _create_coordinator(hass, mock_config_entry)
     hass.states.get.side_effect = {}.get
-    room = {**ROOM, "room_hvac_mode": mode}
+    room = {**ROOM, "room_hvac_mode": mode.removesuffix("_no_keep")}
+    if mode.endswith("_no_keep"):
+        room["keep_fan_only_on_window_open"] = False
     with patch.object(coordinator._energy_manager, "read_power_breakdown", return_value=(0, 0, {})):
         chain = coordinator._device_chain(room, "idle", None, [], set(), force_off=force, window_open=window)
     assert chain[0]["requested"] == expected
@@ -135,6 +142,8 @@ def test_reported_and_delivering(hass, mock_config_entry):
     for state, action in (("dry", "drying"), ("fan_only", "fan")):
         assert _chain(hass, mock_config_entry, {AC: _state(state, hvac_action=action)}, mode="idle")[AC]["delivering"]
     assert _chain(hass, mock_config_entry, {AC: _state("heat", hvac_action="defrosting")})[AC]["delivering"] is False
+    # Only the fan blows in heat mode: no heat comes out
+    assert _chain(hass, mock_config_entry, {AC: _state("heat", hvac_action="fan")})[AC]["delivering"] is False
 
 
 @pytest.mark.asyncio
