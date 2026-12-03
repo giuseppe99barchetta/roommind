@@ -29,6 +29,15 @@ async def test_records_the_value_and_keeps_the_time_of_the_last_change():
 
 
 @pytest.mark.asyncio
+async def test_a_setpoint_sent_with_its_mode_records_the_setpoint():
+    hass = _hass()
+    with patch.object(climate_commands, "time", side_effect=[100.0, 200.0]):
+        await async_climate_call(hass, "set_temperature", {"entity_id": AC, "temperature": 21, "hvac_mode": "heat"})
+        await async_climate_call(hass, "set_temperature", {"entity_id": AC, "temperature": 22, "hvac_mode": "heat"})
+    assert last_sent(AC) == {"service": "set_temperature", "value": 22, "sent_at": 200.0, "changed_at": 200.0}
+
+
+@pytest.mark.asyncio
 async def test_a_range_setpoint_is_one_value():
     await async_climate_call(
         _hass(), "set_temperature", {"entity_id": AC, "target_temp_low": 20, "target_temp_high": 24}

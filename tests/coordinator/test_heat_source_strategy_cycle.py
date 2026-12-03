@@ -533,3 +533,34 @@ async def test_ac_only_waiting_for_power_wakes_no_group_master(hass, mock_config
     home.power(3000)  # a later grant still starts it
     await _at(home, 60)
     assert home.started(AC)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("strategy", "reason"),
+    [("prefer_ac", "preferred_heat_pump"), ("prefer_radiators", "preferred_radiators")],
+)
+async def test_after_the_window_closes_the_strategy_resumes(hass, mock_config_entry, strategy, reason):
+    from types import SimpleNamespace
+
+    home = _home(hass, mock_config_entry, strategy, room=15.0, outdoor=10.0)
+    home.room.update({"window_sensors": ["binary_sensor.window"], "window_open_delay": 0, "window_close_delay": 0})
+    home.states["binary_sensor.window"] = SimpleNamespace(state="on", attributes={})
+    assert (await _at(home, 0))["window_open"] is True
+    home.states["binary_sensor.window"] = SimpleNamespace(state="off", attributes={})
+    state = await _at(home, 60)
+    assert state["window_open"] is False
+    assert state["heat_source_reason"] == reason
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("strategy", "reason"),
+    [("prefer_ac", "preferred_heat_pump"), ("prefer_radiators", "preferred_radiators")],
+)
+async def test_without_an_outdoor_temperature_a_strategy_still_heats(hass, mock_config_entry, strategy, reason):
+    home = _home(hass, mock_config_entry, strategy, outdoor=None)
+    state = await home.cycle()
+    assert home.coordinator.outdoor_temp_effective is None
+    assert state["heat_source_reason"] == reason
+    assert home.started(AC) or home.boiler_demand

@@ -176,7 +176,7 @@ The room's page explains RoomMind's choice in plain words:
   - why it is held back, if it is: a suspension, the power budget, the start margin of its compressor group, compressor protection, a valve exercise, the boiler, or the source strategy;
   - the last value RoomMind set, and how long ago it changed;
   - what the device reports;
-  - whether heat or cold actually comes out: from `hvac_action`, or, for an AC without it, from its power sensor (100 W or more). Otherwise it shows "Unknown". For a thermostat this only says whether its valve is open: the thermostat cannot tell whether the boiler runs.
+  - whether it really runs (heats, cools or dries), even when RoomMind did not ask it to, for example a suspended AC that still heats. This comes from `hvac_action`, or, for an AC without it, from its power sensor (100 W or more). Otherwise it shows "Unknown". For a thermostat it only says whether its valve is open: the thermostat cannot tell whether the boiler runs.
 
 Limits: the last value sent is kept in memory, so it is empty after a restart until RoomMind sends something again. Valves driven through a number entity, and the boiler's own commands, are not listed as sent. A defrost or a short compressor pause shows as not running. The same details are in the integration's diagnostics download.
 

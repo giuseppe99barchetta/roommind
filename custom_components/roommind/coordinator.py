@@ -3965,7 +3965,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         room_state["smart_ventilation_until"] = self._smart_ventilation_until.get(area_id)
         room_state["power_budget_blocked"] = bool(budget_blocked_acs)
         room_state["device_chain"] = self._device_chain(
-            room,
+            control_room,
             requested_mode,
             heat_source_plan,
             [
@@ -3976,6 +3976,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 ("boiler_waiting", boiler_wait_eids),
             ],
             policy_off_acs | policy_closed_trvs,
+            force_off=force_off,
+            window_open=window_open,
         )
         changed = self._heat_source_changed_at.get(area_id)
         room_state["heat_source_changed_at"] = (
@@ -4796,6 +4798,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         plan: HeatSourcePlan | None,
         waits: list[tuple[str, set[str]]],
         parked: set[str],
+        *,
+        force_off: bool = False,
+        window_open: bool = False,
     ) -> list[dict]:
         """Per climate device: what RoomMind asks, why it holds it back, what it last sent, what the device reports."""
         devices = [d for d in room.get("devices", []) if d.get("type") in ("ac", "trv")]
@@ -4804,6 +4809,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         _, _, powers = self._energy_manager.read_power_breakdown(room)
         plan_active = {c.entity_id: c.active for c in plan.commands} if plan is not None else {}
         aux = room.get("room_hvac_mode") if room.get("room_hvac_mode") in ("dry", "fan_only") else None
+        if force_off or (window_open and not (aux == "fan_only" and room.get("keep_fan_only_on_window_open", True))):
+            aux = None  # A window or a forced stop pauses it, as the auxiliary mode itself does
         chain: list[dict] = []
         for device in devices:
             eid = device["entity_id"]
@@ -4832,10 +4839,13 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     "setpoint": state.attributes.get("temperature"),
                 }
                 if action is not None:
-                    delivering = action == {"heat": "heating", "cool": "cooling"}.get(requested, "")
+                    # What the device does, whatever RoomMind asked: a held AC that still heats runs
+                    delivering = action in ("heating", "cooling", "drying") or (
+                        action == "fan" and state.state == "fan_only"
+                    )
                 elif state.state == "off":
                     delivering = False
-                elif is_ac and eid in powers and state.state in ("heat", "cool"):
+                elif is_ac and eid in powers:
                     # Hisense reports no hvac_action: the same power rule as the swing policy
                     delivering = powers[eid] >= HEAD_OFFSET_RUNNING_W
             chain.append(

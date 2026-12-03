@@ -181,3 +181,21 @@ async def test_a_verdict_is_not_shown_once_the_fallback_is_off(hass, mock_config
         state = await home.cycle()
     assert state["heat_source_reason"] == "preferred_radiators"
     assert state["heat_source_response"]["insufficient"] is None
+
+
+@pytest.mark.asyncio
+async def test_the_bedroom_learned_end_to_end(hass, mock_config_entry):
+    """No mocked rate: a room whose radiator barely moved the temperature learns it, and gets the AC.
+
+    On a cold morning (5 °C) even its optimistic hold, 5 + (rate + 2 std) / U, stays well below 21 °C.
+    """
+    from tests.control.test_source_response import _trained_room
+
+    home = _home(hass, mock_config_entry, "prefer_radiators", outdoor=5.0)
+    _response(home)
+    home.coordinator._model_manager._estimators[AREA] = _trained_room()
+    radiators = home.coordinator._model_manager.known_source_rate(AREA, "radiators")
+    assert radiators is not None and radiators.rate < 0.6  # learned, not patched
+    state = await home.cycle()
+    assert state["heat_source_reason"] == "fallback_insufficient_response"
+    assert home.started(AC)

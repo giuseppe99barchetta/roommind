@@ -810,3 +810,26 @@ async def test_save_room_heat_source_strategy_defaults(store):
     )
     assert room["heat_source_strategy"] == "prefer_ac"
     assert room["heat_source_fallback_deficit"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_room_stored_before_the_source_strategy_loads_as_automatic(store):
+    """A room saved by an older version (no strategy, fallbacks or capacity priority) keeps today's behaviour."""
+    from custom_components.roommind.utils.heat_source_strategy import AUTO, configured, policy
+
+    devices = [
+        {"entity_id": "climate.trv", "type": "trv", "role": "auto", "heating_system_type": "radiator"},
+        {"entity_id": "climate.ac", "type": "ac", "role": "auto", "heating_system_type": ""},
+    ]
+    old_room = {
+        "area_id": "camera",
+        "devices": devices,
+        "temperature_sensor": "sensor.t",
+        "heat_source_orchestration": True,
+    }
+    store._store.async_load = AsyncMock(return_value={"rooms": {"camera": old_room}})
+    await store.async_load()
+    room = store.get_rooms()["camera"]
+    assert configured(room) == "auto"
+    assert policy(room) is AUTO
+    assert room.get("capacity_priority", "normal") == "normal"
