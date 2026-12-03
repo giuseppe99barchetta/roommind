@@ -3,6 +3,8 @@ import { customElement, property } from "lit/decorators.js";
 import {
   HEAT_SOURCE_FALLBACKS,
   HEAT_SOURCE_STRATEGIES,
+  CAPACITY_PRIORITIES,
+  type CapacityPriority,
   type ClimateMode,
   type HeatSourceFallback,
   type HeatSourceStrategy,
@@ -22,6 +24,10 @@ import "./shared/rs-list-row";
 /** Mirrors HEAT_SOURCE_HYSTERESIS / HEAT_SOURCE_LARGE_GAP_MULTIPLIER (const.py). */
 const HYSTERESIS_K = 0.3;
 const BOTH_MULTIPLIER = 2;
+
+const CAPACITY_ENTITY_SELECTOR = {
+  entity: { domain: ["schedule", "input_boolean", "binary_sensor"] },
+};
 
 /**
  * Heat source orchestration (radiators + AC) in the 2.0 layout, with the fork's native mode
@@ -47,6 +53,8 @@ export class RsHeatSourceSection extends LitElement {
   @property({ type: String }) public strategy: HeatSourceStrategy = "auto";
   @property({ attribute: false }) public fallbacks?: Record<HeatSourceFallback, boolean>;
   @property({ type: Boolean }) public editing = false;
+  @property({ type: String }) public capacityPriority: CapacityPriority = "normal";
+  @property({ type: String }) public capacityPriorityEntity = "";
   /**
    * Current outdoor temperature; null = none, then the gap decides between the sources.
    * Undefined (not passed) reads as known.
@@ -112,6 +120,12 @@ export class RsHeatSourceSection extends LitElement {
       const secondary = [
         this._ruleText(),
         this.hasAc ? `${localize("heat_source.power_estimate", l)}: ${this.heatPumpPower} W` : "",
+        this.hasAc && (this.capacityPriority !== "normal" || this.capacityPriorityEntity)
+          ? `${localize("heat_source.capacity_priority", l)}: ${localize(
+              `heat_source.capacity_priority_${this.capacityPriority}`,
+              l,
+            )}${this.capacityPriorityEntity ? ` (${localize("heat_source.capacity_priority_entity_short", l)})` : ""}`
+          : "",
       ].filter(Boolean);
       return html`<rs-list-row
           clickable
@@ -158,7 +172,7 @@ export class RsHeatSourceSection extends LitElement {
               @value-changed=${(e: CustomEvent<{ value: number }>) =>
                 this._emit("heat_pump_power_watts", e.detail.value)}
             ></rs-number-field>
-            ${this._renderPowerLearning(l)}
+            ${this._renderPowerLearning(l)} ${this._renderCapacityPriority(l)}
           </div>`
         : nothing}
       ${this.enabled && this.hasTrv
@@ -309,6 +323,35 @@ export class RsHeatSourceSection extends LitElement {
         @value-changed=${(e: CustomEvent<{ value: number }>) =>
           this._emit("heat_source_hybrid_delta", e.detail.value)}
       ></rs-number-field>`;
+  }
+
+  private _renderCapacityPriority(l: string) {
+    return html`<h4 class="group-title">${localize("heat_source.capacity_priority", l)}</h4>
+      <ha-select
+        .label=${localize("heat_source.capacity_priority", l)}
+        .value=${this.capacityPriority}
+        .options=${CAPACITY_PRIORITIES.map((value) => ({
+          value,
+          label: localize(`heat_source.capacity_priority_${value}`, l),
+        }))}
+        @selected=${(e: Event) => {
+          const value = getSelectValue(e);
+          if (value && value !== this.capacityPriority) this._emit("capacity_priority", value);
+        }}
+        @closed=${(e: Event) => e.stopPropagation()}
+        fixedMenuPosition
+        style="width: 100%;"
+      ></ha-select>
+      <p class="hint">${localize("heat_source.capacity_priority_hint", l)}</p>
+      <ha-selector
+        .hass=${this.hass}
+        .selector=${CAPACITY_ENTITY_SELECTOR}
+        .value=${this.capacityPriorityEntity}
+        .label=${localize("heat_source.capacity_priority_entity", l)}
+        @value-changed=${(e: CustomEvent<{ value?: string }>) =>
+          this._emit("capacity_priority_entity", e.detail.value ?? "")}
+      ></ha-selector>
+      <p class="hint">${localize("heat_source.capacity_priority_entity_hint", l)}</p>`;
   }
 
   private _renderPowerLearning(lang: string) {

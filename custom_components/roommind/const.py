@@ -277,7 +277,17 @@ COMFORT_MIN_HISTORY_MINUTES = 60.0  # less history than this: the history factor
 COMFORT_GAP_CAP_MINUTES = 10.0
 COMFORT_SENSOR_STALE_MINUTES = 120.0  # a sensor silent this long makes the data limited
 COMFORT_STABLE_STD_K = 0.3  # temperature spread (std) still counted as stable
-COMFORT_TARGET_STEP_K = 0.3  # a target change larger than this starts the stability window over
+COMFORT_TARGET_STEP_K = 0.3
+
+# Priority for shared AC capacity (P3): who gets the next free group slot or power first.
+# A priority only orders rooms; every limit still applies and a running head is never stopped.
+CAPACITY_PRIORITIES = ("low", "normal", "high")
+CAPACITY_PRIORITY_TIERS = {"low": 0, "normal": 1, "high": 2}
+CAPACITY_AGING_STEP_MINUTES = 45.0  # a waiting room moves up one tier this often
+CAPACITY_TIER_MAX = 3  # above "high": after 135 min any waiter reaches it (no starvation)
+CAPACITY_WAIT_GRACE_MINUTES = (
+    10.0  # a short pause in asking keeps the wait  # a target change larger than this starts the stability window over
+)
 # Afterglow in control (room switch `residual_control_enabled`, off by default)
 RADIATOR_SHORT_RUN_AFTERGLOW_K = 0.5  # one min run's stored heat lifting the room more: single-block runs
 AFTERGLOW_READING_MAX_STEP_K = 0.5  # a sensor reporting step larger than this is not a step

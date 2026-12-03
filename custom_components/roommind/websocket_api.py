@@ -19,6 +19,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     BANGBANG_HEAT_HYSTERESIS,
+    CAPACITY_PRIORITIES,
     CLIMATE_MODES,
     CONFLICT_RESOLUTIONS,
     DEFAULT_COMFORT_COOL,
@@ -232,6 +233,8 @@ _ROOM_SAVE_FIELDS = (
     "heat_source_hysteresis",
     "heat_source_min_dwell_minutes",
     "heat_source_strategy",
+    "capacity_priority",
+    "capacity_priority_entity",
     *(fallback_key(name) for name in STRATEGY_FALLBACKS),
     "valve_protection_exclude",
     "climate_control_enabled",
@@ -710,6 +713,10 @@ async def websocket_list_rooms(
         vol.Optional("heat_source_hysteresis"): vol.All(_FLOAT, vol.Range(min=0, max=5)),
         vol.Optional("heat_source_min_dwell_minutes"): vol.All(_FLOAT, vol.Range(min=0, max=240)),
         vol.Optional("heat_source_strategy"): vol.In(STRATEGIES),
+        vol.Optional("capacity_priority"): vol.In(CAPACITY_PRIORITIES),
+        vol.Optional("capacity_priority_entity"): vol.Any(
+            "", vol.All(str, vol.Match(r"^(schedule|input_boolean|binary_sensor)\.[a-z0-9_]+$"))
+        ),
         vol.Optional("heat_source_fallback_unavailable"): bool,
         vol.Optional("heat_source_fallback_outdoor"): bool,
         vol.Optional("heat_source_fallback_power"): bool,

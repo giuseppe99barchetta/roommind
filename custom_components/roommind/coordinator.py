@@ -28,6 +28,10 @@ from .const import (
     AC_COOLING_BOOST_TARGET,
     AC_HEATING_BOOST_TARGET,
     BANGBANG_HEAT_HYSTERESIS,
+    CAPACITY_AGING_STEP_MINUTES,
+    CAPACITY_PRIORITY_TIERS,
+    CAPACITY_TIER_MAX,
+    CAPACITY_WAIT_GRACE_MINUTES,
     CLAIM_SETTLE_SECONDS,
     CLIMATE_MODE_COOL_ONLY,
     CLIMATE_MODE_HEAT_ONLY,
@@ -539,6 +543,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._insufficient_since: dict[str, float] = {}
         # area -> the room's last hours while it is meant to be at its target (P2 comfort)
         self._comfort_history: dict[str, ComfortHistory] = {}
+        # area -> when it began waiting for AC capacity (group slot or power), and when it last
+        # stopped asking (the wait survives a short pause) — the aging of the capacity priority (P3)
+        self._capacity_waiting_since: dict[str, float] = {}
+        self._capacity_quiet_since: dict[str, float] = {}
         # area -> strategy whose fallback to radiators is running (its return waits for the boiler)
         self._strategy_fallback: dict[str, str] = {}
         # Heads that really run as the boiler's stand-in this cycle: only they wake an AC group master
@@ -837,11 +845,17 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         await self._async_process_pending_shutdowns()
 
         priorities = {area_id: _coordination_priority(self.rooms.get(area_id, {})) for area_id in rooms}
+        tiers = {area_id: self._capacity_tier(area_id, rooms[area_id]) for area_id in rooms}
         manual = self._power_budget_manager.priorities()
         room_order = sorted(
             rooms,
             key=lambda area_id: (
                 manual.index(area_id) if area_id in manual else len(manual),
+                -tiers[area_id]["effective"],
+                # At the top tier the longest waiter goes first: no room waits for ever
+                self._capacity_waiting_since.get(area_id, math.inf)
+                if tiers[area_id]["effective"] >= CAPACITY_TIER_MAX
+                else 0.0,
                 -priorities[area_id],
                 area_id,
             ),
@@ -882,6 +896,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                         if refusal
                         else None
                     )
+                self._note_capacity_wait(area_id, room_state)
+                room_state["capacity_priority"] = tiers[area_id]
                 room_state["coordination_priority"] = priorities[area_id]
                 room_state["coordination_rank"] = rank
                 room_states[area_id] = room_state
@@ -2106,6 +2122,50 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         if not isinstance(changed, datetime):
             return None
         return float(time.monotonic() - max(0.0, (dt_util.utcnow() - changed.astimezone(UTC)).total_seconds()))
+
+    def _capacity_tier(self, area_id: str, room: dict) -> dict[str, Any]:
+        """The room's place when rooms compete for AC slots and power: configured, then aged.
+
+        "high" while the room's priority entity (a schedule, input_boolean or binary_sensor) is
+        on; an unavailable or missing entity leaves the configured priority. Waiting rooms move
+        up one tier per CAPACITY_AGING_STEP_MINUTES, up to above "high".
+        """
+        configured = room.get("capacity_priority", "normal")
+        base = CAPACITY_PRIORITY_TIERS.get(configured, CAPACITY_PRIORITY_TIERS["normal"])
+        reason = "configured" if configured != "normal" else "none"
+        entity = room.get("capacity_priority_entity") or ""
+        state = self.hass.states.get(entity) if entity else None
+        if state is not None and state.state == "on" and base < CAPACITY_PRIORITY_TIERS["high"]:
+            base, reason = CAPACITY_PRIORITY_TIERS["high"], "schedule"
+        since = self._capacity_waiting_since.get(area_id)
+        waited = max(0.0, time.monotonic() - since) / 60 if since is not None else 0.0
+        effective = min(CAPACITY_TIER_MAX, base + int(waited // CAPACITY_AGING_STEP_MINUTES))
+        if effective > base:
+            reason = "aging"
+        return {"base": base, "effective": effective, "waiting_minutes": round(waited), "reason": reason}
+
+    def _note_capacity_wait(self, area_id: str, state: dict) -> None:
+        """Start, keep or end the room's wait for AC capacity (only the group cap or too little power)."""
+        now = time.monotonic()
+        held = state.get("compressor_protection_reason") == "max_active" or (
+            state.get("power_budget_reason") == "insufficient_power"
+        )
+        if held:
+            self._capacity_waiting_since.setdefault(area_id, now)
+            self._capacity_quiet_since.pop(area_id, None)
+            return
+        if area_id not in self._capacity_waiting_since:
+            return
+        room = self.hass.data[DOMAIN]["store"].get_room(area_id) or {}
+        if any(is_compressor_active(self.hass.states.get(eid)) for eid in get_ac_eids(room.get("devices", []))):
+            # It got its AC: the wait is over
+            self._capacity_waiting_since.pop(area_id, None)
+            self._capacity_quiet_since.pop(area_id, None)
+            return
+        quiet = self._capacity_quiet_since.setdefault(area_id, now)
+        if now - quiet >= CAPACITY_WAIT_GRACE_MINUTES * 60:
+            self._capacity_waiting_since.pop(area_id, None)
+            self._capacity_quiet_since.pop(area_id, None)
 
     def _gate_start(self, service: str, data: dict[str, Any]) -> bool:
         """Asked right before every climate command: may a command that can start a compressor go out?
@@ -6150,6 +6210,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._strategy_fallback.pop(area_id, None)
         self._boiler_standin_acs.pop(area_id, None)
         self._comfort_history.pop(area_id, None)
+        self._capacity_waiting_since.pop(area_id, None)
+        self._capacity_quiet_since.pop(area_id, None)
 
     def cleanup_orphaned_entities(self) -> None:
         """Remove entities that no longer match any registered entity type.

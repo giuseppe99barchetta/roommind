@@ -129,6 +129,13 @@ export interface RoomLiveData {
   /** The strategy in force ("auto" when a manual choice or a hold overrides it). */
   heat_source_strategy?: HeatSourceStrategy;
   heat_source_strategy_configured?: HeatSourceStrategy;
+  /** The room's capacity tier this cycle (0 low … 3 aged above high). */
+  capacity_priority?: {
+    base: number;
+    effective: number;
+    waiting_minutes: number;
+    reason: "configured" | "schedule" | "aging" | "none";
+  };
   /** What the room knows about each source's heat (rooms with radiators and an AC). */
   heat_source_response?: HeatSourceResponse | null;
   learning_paused_reason: "outdoor_unavailable" | null;
@@ -372,6 +379,10 @@ export interface RoomConfig {
   heat_source_hybrid_delta?: number;
   /** Lasting per-room source strategy (standard routing only); missing = "auto". */
   heat_source_strategy?: HeatSourceStrategy;
+  /** Order when rooms compete for AC slots or power; missing = "normal". */
+  capacity_priority?: CapacityPriority;
+  /** While this schedule/input_boolean/binary_sensor is on, the room counts as "high". */
+  capacity_priority_entity?: string;
   heat_source_fallback_unavailable?: boolean;
   heat_source_fallback_outdoor?: boolean;
   heat_source_fallback_power?: boolean;
@@ -785,6 +796,10 @@ export const HEAT_SOURCE_STRATEGIES = [
   "radiators_only",
 ] as const;
 export type HeatSourceStrategy = (typeof HEAT_SOURCE_STRATEGIES)[number];
+
+/** Mirrors CAPACITY_PRIORITIES (const.py): which room gets the next AC start when slots or power are short. */
+export const CAPACITY_PRIORITIES = ["low", "normal", "high"] as const;
+export type CapacityPriority = (typeof CAPACITY_PRIORITIES)[number];
 export const HEAT_SOURCE_FALLBACKS = [
   "unavailable",
   "outdoor",

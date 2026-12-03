@@ -3446,3 +3446,32 @@ def test_relearning_needs_a_known_source():
     schema = websocket_reset_source._ws_schema
     with pytest.raises(vol.Invalid):
         schema({"id": 1, "type": "roommind/model/reset_source", "area_id": "bed", "source": "boiler"})
+
+
+@pytest.mark.asyncio
+async def test_save_room_keeps_the_capacity_priority(ws_hass, store, connection):
+    await store.async_load()
+    msg = {
+        "id": 11,
+        "type": "roommind/rooms/save",
+        "area_id": "bedroom",
+        "capacity_priority": "high",
+        "capacity_priority_entity": "schedule.guests",
+    }
+    await _save_room(ws_hass, connection, msg)
+    stored = store.get_room("bedroom")
+    assert (stored["capacity_priority"], stored["capacity_priority_entity"]) == ("high", "schedule.guests")
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"capacity_priority": "urgent"}, {"capacity_priority_entity": "light.lamp"}],
+)
+def test_save_room_schema_rejects_a_bad_capacity_priority(extra):
+    import voluptuous as vol
+
+    schema = websocket_save_room._ws_schema
+    base = {"id": 1, "type": "roommind/rooms/save", "area_id": "bedroom"}
+    schema({**base, "capacity_priority": "low", "capacity_priority_entity": ""})
+    with pytest.raises(vol.Invalid):
+        schema({**base, **extra})

@@ -13,6 +13,7 @@ import type {
   DeviceType,
   DeviceRole,
   HeatSourceStrategy,
+  CapacityPriority,
 } from "../types";
 import { HEAT_SOURCE_FALLBACK_DEFAULTS } from "../types";
 import "./rs-room-insights";
@@ -161,6 +162,8 @@ export class RsRoomDetail extends LitElement {
   @state() private _heatSourceHeatPumpOutdoorThreshold = 8;
   @state() private _heatSourceHybridDelta = 1.5;
   @state() private _heatSourceStrategy: HeatSourceStrategy = "auto";
+  @state() private _capacityPriority: CapacityPriority = "normal";
+  @state() private _capacityPriorityEntity = "";
   @state() private _heatSourceFallbacks = { ...HEAT_SOURCE_FALLBACK_DEFAULTS };
   @state() private _heatPumpPowerWatts = 0;
   @state() private _optimisticCoverResume = false;
@@ -585,6 +588,8 @@ export class RsRoomDetail extends LitElement {
         this.config.heat_source_heat_pump_outdoor_threshold ?? 8;
       this._heatSourceHybridDelta = this.config.heat_source_hybrid_delta ?? 1.5;
       this._heatSourceStrategy = this.config.heat_source_strategy ?? "auto";
+      this._capacityPriority = this.config.capacity_priority ?? "normal";
+      this._capacityPriorityEntity = this.config.capacity_priority_entity ?? "";
       this._heatSourceFallbacks = {
         unavailable:
           this.config.heat_source_fallback_unavailable ?? HEAT_SOURCE_FALLBACK_DEFAULTS.unavailable,
@@ -1063,6 +1068,8 @@ export class RsRoomDetail extends LitElement {
               .boilerOutdoorThreshold=${this._heatSourceBoilerOutdoorThreshold}
               .heatPumpOutdoorThreshold=${this._heatSourceHeatPumpOutdoorThreshold}
               .hybridDelta=${this._heatSourceHybridDelta}
+              .capacityPriority=${this._capacityPriority}
+              .capacityPriorityEntity=${this._capacityPriorityEntity}
               .outdoorTemp=${this.outdoorTemp}
               .climateMode=${this._climateMode}
               @edit-click=${this._onSectionEditClick("heatSource")}
@@ -1395,6 +1402,8 @@ export class RsRoomDetail extends LitElement {
             .hybridDelta=${this._heatSourceHybridDelta}
             .strategy=${this._heatSourceStrategy}
             .fallbacks=${this._heatSourceFallbacks}
+            .capacityPriority=${this._capacityPriority}
+            .capacityPriorityEntity=${this._capacityPriorityEntity}
             .native=${this._nativeHeatSource}
             .heatPumpPower=${this._heatPumpPowerWatts}
             .powerBudgetEstimates=${this.config?.live?.power_budget_estimates}
@@ -1659,6 +1668,8 @@ export class RsRoomDetail extends LitElement {
     else if (key === "heat_source_hybrid_delta") this._heatSourceHybridDelta = value as number;
     else if (key === "heat_pump_power_watts") this._heatPumpPowerWatts = value as number;
     else if (key === "heat_source_strategy") this._heatSourceStrategy = value as HeatSourceStrategy;
+    else if (key === "capacity_priority") this._capacityPriority = value as CapacityPriority;
+    else if (key === "capacity_priority_entity") this._capacityPriorityEntity = value as string;
     else if (key.startsWith("heat_source_fallback_"))
       this._heatSourceFallbacks = {
         ...this._heatSourceFallbacks,
@@ -1800,6 +1811,8 @@ export class RsRoomDetail extends LitElement {
       heat_source_heat_pump_outdoor_threshold: this._heatSourceHeatPumpOutdoorThreshold,
       heat_source_hybrid_delta: this._heatSourceHybridDelta,
       heat_source_strategy: this._heatSourceStrategy,
+      capacity_priority: this._capacityPriority,
+      capacity_priority_entity: this._capacityPriorityEntity,
       heat_source_fallback_unavailable: this._heatSourceFallbacks.unavailable,
       heat_source_fallback_outdoor: this._heatSourceFallbacks.outdoor,
       heat_source_fallback_power: this._heatSourceFallbacks.power,

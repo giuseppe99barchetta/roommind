@@ -350,6 +350,8 @@ class RoomMindStore:
                 "heat_source_min_dwell_minutes", DEFAULT_HEAT_SOURCE_MIN_DWELL_MINUTES
             ),
             "heat_source_strategy": config.get("heat_source_strategy", "auto"),
+            "capacity_priority": config.get("capacity_priority", "normal"),
+            "capacity_priority_entity": config.get("capacity_priority_entity", ""),
             **{
                 fallback_key(name): config.get(fallback_key(name), default)
                 for name, default in STRATEGY_FALLBACK_DEFAULTS.items()

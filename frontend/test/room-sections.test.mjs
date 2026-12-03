@@ -206,6 +206,8 @@ const FORK_HEAT_KEYS = [
   "heat_source_fallback_power",
   "heat_source_fallback_deficit",
   "heat_source_fallback_response",
+  "capacity_priority",
+  "capacity_priority_entity",
 ];
 
 test("the heat source section emits the fork's keys only, native and legacy rules both reachable", () => {
@@ -223,6 +225,31 @@ test("the heat source section emits the fork's keys only, native and legacy rule
     for (const fn of handlers(hs.render())) fn({ detail: { value: 3 }, stopPropagation() {} });
   }
   assert.deepEqual([...keys].sort(), [...FORK_HEAT_KEYS].sort());
+});
+
+test("the capacity priority shows in the summary only when it is not the default", () => {
+  const hs = new HeatSource();
+  hs.hass = hass;
+  hs.hasAc = true;
+  const secondary = () => bindings(hs.render(), "<rs-list-row", ".secondary")[0];
+  assert.ok(!secondary().includes("AC capacity priority"));
+  hs.capacityPriority = "high";
+  assert.ok(secondary().includes("AC capacity priority: High"));
+  hs.capacityPriority = "normal";
+  hs.capacityPriorityEntity = "schedule.guests";
+  assert.ok(secondary().includes("Normal (raised by an entity)"));
+});
+
+test("clearing the capacity priority entity saves an empty value", () => {
+  const hs = new HeatSource();
+  hs.hass = hass;
+  hs.capacityPriorityEntity = "schedule.guests";
+  const fired = [];
+  hs.dispatchEvent = (e) => (fired.push(e.detail), true);
+  const tpl = hs._renderCapacityPriority("en");
+  const onChange = handlers(tpl).at(-1);
+  onChange({ detail: {} });
+  assert.deepEqual(fired.at(-1), { key: "capacity_priority_entity", value: "" });
 });
 
 test("a TRV with a recognised valve pair keeps the entity pickers and the closing mode", () => {
