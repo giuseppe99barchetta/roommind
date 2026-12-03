@@ -3401,3 +3401,21 @@ def test_the_start_margin_of_a_group_is_bounded_and_optional():
     for bad in (0.1, 2.5):
         with pytest.raises(vol.Invalid):
             save(start_margin=bad)
+
+
+@pytest.mark.asyncio
+async def test_rooms_list_sends_the_heat_source_strategy(ws_hass, store, connection):
+    """The strategy in force is live; an older room without one reads as automatic."""
+    await store.async_load()
+    await store.async_save_room("sala", {"thermostats": ["climate.sala"]})
+    await store.async_save_room("studio", {"thermostats": ["climate.studio"], "heat_source_strategy": "prefer_ac"})
+    coordinator = MagicMock()
+    coordinator.rooms = {"sala": {}, "studio": {"heat_source_strategy": "prefer_ac"}}
+    coordinator.async_request_refresh = AsyncMock()
+    ws_hass.data[DOMAIN]["coordinator"] = coordinator
+    await _list_rooms(ws_hass, connection, {"id": 1, "type": "roommind/rooms/list"})
+    rooms = connection.send_result.call_args[0][1]["rooms"]
+    assert rooms["sala"]["live"]["heat_source_strategy"] == "auto"
+    assert rooms["studio"]["live"]["heat_source_strategy"] == "prefer_ac"
+    assert rooms["studio"]["heat_source_strategy"] == "prefer_ac"
+    assert rooms["sala"]["heat_source_fallback_power"] is False

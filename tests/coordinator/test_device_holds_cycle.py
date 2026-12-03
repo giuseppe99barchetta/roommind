@@ -135,6 +135,11 @@ async def test_radiators_that_already_heated_keep_their_demand(hass, mock_config
     assert home.boiler_demand == {AREA}
     assert home.started(AC)
     assert state["heat_source_reason"] == "boiler_waiting_ac_fallback"
+    # The stand-in is AC demand too: an AC group master runs for it (HS-25)
+    modes = home.coordinator._collect_member_room_modes(
+        [AC], {AREA: state}, {AREA: home.room}, home.store.get_settings()
+    )
+    assert modes == ["heating"]
     await home.suspend()
     home.weather(room=20.0, outdoor=10.0)
     for _ in range(2):
@@ -455,3 +460,19 @@ def test_cleanup_keeps_the_suspension_entity_only_for_indoor_ac_rooms(hass, mock
         home.coordinator.cleanup_orphaned_entities()
     removed = [c.args[0] for c in registry.async_remove.call_args_list]
     assert removed == [f"binary_sensor.roommind_{area}_energy_suspended" for area in ("hall", "garden")]
+
+
+@pytest.mark.asyncio
+async def test_a_stand_in_denied_power_wakes_no_ac_group_master(hass, mock_config_entry):
+    """Only a stand-in head that really runs counts for its group master (HS25-01)."""
+    home = Cycle(hass, mock_config_entry, boiler_min_demand_rooms=20, boiler_max_wait_minutes=0, **BUDGET)
+    home.room["heat_pump_power_watts"] = 1000
+    _meter(home, 3200)  # 100 W left
+    home.weather(room=20.0, outdoor=1.0)
+    state = await home.cycle()
+    assert home.boiler_demand == {AREA}
+    assert not home.started(AC)
+    modes = home.coordinator._collect_member_room_modes(
+        [AC], {AREA: state}, {AREA: home.room}, home.store.get_settings()
+    )
+    assert "heating" not in modes

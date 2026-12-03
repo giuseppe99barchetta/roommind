@@ -367,3 +367,11 @@ async def test_the_new_room_settings_are_stored_and_have_defaults(ws_hass, store
     await _save(ws_hass, 2, "study", cold_alert_temperature=0, cold_alert_minutes=60)
     room = store.get_room("study")
     assert (room["cold_alert_temperature"], room["cold_alert_minutes"]) == (0, 60)
+
+
+def test_heat_source_strategy_values():
+    _room(heat_source_strategy="prefer_ac", heat_source_fallback_power=True)
+    with pytest.raises(vol.Invalid):
+        _room(heat_source_strategy="prefer_gas")
+    with pytest.raises(vol.Invalid):
+        _room(heat_source_fallback_outdoor="yes")

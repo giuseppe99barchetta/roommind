@@ -61,6 +61,9 @@ from .utils.device_utils import (
 )
 from .utils.heat_source_choice import FOLLOW_HOUSE
 from .utils.heat_source_choice import MODES as HEAT_SOURCE_MODES
+from .utils.heat_source_strategy import FALLBACKS as STRATEGY_FALLBACKS
+from .utils.heat_source_strategy import STRATEGIES, fallback_key
+from .utils.heat_source_strategy import configured as configured_strategy
 from .utils.room_insights import build_decision_reasons, build_room_readiness
 
 _LOGGER = logging.getLogger(__name__)
@@ -228,6 +231,8 @@ _ROOM_SAVE_FIELDS = (
     "heat_source_hybrid_delta",
     "heat_source_hysteresis",
     "heat_source_min_dwell_minutes",
+    "heat_source_strategy",
+    *(fallback_key(name) for name in STRATEGY_FALLBACKS),
     "valve_protection_exclude",
     "climate_control_enabled",
     "logical_heat_target",
@@ -536,6 +541,8 @@ async def websocket_list_rooms(
             "force_off": live.get("force_off", False),
             "heat_source_reason": live.get("heat_source_reason", "inactive"),
             "heat_source_choice": live.get("heat_source_choice", "auto"),
+            "heat_source_strategy": live.get("heat_source_strategy", "auto"),
+            "heat_source_strategy_configured": configured_strategy(room_config),
         }
         room_data["readiness"] = build_room_readiness(room_config, settings, outdoor_available)
         room_data["profile_targets"] = profile_targets(room_config)
@@ -701,6 +708,11 @@ async def websocket_list_rooms(
         vol.Optional("heat_source_hybrid_delta"): vol.All(_FLOAT, vol.Range(min=0, max=10)),
         vol.Optional("heat_source_hysteresis"): vol.All(_FLOAT, vol.Range(min=0, max=5)),
         vol.Optional("heat_source_min_dwell_minutes"): vol.All(_FLOAT, vol.Range(min=0, max=240)),
+        vol.Optional("heat_source_strategy"): vol.In(STRATEGIES),
+        vol.Optional("heat_source_fallback_unavailable"): bool,
+        vol.Optional("heat_source_fallback_outdoor"): bool,
+        vol.Optional("heat_source_fallback_power"): bool,
+        vol.Optional("heat_source_fallback_deficit"): bool,
         vol.Optional("climate_control_enabled"): bool,
         vol.Optional("logical_heat_target"): _TEMP_C,
         vol.Optional("logical_cool_target"): _TEMP_C,

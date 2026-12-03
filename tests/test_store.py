@@ -794,3 +794,18 @@ async def test_dehumidifier_learning_persists_with_the_store(store):
     await store.async_save_thermal_data({})
     assert store._store.async_save.call_args.args[0]["dehumidifier_data"] == data
     assert store.get_dehumidifier_data() == data
+
+
+@pytest.mark.asyncio
+async def test_save_room_heat_source_strategy_defaults(store):
+    """Rooms without a strategy keep today's automatic routing; fallbacks have safe defaults."""
+    await store.async_load()
+    room = await store.async_save_room("camera", {})
+    assert room["heat_source_strategy"] == "auto"
+    assert (room["heat_source_fallback_unavailable"], room["heat_source_fallback_outdoor"]) == (True, True)
+    assert (room["heat_source_fallback_power"], room["heat_source_fallback_deficit"]) == (False, False)
+    room = await store.async_save_room(
+        "camera", {"heat_source_strategy": "prefer_ac", "heat_source_fallback_deficit": True}
+    )
+    assert room["heat_source_strategy"] == "prefer_ac"
+    assert room["heat_source_fallback_deficit"] is True

@@ -200,6 +200,11 @@ const FORK_HEAT_KEYS = [
   "heat_source_boiler_outdoor_threshold",
   "heat_source_heat_pump_outdoor_threshold",
   "heat_source_hybrid_delta",
+  "heat_source_strategy",
+  "heat_source_fallback_unavailable",
+  "heat_source_fallback_outdoor",
+  "heat_source_fallback_power",
+  "heat_source_fallback_deficit",
 ];
 
 test("the heat source section emits the fork's keys only, native and legacy rules both reachable", () => {
@@ -212,6 +217,7 @@ test("the heat source section emits the fork's keys only, native and legacy rule
     hs.hasAc = true;
     hs.hasTrv = true;
     hs.native = native;
+    hs.strategy = "prefer_ac"; // shows every fallback switch
     hs.dispatchEvent = (e) => (keys.add(e.detail.key), true);
     for (const fn of handlers(hs.render())) fn({ detail: { value: 3 }, stopPropagation() {} });
   }

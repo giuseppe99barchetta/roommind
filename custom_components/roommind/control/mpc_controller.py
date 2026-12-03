@@ -190,6 +190,9 @@ def _resolve_idle_setpoint(
     return min_temp if min_temp is not None else fallback_setpoint
 
 
+_FORCED_CLOSE_SETPOINT_C = 5.0  # Lowest setpoint common TRVs accept
+
+
 async def _send_idle_setpoint(
     hass: HomeAssistant,
     entity_id: str,
@@ -501,6 +504,9 @@ async def async_idle_device(
         state = hass.states.get(entity_id)
         if state is None:
             return
+        if fallback_temp is None and force_off:
+            # A forced closure with no target still closes the valve: a frost-level setpoint
+            fallback_temp = celsius_to_ha_temp(hass, _FORCED_CLOSE_SETPOINT_C)
         effective_setpoint = _resolve_idle_setpoint(
             state,
             fallback_temp,

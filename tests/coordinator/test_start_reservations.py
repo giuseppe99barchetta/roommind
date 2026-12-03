@@ -528,3 +528,20 @@ async def test_a_request_newer_than_the_cycle_is_left_alone(hass, mock_config_en
     assert home.budget.priorities() == [STUDIO]
     assert not home.budget.request_heat_pump(AREA, 50, False)
     assert home.budget.denial(AREA) == "manual_priority"
+
+
+@pytest.mark.asyncio
+async def test_a_second_head_of_a_running_room_needs_its_own_reservation(hass, mock_config_entry):
+    """One running head does not let the room's other head start past the budget (HS-20)."""
+    home = TwoRooms(hass, mock_config_entry, studio=25.0)
+    home.room["acs"] = [AC, "climate.living_2"]
+    home.room["devices"] = [*home.room["devices"], {"entity_id": "climate.living_2", "type": "ac", "role": "auto"}]
+    home.weather(room=17.0, outdoor=10.0)
+    home.states[AC] = home.ac("heat", hvac_action="heating")
+    home.states["climate.living_2"] = home.ac("off")
+    home.meter(3200)  # 100 W left: not enough for another 2000 W head
+    await home.cycle()
+    assert not home.started("climate.living_2")
+    home.store.get_settings()["power_budget_max_watts"] = 6000  # Now it fits
+    await home.cycle()
+    assert home.started("climate.living_2")

@@ -122,7 +122,7 @@ from .control.residual_heat import residual_tau
 from .control.solar import compute_q_solar_norm
 from .control.thermal_model import RoomModelManager
 from .managers.air_quality_manager import AirQualityTracker, VentilationController
-from .managers.boiler_manager import DEFAULT_BOILER_MIN_RUN_MINUTES, BoilerManager, bypass_entities
+from .managers.boiler_manager import DEFAULT_BOILER_MIN_RUN_MINUTES, BoilerManager, BoilerState, bypass_entities
 from .managers.cold_room_manager import COLD, ColdRoomManager
 from .managers.compressor_group_manager import (
     CompressorGroupConfig,
@@ -137,7 +137,9 @@ from .managers.ekf_training_manager import EkfTrainingManager
 from .managers.energy_manager import EnergyManager
 from .managers.head_offset_tracker import HeadOffsetTracker
 from .managers.heat_source_orchestrator import (
+    DeviceCommand,
     HeatSourcePlan,
+    ac_can_heat,
     evaluate_heat_sources,
     evaluate_native_heat_sources,
 )
@@ -180,6 +182,10 @@ from .utils.heat_source_choice import DEFAULT_MINUTES as HEAT_SOURCE_CHOICE_MINU
 from .utils.heat_source_choice import FOLLOW_HOUSE, choose, effective_choice
 from .utils.heat_source_choice import KEY as HEAT_SOURCE_CHOICE
 from .utils.heat_source_choice import MODES as HEAT_SOURCE_MODES
+from .utils.heat_source_strategy import AUTO as STRATEGY_AUTO
+from .utils.heat_source_strategy import UNAVAILABLE_GRACE_SECONDS, StrategyPolicy, route
+from .utils.heat_source_strategy import configured as configured_strategy
+from .utils.heat_source_strategy import policy as strategy_policy
 from .utils.history_store import HistoryStore
 from .utils.humidity_targets import current_season, room_humidity_target
 from .utils.mold_utils import absolute_humidity, airing_recommended, mold_exposure_hours
@@ -507,6 +513,13 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         # area -> entered (monotonic), the choice then, when the wait began (wall clock)
         self._power_wait_fallback: dict[str, dict[str, Any]] = {}
         self._heat_source_choices: dict[str, str] = {}  # area -> the choice this cycle used
+        self._heat_source_strategies: dict[str, str] = {}  # area -> the strategy this cycle used
+        # area -> (strategy, monotonic) since its preferred source became unusable
+        self._strategy_unusable_since: dict[str, tuple[str, float]] = {}
+        # area -> strategy whose fallback to radiators is running (its return waits for the boiler)
+        self._strategy_fallback: dict[str, str] = {}
+        # Heads that really run as the boiler's stand-in this cycle: only they wake an AC group master
+        self._boiler_standin_acs: dict[str, set[str]] = {}
         # External holds (load shedding); the stop progress per device is memory only
         self._device_holds = DeviceHoldManager()
         self._hold_stops: dict[str, _HoldStop] = {}
@@ -1688,6 +1701,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         plan: Any,
         power_fraction: float,
         held_acs: set[str],
+        strategy: StrategyPolicy = STRATEGY_AUTO,
     ) -> bool:
         """Keep a room's power-wait radiators until its AC really runs. True while the AC still waits.
 
@@ -1700,8 +1714,16 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         if state is None:
             return False
         radiators = [c for c in plan.commands if c.device_type == "thermostat"] if plan is not None else []
-        if mode != MODE_HEATING or not radiators or choice != state["choice"] or choice == "ac":
-            # No heat needed, or a person's new choice: it decides from now on
+        if (
+            mode != MODE_HEATING
+            or not radiators
+            or choice != state["choice"]
+            or choice == "ac"
+            or state.get("strategy", "auto") != strategy.strategy
+            or not self._strategy_allows_power_wait(strategy)
+            or (strategy.active and plan.active_sources == "none")
+        ):
+            # No heat needed, or a person's new choice or the room's strategy: it decides from now on
             del self._power_wait_fallback[area_id]
             return False
         acs = [c for c in plan.commands if c.device_type == "ac" and c.entity_id not in held_acs]
@@ -1721,7 +1743,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             # Handed back: the normal plan applies, radiators included if it still wants both
             del self._power_wait_fallback[area_id]
             if plan.active_sources == "secondary":
-                self._last_heat_source[area_id] = ("secondary", time.monotonic())
+                if not strategy.active:  # this history belongs to the automatic routing
+                    self._last_heat_source[area_id] = ("secondary", time.monotonic())
             return False
         min_switch = 60 * float(settings.get("heat_source_min_switch_minutes", DEFAULT_HEAT_SOURCE_MIN_SWITCH_MINUTES))
         try_ac = ac_on or (
@@ -1744,6 +1767,95 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         plan.reason = "power_wait"
         self._heat_source_states[area_id] = plan.active_sources
         return not try_ac
+
+    def _route_by_strategy(
+        self,
+        area_id: str,
+        room: dict,
+        settings: dict,
+        strategy: StrategyPolicy,
+        plan: HeatSourcePlan | None,
+        held_acs: set[str],
+        power_fraction: float,
+        ac_allowed: bool,
+    ) -> HeatSourcePlan:
+        """Route a standard plan by the room's strategy (see utils/heat_source_strategy.py).
+
+        Devices the routing left out but that answer get an explicit park, so a head that was
+        heating when the outdoor temperature crossed its limit really stops. Without a plan
+        (no temperature) nothing heats: the all-devices path would use a forbidden source.
+        """
+        devices = room.get("devices", [])
+        if plan is None:
+            plan = HeatSourcePlan(commands=[], active_sources="none", reason="waiting_for_data")
+
+        def answers(eid: str) -> bool:
+            shown = self.hass.states.get(eid)
+            return shown is not None and shown.state not in ("unavailable", "unknown")
+
+        listed = {command.entity_id for command in plan.commands}
+        parked: set[str] = set()
+        for device_type, role, eids, ready in (
+            ("ac", "secondary", get_ac_eids(devices), lambda eid: ac_can_heat(self.hass, eid)),
+            ("thermostat", "primary", get_trv_eids(devices), answers),
+        ):
+            for eid in eids:
+                if eid not in listed and ready(eid):
+                    plan.commands.append(DeviceCommand(eid, role, device_type, False, 0.0, plan.reason))
+                    parked.add(eid)
+        if plan.reason == "waiting_for_data":
+            return plan
+        since = self._strategy_unusable_since.get(area_id)
+        min_run = float(settings.get("boiler_min_run_minutes", DEFAULT_BOILER_MIN_RUN_MINUTES)) * 60
+        reason = route(
+            plan,
+            strategy,
+            power_fraction=power_fraction,
+            ac_allowed=ac_allowed,
+            unusable=held_acs | parked,
+            grace_over=since is not None and time.monotonic() - since[1] >= UNAVAILABLE_GRACE_SECONDS,
+            hold_radiators=self._strategy_fallback.get(area_id) == strategy.strategy
+            and bool(settings.get("boiler_entity"))
+            and self._boiler_manager.radiators_must_stay(area_id, min_run),
+        )
+        if reason is None:
+            return plan  # Nothing to heat: the return trip keeps its state
+        if strategy.preferred == "ac" and reason in (
+            "fallback_outdoor_limit",
+            "fallback_device_unavailable",
+            "fallback_hold_boiler_min_run",
+        ):
+            self._strategy_fallback[area_id] = strategy.strategy
+        else:
+            self._strategy_fallback.pop(area_id, None)
+        return plan
+
+    def _track_preferred_outage(self, area_id: str, room: dict, strategy: StrategyPolicy, held: set[str]) -> None:
+        """Run the outage clock of the strategy's preferred devices, every cycle and in every mode.
+
+        It follows the devices themselves (answering, able to heat, not suspended), not the
+        routing result, so a recovery while the room is idle ends the outage too.
+        """
+        if not strategy.active:
+            self._strategy_unusable_since.pop(area_id, None)
+            return
+        devices = room.get("devices", [])
+        if strategy.preferred == "ac":
+            ready = any(eid not in held and ac_can_heat(self.hass, eid) for eid in get_ac_eids(devices))
+        else:
+            ready = any(
+                (shown := self.hass.states.get(eid)) is not None and shown.state not in ("unavailable", "unknown")
+                for eid in get_trv_eids(devices)
+            )
+        if ready:
+            self._strategy_unusable_since.pop(area_id, None)
+        else:
+            self._strategy_unusable_since.setdefault(area_id, (strategy.strategy, time.monotonic()))
+
+    @staticmethod
+    def _strategy_allows_power_wait(strategy: StrategyPolicy) -> bool:
+        """Whether radiators may heat while the room's AC waits for power."""
+        return strategy.preferred != "ac" or strategy.allows("power")
 
     def _waited_for_power(self, area_id: str, settings: dict) -> bool:
         """Whether the room's AC has waited for power at least as long as set (0 = never)."""
@@ -1938,7 +2050,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         if now - self._start_dispatched.get(eid, -math.inf) < CLAIM_SETTLE_SECONDS:
             return True  # The same start: its mode went out already
         reason = self._compressor_manager.activation_block_reason(eid) or budget.stagger_reason(area_id, eid)
-        if reason is None and not self._reserve_start(area_id, str(data["hvac_mode"])):
+        # restart: this head is off, so another running head of the room does not cover its start
+        if reason is None and not self._reserve_start(area_id, str(data["hvac_mode"]), restart=True):
             reason = budget.denial(area_id) or "insufficient_power"
         if reason is not None:
             _LOGGER.debug("Start of '%s' held back at its command: %s", eid, reason)
@@ -2628,10 +2741,37 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             }[choice]
         if choice == "ac" and mode == MODE_HEATING and not get_ac_eids(room.get("devices", [])):
             mode, power_fraction = MODE_IDLE, 0.0  # radiators only: nothing may heat
+        # The room's lasting strategy: only without a manual choice or a binding hold
+        strategy = strategy_policy(room) if choice == "auto" and fixed_source is None else STRATEGY_AUTO
+        self._heat_source_strategies[area_id] = strategy.strategy
+        if self._strategy_fallback.get(area_id) != strategy.strategy:
+            self._strategy_fallback.pop(area_id, None)
+        if self._strategy_unusable_since.get(area_id, (strategy.strategy,))[0] != strategy.strategy:
+            self._strategy_unusable_since.pop(area_id, None)
+        self._track_preferred_outage(area_id, room, strategy, held_acs)
+        # The outdoor temperature lets the room's AC heat (only a strategy acts on it)
+        ac_allowed = not strategy.active or (
+            self.outdoor_temp_effective is None
+            or self.outdoor_temp_effective
+            >= float(room.get("heat_source_ac_min_outdoor", DEFAULT_HEAT_SOURCE_AC_MIN_OUTDOOR))
+        )
         # Every hold allows another source and no other AC is left: the radiators take over
         hold_fallback = (
-            bool(held_acs) and fixed_source is None and held_acs >= set(get_ac_eids(room.get("devices", [])))
+            bool(held_acs)
+            and fixed_source is None
+            and held_acs >= set(get_ac_eids(room.get("devices", [])))
+            and (strategy.preferred != "ac" or strategy.allows("unavailable"))
+            # Under a strategy the fallback needs a radiator that answers, or it is no fallback
+            and (
+                not strategy.active
+                or any(
+                    (shown := self.hass.states.get(eid)) is not None and shown.state not in ("unavailable", "unknown")
+                    for eid in get_trv_eids(room.get("devices", []))
+                )
+            )
         )
+        if hold_fallback and strategy.preferred == "ac" and mode == MODE_HEATING:
+            self._strategy_fallback[area_id] = strategy.strategy  # its return waits for the boiler run
 
         # Heat source orchestration: legacy routing plus native hybrid mode.
         heat_source_plan = None
@@ -2753,7 +2893,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     outdoor_source=last_source if band > HEAT_SOURCE_HYSTERESIS or min_switch > 0 else None,
                     keep_source=last_source if time.monotonic() - switched_at < min_switch else None,
                 )
-                if (
+                if strategy.active:
+                    heat_source_plan = self._route_by_strategy(
+                        area_id, room, settings, strategy, heat_source_plan, held_acs, power_fraction, ac_allowed
+                    )
+                elif (
                     heat_source_plan is not None
                     and fixed_source is None
                     and chosen_source is None
@@ -2785,11 +2929,17 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             # so re-enabling starts fresh.
             self._heat_source_states.pop(area_id, None)
 
+        if strategy.active and mode == MODE_HEATING and heat_source_plan is not None:
+            if heat_source_plan.active_sources == "none":
+                # The strategy lets nothing heat now: the room is idle, it asks the boiler for nothing
+                mode, power_fraction = MODE_IDLE, 0.0
+
         # Radiators heating while the AC waited for power hold until the AC really runs
         power_wait_hold = self._apply_power_wait_fallback(
-            area_id, settings, mode, choice, heat_source_plan, power_fraction, held_acs
+            area_id, settings, mode, choice, heat_source_plan, power_fraction, held_acs, strategy
         )
 
+        self._boiler_standin_acs.pop(area_id, None)
         # Radiators are the chosen source but the boiler is not running (start
         # quorum not reached, min-off, fault).  Rather than leaving the room
         # cold, heat with the room's AC meanwhile.  active_sources is left as
@@ -2803,6 +2953,17 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             and choice != "radiators"  # the person asked for the boiler, not for a stand-in
             and not power_wait_hold  # the AC still waits for power
             and not any(c.device_type == "ac" and c.active for c in heat_source_plan.commands)
+            and (
+                # A strategy's AC stands in only for a real boiler outage, and only for radiators it routed
+                not strategy.active
+                or (
+                    strategy.preferred == "thermostat"
+                    and strategy.allows("unavailable")
+                    and ac_allowed
+                    and self._boiler_manager.state == BoilerState.FAULT
+                    and any(c.device_type == "thermostat" and c.active for c in heat_source_plan.commands)
+                )
+            )
         ):
             for command in heat_source_plan.commands:
                 if command.device_type == "ac" and command.entity_id not in held_acs:
@@ -2842,6 +3003,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         # stable, priority-sorted room order of this update cycle.
         budget_blocked_acs: set[str] = set()
         ac_eids = set(get_ac_eids(room.get("devices", []))) - waiting_acs
+        if strategy.active and heat_source_plan is not None and mode == MODE_HEATING:
+            # Only the heads the strategy routed ask for power or count as already running
+            ac_eids &= {c.entity_id for c in heat_source_plan.commands if c.device_type == "ac" and c.active}
         native_budget_checked = bool(
             native_budget_checked
             and heat_source_plan is not None
@@ -2881,7 +3045,12 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 if mode == MODE_COOLING or not get_trv_eids(room.get("devices", [])):
                     mode = MODE_IDLE
                     power_fraction = 0.0
-                elif heat_source_plan is not None and choice != "ac" and self._waited_for_power(area_id, settings):
+                elif (
+                    heat_source_plan is not None
+                    and choice != "ac"
+                    and self._strategy_allows_power_wait(strategy)
+                    and self._waited_for_power(area_id, settings)
+                ):
                     # Waited long enough: the radiators heat until the AC gets power again
                     radiators = [c for c in heat_source_plan.commands if c.device_type == "thermostat"]
                     for command in radiators:
@@ -2894,9 +3063,23 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                             self._power_wait_fallback[area_id] = {
                                 "since": time.monotonic(),
                                 "choice": choice,
+                                "strategy": strategy.strategy,
                                 "wait_since": self.rooms.get(area_id, {}).get("power_budget_waiting_since"),
                             }
-                            self._last_heat_source[area_id] = ("primary", time.monotonic())
+                            if not strategy.active:  # this history belongs to the automatic routing
+                                self._last_heat_source[area_id] = ("primary", time.monotonic())
+
+        if (
+            strategy.active
+            and mode == MODE_HEATING
+            and heat_source_plan is not None
+            and not any(
+                c.active and c.entity_id not in budget_blocked_acs | held_acs for c in heat_source_plan.commands
+            )
+        ):
+            # Every source the strategy routed is held back (power, suspension): the room waits idle,
+            # so no group master or boiler is woken for it. The power wait keeps counting.
+            mode, power_fraction = MODE_IDLE, 0.0
 
         # Compressor group constraints
         all_device_eids = get_all_entity_ids(room.get("devices", []))
@@ -2910,6 +3093,12 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             {cmd.entity_id for cmd in heat_source_plan.commands if not cmd.active}
             if heat_source_plan is not None and mode == MODE_HEATING
             else set()
+        )
+        # Under a strategy only the devices it routed may take a group slot (not a head it left out)
+        strategy_routed = (
+            {cmd.entity_id for cmd in heat_source_plan.commands if cmd.active}
+            if strategy.active and heat_source_plan is not None and mode == MODE_HEATING
+            else None
         )
 
         if all_device_eids and climate_active and not window_open and not force_off:
@@ -2939,6 +3128,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                         eid not in compressor_forced_off
                         and eid not in plan_parked_eids
                         and eid not in budget_blocked_acs
+                        and (strategy_routed is None or eid in strategy_routed)
                         and not is_compressor_active(self.hass.states.get(eid))
                     ):
                         # Its slot, before the room's next head or a later room is checked
@@ -2995,8 +3185,51 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             and mode == MODE_HEATING
             and room_trv_eids
             and not self._boiler_manager.heat_available
+            # Under a strategy only radiators it routed wait for the boiler (no plan: a suspension's
+            # radiator fallback heats through the plain path, so its valves wait as well)
+            and (
+                not strategy.active
+                or heat_source_plan is None
+                or any(c.device_type == "thermostat" and c.active for c in heat_source_plan.commands)
+            )
         )
         boiler_wait_eids = room_trv_eids - boiler_bypass_eids if radiators_blocked else set()
+        # Radiators an AC strategy keeps out are closed outright too, in any mode: on their idle
+        # action (setback) or a pinned valve they would still heat from another room's boiler run.
+        policy_closed_trvs: set[str] = set()
+        # A suspension's radiator fallback keeps its radiators only while it delivers heat
+        if strategy.preferred == "ac" and not (hold_fallback and mode == MODE_HEATING):
+            routed = (
+                {c.entity_id for c in heat_source_plan.commands if c.device_type == "thermostat" and c.active}
+                if heat_source_plan is not None
+                else set()
+            )
+            policy_closed_trvs = room_trv_eids - boiler_bypass_eids - routed
+        # Too cold for the AC: a head the strategy parked stops even when the room went idle, where
+        # its idle action (setback) would keep it heating. Its compressor minimum run still comes first.
+        # Likewise a heating head the strategy left out (radiators preferred, or a fallback): an
+        # inactive command only reaches the AC's idle action, and setback would keep it heating.
+        policy_off_acs: set[str] = set()
+        if strategy.active and mode in (MODE_HEATING, MODE_IDLE):
+            # Only heads in a heating state: a fan_only or dry head is not this rule's business
+            heating_heads = {
+                eid
+                for eid in get_ac_eids(room.get("devices", []))
+                if ac_can_heat(self.hass, eid)
+                and (shown := self.hass.states.get(eid)) is not None
+                and shown.state in ("heat", "heat_cool", "auto")
+            }
+            routed_acs = (
+                {c.entity_id for c in heat_source_plan.commands if c.device_type == "ac" and c.active}
+                if heat_source_plan is not None and mode == MODE_HEATING
+                else set()
+            )
+            # Too cold, radiators preferred (also once idle), or parked while the room heats
+            if not ac_allowed or strategy.preferred == "thermostat" or mode == MODE_HEATING:
+                # The compressor's minimum run still comes first, an optional modulation does not
+                policy_off_acs = (
+                    heating_heads - routed_acs - held_acs - budget_blocked_acs - (compressor_forced_on - modulating_acs)
+                )
         device_forced_off = compressor_forced_off | boiler_wait_eids
         # The room is only "waiting" when nothing else heats it meanwhile.
         heating_acs = (
@@ -3008,6 +3241,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             active_acs = {c.entity_id for c in heat_source_plan.commands if c.device_type == "ac" and c.active}
             heating_acs &= active_acs
         boiler_wait = radiators_blocked and not heating_acs
+        if heat_source_plan is not None and heat_source_plan.reason == "boiler_waiting_ac_fallback":
+            self._boiler_standin_acs[area_id] = heating_acs
         recovery_enabled = (
             climate_active
             and not waiting_for_data
@@ -3113,7 +3348,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 # idle_action ("setback" keeps heat at target - offset) must
                 # not leave a valve open while no hot water can arrive. "low"
                 # devices still get their min-setpoint instead of OFF.
-                for trv_eid in sorted(boiler_wait_eids - cycling_eids):
+                for trv_eid in sorted((boiler_wait_eids | policy_closed_trvs | policy_off_acs) - cycling_eids):
                     await async_idle_device(
                         self.hass,
                         trv_eid,
@@ -3138,6 +3373,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     | bypass_held
                     | preserve_dry_acs
                     | boiler_wait_eids
+                    | policy_closed_trvs
+                    | policy_off_acs
                     | held_acs,
                     heating_boost_target=device_max_temp,
                     ac_heating_boost_target=ac_device_max_temp,
@@ -3386,6 +3623,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         # Track valve actuation during normal heating (skip excluded entities)
         if mode == MODE_HEATING:
             excluded = set(room.get("valve_protection_exclude", []))
+            excluded |= policy_closed_trvs  # a closed valve did not move: its protection cycle stays due
             heating_eids = [eid for eid in get_trv_eids(room.get("devices", [])) if eid not in excluded]
             self._valve_manager.record_heating(heating_eids)
 
@@ -4347,6 +4585,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             "heat_source": self._heat_source_states.get(area_id, "inactive"),
             "heat_source_reason": heat_source_plan.reason if heat_source_plan else "inactive",
             "heat_source_choice": self._heat_source_choices.get(area_id, "auto"),
+            "heat_source_strategy": self._heat_source_strategies.get(area_id, "auto"),
+            "heat_source_strategy_configured": configured_strategy(room),
             "compressor_protection_active": compressor_protection_reason is not None,
             "compressor_protection_reason": compressor_protection_reason,
         }
@@ -5737,6 +5977,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._mold_exposure.pop(area_id, None)
         self._mold_exposure_at.pop(area_id, None)
         self._heat_source_states.pop(area_id, None)
+        self._heat_source_strategies.pop(area_id, None)
+        self._strategy_unusable_since.pop(area_id, None)
+        self._strategy_fallback.pop(area_id, None)
+        self._boiler_standin_acs.pop(area_id, None)
 
     def cleanup_orphaned_entities(self) -> None:
         """Remove entities that no longer match any registered entity type.
@@ -5915,10 +6159,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             if (
                 commanded == MODE_HEATING
                 and room.get("heat_source_orchestration", False)
-                and not room_contributes_to_group(
-                    room.get("devices", []),
-                    member_set,
-                    rs.get("active_heat_sources"),
+                and not room_contributes_to_group(room.get("devices", []), member_set, rs.get("active_heat_sources"))
+                # A boiler stand-in keeps its radiator label (quorum); its running heads still count
+                and not (
+                    rs.get("heat_source_reason") == "boiler_waiting_ac_fallback"
+                    and self._boiler_standin_acs.get(area_id, set()) & member_set
                 )
             ):
                 continue

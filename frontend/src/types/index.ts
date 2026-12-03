@@ -122,6 +122,9 @@ export interface RoomLiveData {
   heat_source_reason?: string;
   /** The heat source choice that applies to the room now (its own, else the house's). */
   heat_source_choice?: HeatSourceMode;
+  /** The strategy in force ("auto" when a manual choice or a hold overrides it). */
+  heat_source_strategy?: HeatSourceStrategy;
+  heat_source_strategy_configured?: HeatSourceStrategy;
   learning_paused_reason: "outdoor_unavailable" | null;
   compressor_protection_active: boolean;
   compressor_protection_reason:
@@ -361,6 +364,12 @@ export interface RoomConfig {
   heat_source_boiler_outdoor_threshold?: number;
   heat_source_heat_pump_outdoor_threshold?: number;
   heat_source_hybrid_delta?: number;
+  /** Lasting per-room source strategy (standard routing only); missing = "auto". */
+  heat_source_strategy?: HeatSourceStrategy;
+  heat_source_fallback_unavailable?: boolean;
+  heat_source_fallback_outdoor?: boolean;
+  heat_source_fallback_power?: boolean;
+  heat_source_fallback_deficit?: boolean;
   heat_source_hysteresis?: number;
   heat_source_min_dwell_minutes?: number;
   climate_control_enabled?: boolean;
@@ -758,6 +767,24 @@ export interface HeatingCosts {
 }
 
 export type HeatSourceMode = "auto" | "radiators" | "ac" | "both";
+
+export const HEAT_SOURCE_STRATEGIES = [
+  "auto",
+  "prefer_ac",
+  "prefer_radiators",
+  "ac_only",
+  "radiators_only",
+] as const;
+export type HeatSourceStrategy = (typeof HEAT_SOURCE_STRATEGIES)[number];
+export const HEAT_SOURCE_FALLBACKS = ["unavailable", "outdoor", "power", "deficit"] as const;
+export type HeatSourceFallback = (typeof HEAT_SOURCE_FALLBACKS)[number];
+/** Mirrors FALLBACK_DEFAULTS (utils/heat_source_strategy.py). */
+export const HEAT_SOURCE_FALLBACK_DEFAULTS: Record<HeatSourceFallback, boolean> = {
+  unavailable: true,
+  outdoor: true,
+  power: false,
+  deficit: false,
+};
 
 /** A person's heat source choice; "house" (rooms only) follows the house. */
 export interface HeatSourceChoice {

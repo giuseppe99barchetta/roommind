@@ -1382,6 +1382,43 @@ async def test_async_idle_device_force_off_keeps_low_exempt():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("min_temp", [0, None])
+async def test_async_idle_device_force_off_low_closes_without_usable_min_temp(min_temp):
+    """A forced closure of a 'low' TRV with min_temp unusable still lowers it, to 5 °C (HS-27)."""
+    clear_command_cache()
+    hass = build_hass()
+    state = MagicMock()
+    state.state = "heat"
+    state.attributes = {"hvac_modes": ["heat", "off"], "min_temp": min_temp, "max_temp": 35.0, "temperature": 21.0}
+    hass.states.get = MagicMock(return_value=state)
+
+    devices = [{"entity_id": "climate.trv1", "type": "trv", "role": "auto", "idle_action": "low", "idle_fan_mode": ""}]
+    await async_idle_device(hass, "climate.trv1", devices, area_id="living_room", force_off=True)
+
+    calls = hass.services.async_call.call_args_list
+    assert [c[0][2]["temperature"] for c in calls if c[0][1] == "set_temperature"] == [5.0]
+    assert not any(c[0][1] == "set_hvac_mode" for c in calls)
+
+
+@pytest.mark.asyncio
+async def test_async_idle_device_force_off_plain_device_gets_no_close_setpoint():
+    """The 5 °C closing fallback is for 'low' only: a forced-off AC without modes just goes off."""
+    clear_command_cache()
+    hass = build_hass()
+    state = MagicMock()
+    state.state = "cool"
+    state.attributes = {"min_temp": 0, "max_temp": 30.0, "temperature": 23.0}
+    hass.states.get = MagicMock(return_value=state)
+
+    devices = [{"entity_id": "climate.ac1", "type": "ac", "role": "auto", "idle_action": "off", "idle_fan_mode": ""}]
+    await async_idle_device(hass, "climate.ac1", devices, area_id="living_room", force_off=True)
+
+    calls = hass.services.async_call.call_args_list
+    assert not any(c[0][1] == "set_temperature" for c in calls)
+    assert [c[0][2]["hvac_mode"] for c in calls if c[0][1] == "set_hvac_mode"] == ["off"]
+
+
+@pytest.mark.asyncio
 async def test_async_idle_device_without_force_off_keeps_fan_only():
     """Default force_off=False keeps the existing fan_only behavior (regression guard)."""
     clear_command_cache()

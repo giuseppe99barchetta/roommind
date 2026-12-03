@@ -1,10 +1,19 @@
 import { LitElement, html, css, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
-import type { ClimateMode, HomeAssistant, RoomLiveData } from "../types";
+import {
+  HEAT_SOURCE_FALLBACKS,
+  HEAT_SOURCE_STRATEGIES,
+  type ClimateMode,
+  type HeatSourceFallback,
+  type HeatSourceStrategy,
+  type HomeAssistant,
+  type RoomLiveData,
+} from "../types";
 import { localize } from "../utils/localize";
 import { tokens } from "../styles/tokens";
 import { formStyles } from "../styles/form-styles";
 import { formatNumber } from "../utils/format";
+import { getSelectValue } from "../utils/events";
 import { formatTempLocale, tempUnit, toDisplayDelta } from "../utils/temperature";
 import "./shared/rs-number-field";
 import "./shared/rs-info-icon";
@@ -35,6 +44,8 @@ export class RsHeatSourceSection extends LitElement {
   @property({ type: Number }) public boilerOutdoorThreshold = 2;
   @property({ type: Number }) public heatPumpOutdoorThreshold = 8;
   @property({ type: Number }) public hybridDelta = 1.5;
+  @property({ type: String }) public strategy: HeatSourceStrategy = "auto";
+  @property({ attribute: false }) public fallbacks?: Record<HeatSourceFallback, boolean>;
   @property({ type: Boolean }) public editing = false;
   /**
    * Current outdoor temperature; null = none, then the gap decides between the sources.
@@ -167,6 +178,9 @@ export class RsHeatSourceSection extends LitElement {
             </rs-list-row>
             <h4 class="group-title">${localize("heat_source.group_rules", l)}</h4>
             ${this.native ? this._renderNativeRules(l) : this._renderRules(l)}
+            ${this.native && this.strategy !== "auto"
+              ? html`<p class="hint">${localize("heat_source.strategy_native_note", l)}</p>`
+              : nothing}
           </div>`
         : nothing}
     `;
@@ -210,7 +224,52 @@ export class RsHeatSourceSection extends LitElement {
         .step=${1}
         @value-changed=${(e: CustomEvent<{ value: number }>) =>
           this._emit("heat_source_ac_min_outdoor", e.detail.value)}
-      ></rs-number-field>`;
+      ></rs-number-field>
+      ${this._renderStrategy(l)}`;
+  }
+
+  /** The room's lasting strategy: which source it prefers, and when the other may help. */
+  private _renderStrategy(l: string) {
+    if (!this.hasAc) return nothing;
+    const prefer = this.strategy.startsWith("prefer_");
+    // Radiators have no outdoor limit and draw no electric budget
+    const shown = HEAT_SOURCE_FALLBACKS.filter(
+      (name) => this.strategy === "prefer_ac" || (name !== "outdoor" && name !== "power"),
+    );
+    return html`<h4 class="group-title">${localize("heat_source.strategy", l)}</h4>
+      <ha-select
+        .label=${localize("heat_source.strategy", l)}
+        .value=${this.strategy}
+        .options=${HEAT_SOURCE_STRATEGIES.map((value) => ({
+          value,
+          label: localize(`heat_source.strategy_${value}`, l),
+        }))}
+        @selected=${(e: Event) => {
+          const value = getSelectValue(e);
+          if (value && value !== this.strategy) this._emit("heat_source_strategy", value);
+        }}
+        @closed=${(e: Event) => e.stopPropagation()}
+        fixedMenuPosition
+        style="width: 100%;"
+      ></ha-select>
+      <p class="hint">${localize(`heat_source.strategy_${this.strategy}_hint`, l)}</p>
+      ${prefer
+        ? html`<details>
+            <summary>${localize("heat_source.fallbacks", l)}</summary>
+            ${shown.map(
+              (name) =>
+                html`<rs-list-row
+                  switch
+                  wrap
+                  .heading=${localize(`heat_source.fallback_${name}`, l)}
+                  .secondary=${localize(`heat_source.fallback_${name}_hint`, l)}
+                  .checked=${this.fallbacks?.[name] ?? false}
+                  @toggle-changed=${(e: CustomEvent<boolean>) =>
+                    this._emit(`heat_source_fallback_${name}`, e.detail)}
+                ></rs-list-row>`,
+            )}
+          </details>`
+        : nothing}`;
   }
 
   private _renderNativeRules(l: string) {

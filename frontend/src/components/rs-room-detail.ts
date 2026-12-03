@@ -12,7 +12,9 @@ import type {
   DehumidifierConfig,
   DeviceType,
   DeviceRole,
+  HeatSourceStrategy,
 } from "../types";
+import { HEAT_SOURCE_FALLBACK_DEFAULTS } from "../types";
 import "./rs-room-insights";
 import "./rs-schedule-settings";
 import type { ScheduleCardPart } from "./rs-schedule-settings";
@@ -158,6 +160,8 @@ export class RsRoomDetail extends LitElement {
   @state() private _heatSourceBoilerOutdoorThreshold = 2;
   @state() private _heatSourceHeatPumpOutdoorThreshold = 8;
   @state() private _heatSourceHybridDelta = 1.5;
+  @state() private _heatSourceStrategy: HeatSourceStrategy = "auto";
+  @state() private _heatSourceFallbacks = { ...HEAT_SOURCE_FALLBACK_DEFAULTS };
   @state() private _heatPumpPowerWatts = 0;
   @state() private _optimisticCoverResume = false;
 
@@ -580,6 +584,14 @@ export class RsRoomDetail extends LitElement {
       this._heatSourceHeatPumpOutdoorThreshold =
         this.config.heat_source_heat_pump_outdoor_threshold ?? 8;
       this._heatSourceHybridDelta = this.config.heat_source_hybrid_delta ?? 1.5;
+      this._heatSourceStrategy = this.config.heat_source_strategy ?? "auto";
+      this._heatSourceFallbacks = {
+        unavailable:
+          this.config.heat_source_fallback_unavailable ?? HEAT_SOURCE_FALLBACK_DEFAULTS.unavailable,
+        outdoor: this.config.heat_source_fallback_outdoor ?? HEAT_SOURCE_FALLBACK_DEFAULTS.outdoor,
+        power: this.config.heat_source_fallback_power ?? HEAT_SOURCE_FALLBACK_DEFAULTS.power,
+        deficit: this.config.heat_source_fallback_deficit ?? HEAT_SOURCE_FALLBACK_DEFAULTS.deficit,
+      };
       this._heatPumpPowerWatts = this.config.heat_pump_power_watts ?? 0;
     } else {
       this._devices = [];
@@ -638,6 +650,8 @@ export class RsRoomDetail extends LitElement {
       this._heatSourceBoilerOutdoorThreshold = 2;
       this._heatSourceHeatPumpOutdoorThreshold = 8;
       this._heatSourceHybridDelta = 1.5;
+      this._heatSourceStrategy = "auto";
+      this._heatSourceFallbacks = { ...HEAT_SOURCE_FALLBACK_DEFAULTS };
     }
     this._dirty = false;
 
@@ -800,6 +814,7 @@ export class RsRoomDetail extends LitElement {
                     .choice=${this.config.heat_source_choice}
                     .defaultMinutes=${this.heatSourceChoiceMinutes}
                   ></rs-heat-source-choice>
+                  ${this._renderStrategyStatus(l)}
                 </div>
               </rs-list-card>`
             : nothing}
@@ -1376,6 +1391,8 @@ export class RsRoomDetail extends LitElement {
             .boilerOutdoorThreshold=${this._heatSourceBoilerOutdoorThreshold}
             .heatPumpOutdoorThreshold=${this._heatSourceHeatPumpOutdoorThreshold}
             .hybridDelta=${this._heatSourceHybridDelta}
+            .strategy=${this._heatSourceStrategy}
+            .fallbacks=${this._heatSourceFallbacks}
             .native=${this._nativeHeatSource}
             .heatPumpPower=${this._heatPumpPowerWatts}
             .powerBudgetEstimates=${this.config?.live?.power_budget_estimates}
@@ -1608,6 +1625,20 @@ export class RsRoomDetail extends LitElement {
 
   // ---- Heat source orchestration ----
 
+  /** The lasting strategy in force, and why the room uses the source it uses. */
+  private _renderStrategyStatus(l: string) {
+    const live = this.config?.live;
+    const strategy = live?.heat_source_strategy ?? "auto";
+    if (strategy === "auto") return nothing;
+    const reason = live?.heat_source_reason ?? "";
+    const reasonKey = `heat_source.reason_${reason}` as TranslationKey;
+    const reasonText = localize(reasonKey, l);
+    return html`<p class="hint">
+      ${localize("heat_source.strategy", l)}: ${localize(`heat_source.strategy_${strategy}`, l)}
+      ${reasonText !== reasonKey ? html` · ${reasonText}` : nothing}
+    </p>`;
+  }
+
   private _onHeatSourceSettingChanged(e: CustomEvent<{ key: string; value: unknown }>) {
     const { key, value } = e.detail;
     e.stopPropagation();
@@ -1623,6 +1654,12 @@ export class RsRoomDetail extends LitElement {
       this._heatSourceHeatPumpOutdoorThreshold = value as number;
     else if (key === "heat_source_hybrid_delta") this._heatSourceHybridDelta = value as number;
     else if (key === "heat_pump_power_watts") this._heatPumpPowerWatts = value as number;
+    else if (key === "heat_source_strategy") this._heatSourceStrategy = value as HeatSourceStrategy;
+    else if (key.startsWith("heat_source_fallback_"))
+      this._heatSourceFallbacks = {
+        ...this._heatSourceFallbacks,
+        [key.slice("heat_source_fallback_".length)]: value as boolean,
+      };
     this._autoSave();
   }
 
@@ -1758,6 +1795,11 @@ export class RsRoomDetail extends LitElement {
       heat_source_boiler_outdoor_threshold: this._heatSourceBoilerOutdoorThreshold,
       heat_source_heat_pump_outdoor_threshold: this._heatSourceHeatPumpOutdoorThreshold,
       heat_source_hybrid_delta: this._heatSourceHybridDelta,
+      heat_source_strategy: this._heatSourceStrategy,
+      heat_source_fallback_unavailable: this._heatSourceFallbacks.unavailable,
+      heat_source_fallback_outdoor: this._heatSourceFallbacks.outdoor,
+      heat_source_fallback_power: this._heatSourceFallbacks.power,
+      heat_source_fallback_deficit: this._heatSourceFallbacks.deficit,
       heat_pump_power_watts: this._heatPumpPowerWatts,
       ...this._airQuality,
     };

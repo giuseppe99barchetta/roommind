@@ -30,6 +30,8 @@ from .utils.device_utils import (
     legacy_to_devices,
     migrate_heat_pump_devices,
 )
+from .utils.heat_source_strategy import FALLBACK_DEFAULTS as STRATEGY_FALLBACK_DEFAULTS
+from .utils.heat_source_strategy import fallback_key
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -347,6 +349,11 @@ class RoomMindStore:
             "heat_source_min_dwell_minutes": config.get(
                 "heat_source_min_dwell_minutes", DEFAULT_HEAT_SOURCE_MIN_DWELL_MINUTES
             ),
+            "heat_source_strategy": config.get("heat_source_strategy", "auto"),
+            **{
+                fallback_key(name): config.get(fallback_key(name), default)
+                for name, default in STRATEGY_FALLBACK_DEFAULTS.items()
+            },
             "climate_control_enabled": config.get("climate_control_enabled", True),
             # Logical room targets are never derived from physical TRV/AC
             # setpoints. They survive OFF and incompatible mode transitions.

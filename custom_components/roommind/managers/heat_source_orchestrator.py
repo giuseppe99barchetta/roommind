@@ -94,7 +94,7 @@ def evaluate_native_heat_sources(
     if mode != MODE_HEATING or not room_config.get("heat_source_orchestration", False):
         return None
     trvs = [eid for eid in get_trv_eids(room_config.get("devices", [])) if _is_available(hass, eid)]
-    acs = [eid for eid in get_ac_eids(room_config.get("devices", [])) if _ac_can_heat(hass, eid)]
+    acs = [eid for eid in get_ac_eids(room_config.get("devices", [])) if ac_can_heat(hass, eid)]
     if current_temp is None or target_temp is None:
         return None
     gap = target_temp - current_temp
@@ -145,7 +145,7 @@ def _is_available(hass: HomeAssistant, entity_id: str) -> bool:
     return state.state not in ("unavailable", "unknown")
 
 
-def _ac_can_heat(hass: HomeAssistant, entity_id: str) -> bool:
+def ac_can_heat(hass: HomeAssistant, entity_id: str) -> bool:
     """Check if a single AC entity supports heating and is available."""
     state = hass.states.get(entity_id)
     if state is None:
@@ -250,8 +250,8 @@ def evaluate_heat_sources(
         secondary_devices = [(eid, dt) for eid, dt in secondary_devices if dt != "ac"]
 
     # Filter ACs that don't support heating or are unavailable
-    primary_devices = [(eid, dt) for eid, dt in primary_devices if dt != "ac" or _ac_can_heat(hass, eid)]
-    secondary_devices = [(eid, dt) for eid, dt in secondary_devices if dt != "ac" or _ac_can_heat(hass, eid)]
+    primary_devices = [(eid, dt) for eid, dt in primary_devices if dt != "ac" or ac_can_heat(hass, eid)]
+    secondary_devices = [(eid, dt) for eid, dt in secondary_devices if dt != "ac" or ac_can_heat(hass, eid)]
 
     # Filter unavailable thermostats
     primary_devices = [(eid, dt) for eid, dt in primary_devices if dt != "thermostat" or _is_available(hass, eid)]
