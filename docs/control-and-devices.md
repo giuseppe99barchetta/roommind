@@ -38,6 +38,12 @@ is removed or replaced in RoomMind's configuration.
 For runs started by RoomMind, the host's window delays and quiet hours apply to
 the entire device. During quiet hours comfort pauses; significant mold risk may
 still request operation.
+
+## Mold Prevention Without An Outdoor Temperature
+
+The wall humidity behind the mold risk is estimated from the outdoor temperature. Until RoomMind has an outdoor reading since it started, the risk is still shown, but prevention (drying with the AC or a dehumidifier) acts only on the humidity measured in the room. The room says so when only the estimate would have started it. After the first outdoor reading the estimate counts as reliable until the next restart. A dehumidifier a room already uses for humidity comfort may still choose its fan level from the estimate.
+
+If the room was at mold risk for 24 hours or more in the last 7 days although prevention was on and a device could dry, the room shows a persistent humidity problem: ventilation or the wall may be the cause, and automatic drying alone may not fix it. The 7-day count includes times without an outdoor reading, when the risk was only estimated.
 Shared devices pause when the host reaches 45% humidity and resume from 50%.
 Native device limits can raise this effective floor, which is shown in the panel.
 For shared appliances, the device target follows this floor. It can therefore
@@ -142,6 +148,8 @@ Useful when you want:
 - air circulation
 - less harsh on/off transitions
 
+Without any **Allowed seasons** selected, fan only is allowed all year.
+
 ### Setback
 
 RoomMind keeps the current HVAC mode active, but moves the target away from the room target:
@@ -155,6 +163,12 @@ Important:
 
 - the setback offset is currently fixed at `2°C`
 - it is **not configurable** in the current UI
+
+## Fan Speed And Swing
+
+**Maximum fan speed** is a ceiling for every speed RoomMind sends by itself: the adaptive fan, the night and profile speeds, fan only when idle (smart ventilation included), and the room's fan speed sent again after a mode change. A device already above the ceiling is lowered. Without a requested speed RoomMind never raises a fan to the ceiling. A speed you pick on the RoomMind climate entity is sent as chosen, even above the ceiling, and RoomMind's own speeds pause for two hours, at night too.
+
+**Night swing** is written while the device heats or cools at night. If the device has no heating or cooling swing for the day, RoomMind remembers the swing it had before and puts it back once after the night, the next time the device heats or cools. It does not put it back if you changed the swing in the meantime, if a day swing is set, or if the device no longer offers that swing. The memory is lost on a restart.
 
 ## Idle Behavior for Thermostats: Off, Low
 
