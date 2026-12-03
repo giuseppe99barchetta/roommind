@@ -784,12 +784,15 @@ class RoomMindClimate(RoomMindOverrideClimate):
         # so it must never directly switch both heating and cooling hardware on.
         # Validate hard safety before persisting a mode that cannot be applied.
         async with self.coordinator.async_manual_room_command(self._area_id):
+            unsent: list[str] = []
             if mode != "auto":
                 self._manual_activation_guard(mode)
-                await self._async_apply_manual_hvac_mode(mode, heat, cool)
+                unsent = await self._async_apply_manual_hvac_mode(mode, heat, cool) or []
             await self.coordinator.hass.data[DOMAIN]["store"].async_update_room(self._area_id, updates)
             if mode != "off":
                 await self._async_apply_stored_ac_options(defer_adaptive_fan=mode in ("auto", "heat"))
+            # The mode went out and is saved; only a setpoint is missing
+            self._raise_unsent_setpoints(unsent)
         if mode == "auto" and previous == "off":
             # Turned on. Other modes start the AC directly, or are refused and not saved.
             self._prioritize_user_request()
@@ -816,7 +819,7 @@ class RoomMindClimate(RoomMindOverrideClimate):
                     self.coordinator._stop_member(entity_id)
         await self.async_set_hvac_mode(mode)
 
-    async def _async_apply_manual_hvac_mode(self, mode: str, heat: float, cool: float) -> None:
+    async def _async_apply_manual_hvac_mode(self, mode: str, heat: float, cool: float) -> list[str]:
         room = self._room() or {}
         devices = room.get("devices", [])
         hass = self.coordinator.hass
@@ -827,7 +830,7 @@ class RoomMindClimate(RoomMindOverrideClimate):
             for entity_id in get_all_entity_ids(devices):
                 await async_turn_off_climate(hass, entity_id, area_id=self._area_id)
                 self.coordinator._stop_member(entity_id)
-            return
+            return []
 
         # TRVs only participate in heating-capable manual modes.
         if mode in ("heat", "heat_cool", "auto"):
@@ -855,7 +858,7 @@ class RoomMindClimate(RoomMindOverrideClimate):
                 await async_turn_off_climate(hass, entity_id, area_id=self._area_id)
 
         if not acs:
-            return
+            return []
         compressor = self.coordinator._compressor_manager
         refused: list[str] = []
         for entity_id in acs:
@@ -897,7 +900,7 @@ class RoomMindClimate(RoomMindOverrideClimate):
                 compressor.update_member(entity_id, True)
             else:
                 self.coordinator._stop_member(entity_id)
-        self._raise_unsent_setpoints(refused)
+        return refused  # Setpoints refused at their command
 
     def _raise_unsent_setpoints(self, refused: list[str]) -> None:
         """A setpoint refused at its command (a paused unit would restart beside another start).

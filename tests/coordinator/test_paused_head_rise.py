@@ -189,3 +189,5 @@ async def test_a_refused_setpoint_after_a_mode_change_says_so_without_control(ha
     with pytest.raises(ValueError, match="not admitted now"):
         await entity.async_set_hvac_mode(HVACMode.HEAT)
     assert not [c for c in home.calls if c[1] == "set_temperature" and c[2].get("entity_id") == AC]
+    # The mode went out, so it is saved; only the setpoint is missing
+    home.hass.data["roommind"]["store"].async_update_room.assert_awaited()
