@@ -1525,3 +1525,64 @@ async def test_mpc_apply_idle_force_off_keeps_low_exempt():
     temp_calls = [c for c in calls if c[0][1] == "set_temperature"]
     assert len(temp_calls) == 1
     assert temp_calls[0][0][2]["temperature"] == 5.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("current", "sent"), [("cool", ["medium"]), ("fan_only", ["medium"])])
+async def test_idle_fan_only_speed_stays_under_the_ceiling(current, sent):
+    """P4 F2: the idle fan speed is a stored value re-sent automatically: capped like the room speed."""
+    _last_commands.clear()
+    hass = build_hass()
+    state = MagicMock()
+    state.state = current
+    state.attributes = {
+        "hvac_modes": ["cool", "fan_only", "off"],
+        "fan_modes": ["low", "medium", "high"],
+        "fan_mode": "high",
+    }
+    hass.states.get = MagicMock(return_value=state)
+    devices = [
+        {
+            "entity_id": "climate.ac1",
+            "type": "ac",
+            "role": "auto",
+            "idle_action": "fan_only",
+            "idle_fan_mode": "high",
+            "max_fan_mode": "medium",
+        }
+    ]
+    await async_idle_device(hass, "climate.ac1", devices, area_id="living_room")
+    speeds = [c[0][2]["fan_mode"] for c in hass.services.async_call.call_args_list if c[0][1] == "set_fan_mode"]
+    assert speeds == sent
+
+    # The device now runs at the ceiling: nothing is re-sent
+    hass.services.async_call.reset_mock()
+    state.state, state.attributes["fan_mode"] = "fan_only", "medium"
+    await async_idle_device(hass, "climate.ac1", devices, area_id="living_room")
+    hass.services.async_call.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("current", "expected"), [("high", ["medium"]), ("medium", [])])
+async def test_auxiliary_fan_only_speed_stays_under_the_ceiling(current, expected):
+    from homeassistant.components.climate import ClimateEntityFeature
+
+    from custom_components.roommind.managers.room_climate import async_apply_ac_auxiliary_mode
+
+    hass = build_hass()
+    state = MagicMock()
+    state.state = "fan_only"
+    state.attributes = {
+        "fan_modes": ["low", "medium", "high"],
+        "fan_mode": current,
+        "supported_features": int(ClimateEntityFeature.FAN_MODE),
+    }
+    hass.states.get = MagicMock(return_value=state)
+    room = {
+        "room_hvac_mode": "fan_only",
+        "room_fan_mode": "high",
+        "devices": [{"entity_id": "climate.ac1", "type": "ac", "max_fan_mode": "medium"}],
+    }
+    await async_apply_ac_auxiliary_mode(hass, room)
+    speeds = [c[0][2]["fan_mode"] for c in hass.services.async_call.call_args_list if c[0][1] == "set_fan_mode"]
+    assert speeds == expected

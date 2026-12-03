@@ -161,11 +161,21 @@ async def async_apply_ac_auxiliary_mode(
         attribute = service.removeprefix("set_")
         if state is not None and not supported & feature:
             continue
-        if room.get(key) and (state is None or state.attributes.get(attribute) != room[key]):
+        value = room.get(key)
+        if key == "room_fan_mode" and value and state is not None:
+            # Under the device's noise ceiling, as everywhere RoomMind re-sends a stored speed
+            device: dict = next((d for d in room.get("devices", []) if d.get("entity_id") == entity_id), {})
+            value = capped_fan_mode(
+                list(state.attributes.get("fan_modes") or []),
+                value,
+                device.get("max_fan_mode"),
+                state.attributes.get("fan_mode"),
+            )
+        if value and (state is None or state.attributes.get(attribute) != value):
             await async_climate_call(
                 hass,
                 service,
-                {"entity_id": entity_id, attribute: room[key]},
+                {"entity_id": entity_id, attribute: value},
                 blocking=True,
                 context=make_roommind_context(),
             )

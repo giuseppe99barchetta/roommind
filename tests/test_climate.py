@@ -1347,3 +1347,19 @@ def test_temperature_unit_is_celsius_under_both_names(entity_class, mock_coordin
     entity = entity_class(mock_coordinator[0], "living_room")
     assert entity._attr_native_temperature_unit == UnitOfTemperature.CELSIUS
     assert entity.temperature_unit == UnitOfTemperature.CELSIUS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("current", "expected"), [("low", ["medium"]), ("medium", [])])
+async def test_stored_fan_speed_resent_on_a_mode_change_stays_under_the_ceiling(mock_coordinator, current, expected):
+    """P4 F2: the stored room speed re-sent after a mode change respects the device's ceiling."""
+    coordinator, store = mock_coordinator
+    room = _canonical_room([{"entity_id": "climate.ac", "type": "ac", "max_fan_mode": "medium"}], room_fan_mode="high")
+    store.get_room.return_value = room
+    coordinator.hass.states.get.return_value = MagicMock(
+        state="cool", attributes={"fan_modes": ["low", "medium", "high"], "fan_mode": current}
+    )
+    coordinator.hass.services.async_call = AsyncMock()
+    await RoomMindClimate(coordinator, "living_room")._async_apply_stored_ac_options()
+    speeds = [c.args[2]["fan_mode"] for c in coordinator.hass.services.async_call.await_args_list]
+    assert speeds == expected

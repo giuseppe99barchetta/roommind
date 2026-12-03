@@ -36,6 +36,7 @@ from .managers.power_budget_manager import read_loads
 from .managers.room_climate import (
     RoomClimateCapabilities,
     _shared_ac_modes,
+    capped_fan_mode,
     fan_mode_from_physical,
     fan_mode_to_physical,
     room_capabilities,
@@ -1007,10 +1008,20 @@ class RoomMindClimate(RoomMindOverrideClimate):
                 state = self.coordinator.hass.states.get(entity_id)
                 if state is None or value not in (state.attributes.get(supported_key) or []):
                     continue
-                if state.attributes.get(service_key) == value:
+                wanted: str | None = value
+                if key == "room_fan_mode":
+                    # Under the device's noise ceiling, as the coordinator re-sends it in heat and cool
+                    device: dict = next((d for d in room.get("devices", []) if d.get("entity_id") == entity_id), {})
+                    wanted = capped_fan_mode(
+                        list(state.attributes.get("fan_modes") or []),
+                        value,
+                        device.get("max_fan_mode"),
+                        state.attributes.get("fan_mode"),
+                    )
+                if not wanted or state.attributes.get(service_key) == wanted:
                     continue
                 await async_climate_call(
-                    self.coordinator.hass, service, {"entity_id": entity_id, service_key: value}, blocking=True
+                    self.coordinator.hass, service, {"entity_id": entity_id, service_key: wanted}, blocking=True
                 )
 
     async def _set_ac_option(self, key: str, service: str, service_key: str, value: str) -> None:

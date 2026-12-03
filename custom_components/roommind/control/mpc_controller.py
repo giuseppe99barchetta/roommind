@@ -37,6 +37,7 @@ from ..const import (
     is_override_active,
     make_roommind_context,
 )
+from ..managers.room_climate import capped_fan_mode
 from ..utils.climate_commands import async_climate_call, is_held
 from ..utils.device_utils import (
     DEFAULT_IDLE_SETBACK_OFFSET,
@@ -614,6 +615,19 @@ async def async_idle_device(
         await async_turn_off_climate(hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp)
         return
 
+    if idle_fan_mode and state is not None:
+        # Under the device's noise ceiling, as everywhere RoomMind re-sends a stored speed
+        device: dict = next((d for d in devices if d.get("entity_id") == entity_id), {})
+        idle_fan_mode = (
+            capped_fan_mode(
+                list(state.attributes.get("fan_modes") or []),
+                idle_fan_mode,
+                device.get("max_fan_mode"),
+                state.attributes.get("fan_mode"),
+            )
+            or ""
+        )
+
     # Redundancy check: already in fan_only with correct (or unsettable) fan_mode
     if state and state.state == "fan_only":
         current_fan = state.attributes.get("fan_mode")
@@ -953,7 +967,7 @@ class MPCController:
         """Return whether the configured fan-only filters permit this device."""
         if self._window_open and not self.room_config.get("keep_fan_only_on_window_open", True):
             return False
-        device = next((d for d in self._devices if d.get("entity_id") == entity_id), {})
+        device: dict = next((d for d in self._devices if d.get("entity_id") == entity_id), {})
         if device.get("idle_action") != IDLE_ACTION_FAN_ONLY:
             return True
         if device.get("fan_only_require_presence", False) and not self._fan_only_presence_home:
