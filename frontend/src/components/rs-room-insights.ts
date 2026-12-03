@@ -1,8 +1,9 @@
 /** Room readiness checklist and plain-language explanation of current control. */
 import { LitElement, html, css, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
-import type { HomeAssistant, RoomLiveData, RoomReadiness } from "../types";
+import type { DeviceChainEntry, HomeAssistant, RoomLiveData, RoomReadiness } from "../types";
 import { localize, type TranslationKey } from "../utils/localize";
+import { deviceChainLine } from "../utils/device-chain";
 import { formatNumber } from "../utils/format";
 import { tempUnit, toDisplayDelta } from "../utils/temperature";
 import "./shared/rs-list-card";
@@ -48,6 +49,7 @@ export class RsRoomInsights extends LitElement {
   @property({ attribute: false }) public readiness?: RoomReadiness;
   @property({ type: Array }) public decisionReasons: string[] = [];
   @property({ attribute: false }) public comfortScore?: RoomLiveData["comfort_score"];
+  @property({ attribute: false }) public deviceChain: DeviceChainEntry[] = [];
 
   static styles = css`
     :host {
@@ -55,7 +57,34 @@ export class RsRoomInsights extends LitElement {
       flex-direction: column;
       gap: 16px;
     }
+    details summary {
+      cursor: pointer;
+      padding: 8px 16px;
+      color: var(--secondary-text-color);
+    }
   `;
+
+  private _renderDevices(language: string) {
+    if (!this.deviceChain.length) return nothing;
+    const now = Date.now() / 1000;
+    const lines = this.deviceChain.map((entry) => deviceChainLine(entry, this.hass, language, now));
+    return html`<rs-list-card .heading=${localize("insights.device.title", language)}>
+      <details>
+        <summary>${localize("insights.device.summary", language, { n: lines.length })}</summary>
+        ${lines.map(
+          (line) =>
+            html`<rs-list-row
+              wrap
+              icon=${line.waiting ? "mdi:timer-sand" : "mdi:thermostat"}
+              .iconColor=${line.waiting ? "var(--warning-color, #ff9800)" : ""}
+              .heading=${line.name}
+              .secondary=${line.secondary}
+              .value=${line.value}
+            ></rs-list-row>`,
+        )}
+      </details>
+    </rs-list-card>`;
+  }
 
   private _scoreColor(label: string): string {
     if (label === "fair") return "var(--warning-color, #ff9800)";
@@ -132,6 +161,7 @@ export class RsRoomInsights extends LitElement {
               ></rs-list-row>`,
           )}
       </rs-list-card>
+      ${this._renderDevices(language)}
       ${readiness
         ? html`<rs-list-card .heading=${localize("insights.readiness.title", language)}>
             <rs-list-row

@@ -165,6 +165,23 @@ Important:
 - the setback offset is currently fixed at `2°C`
 - it is **not configurable** in the current UI
 
+## Why A Room Does What It Does
+
+The room's page explains RoomMind's choice in plain words:
+
+- **Why RoomMind is acting** names the main reasons: a window, the power budget, compressor protection, an override, mold prevention and so on.
+- Under the room's heat source, a line says why the room uses the source it uses, also with the **Automatic** strategy, and since when. For example "radiators: too cold outside for the AC · since 18:05", or "manual source choice".
+- **Devices**, folded by default, shows one line per AC and thermostat:
+  - what RoomMind asks of it (heat, cool, dry, fan only, or nothing);
+  - why it is held back, if it is: a suspension, the power budget, the start margin of its compressor group, compressor protection, a valve exercise, the boiler, or the source strategy;
+  - the last value RoomMind set, and how long ago it changed;
+  - what the device reports;
+  - whether heat or cold actually comes out: from `hvac_action`, or, for an AC without it, from its power sensor (100 W or more). Otherwise it shows "Unknown". For a thermostat this only says whether its valve is open: the thermostat cannot tell whether the boiler runs.
+
+Limits: the last value sent is kept in memory, so it is empty after a restart until RoomMind sends something again. Valves driven through a number entity, and the boiler's own commands, are not listed as sent. A defrost or a short compressor pause shows as not running. The same details are in the integration's diagnostics download.
+
+A fan speed you pick on the RoomMind climate entity now also holds the night and profile speeds of every AC for two hours. A speed picked just before the night delays the night speed by up to two hours.
+
 ## Fan Speed And Swing
 
 **Maximum fan speed** is a ceiling for every speed RoomMind sends by itself: the adaptive fan, the night and profile speeds, fan only when idle (smart ventilation included), and the room's fan speed sent again after a mode change. A device already above the ceiling is lowered. Without a requested speed RoomMind never raises a fan to the ceiling. A speed you pick on the RoomMind climate entity is sent as chosen, even above the ceiling, and RoomMind's own speeds pause for two hours, at night too.

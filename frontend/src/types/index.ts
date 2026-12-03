@@ -31,6 +31,31 @@ export interface ScheduleTempWarning {
   value: string; // the offending raw value; may not be numeric
 }
 
+export interface DeviceChainEntry {
+  entity_id: string;
+  type: "ac" | "thermostat";
+  requested: "heat" | "cool" | "dry" | "fan_only" | "idle";
+  wait:
+    | "device_hold"
+    | "power_budget"
+    | "start_margin"
+    | "compressor"
+    | "valve_exercise"
+    | "boiler_waiting"
+    | "strategy_parked"
+    | null;
+  /** The last command RoomMind sent since start (epoch seconds); null for none. */
+  sent: {
+    service: string;
+    value: string | number | null;
+    sent_at: number;
+    changed_at: number;
+  } | null;
+  reported: { state: string; hvac_action: string | null; setpoint: number | null } | null;
+  /** Heat or cold coming out (a thermostat: its valve open); null when not detectable. */
+  delivering: boolean | null;
+}
+
 export interface RoomLiveData {
   // Upstream 2.0 panel fields; the fork's backend may not send them (optional)
   preheat?: { mode: "heating" | "cooling"; target: number; at: number } | null;
@@ -142,6 +167,10 @@ export interface RoomLiveData {
   };
   /** What the room knows about each source's heat (rooms with radiators and an AC). */
   heat_source_response?: HeatSourceResponse | null;
+  /** When the room last changed its heat source (epoch seconds), null before any change. */
+  heat_source_changed_at?: number | null;
+  /** Per climate device: what RoomMind asks, why it waits, what it sent and what the device does. */
+  device_chain?: DeviceChainEntry[];
   learning_paused_reason: "outdoor_unavailable" | null;
   compressor_protection_active: boolean;
   compressor_protection_reason:

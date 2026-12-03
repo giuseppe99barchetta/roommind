@@ -40,6 +40,7 @@ import "./shared/rs-list-row";
 import "./shared/rs-segmented";
 import "./shared/rs-icon-button";
 import type { EffectiveOverride } from "../utils/override";
+import { heatSourceStatus } from "../utils/heat-source-status";
 import { localize, type TranslationKey } from "../utils/localize";
 import { fireSaveStatus } from "../utils/events";
 import { DEFAULT_COLD_ALERT_MINUTES, DEFAULT_COLD_ALERT_TEMPERATURE } from "../utils/constants";
@@ -845,6 +846,7 @@ export class RsRoomDetail extends LitElement {
                 .readiness=${this.config.readiness}
                 .decisionReasons=${this.config.live?.decision_reasons ?? []}
                 .comfortScore=${this.config.live?.comfort_score}
+                .deviceChain=${this.config.live?.device_chain ?? []}
               ></rs-room-insights>`
             : nothing}
           ${this._error ? html`<div class="error" role="alert">${this._error}</div>` : nothing}
@@ -1638,18 +1640,8 @@ export class RsRoomDetail extends LitElement {
 
   /** The lasting strategy in force, and why the room uses the source it uses. */
   private _renderStrategyStatus(l: string) {
-    const live = this.config?.live;
-    const strategy = live?.heat_source_strategy ?? "auto";
-    if (strategy === "auto") return nothing;
-    const reason = live?.heat_source_reason ?? "";
-    const reasonKey = `heat_source.reason_${reason}` as TranslationKey;
-    const reasonText = localize(reasonKey, l);
-    const evidence = live?.heat_source_response?.evidence;
-    return html`<p class="hint">
-      ${localize("heat_source.strategy", l)}: ${localize(`heat_source.strategy_${strategy}`, l)}
-      ${reasonText !== reasonKey ? html` · ${reasonText}` : nothing}
-      ${evidence ? html` · ${localize(`heat_source.reason_${evidence}`, l)}` : nothing}
-    </p>`;
+    const status = heatSourceStatus(this.config?.live, l);
+    return status ? html`<p class="hint">${status}</p>` : nothing;
   }
 
   private _onHeatSourceSettingChanged(e: CustomEvent<{ key: string; value: unknown }>) {
