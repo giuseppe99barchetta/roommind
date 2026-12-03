@@ -541,9 +541,9 @@ The comfort score starts at 100 and loses points for each condition that makes a
 It also looks at the last 3 hours, but only the time when the room is meant to be at its target. Time with a window open or the room turned off does not count.
 
 - **Time outside the comfort range:** the share of those hours spent more than 0.5 °C below the heating target or above the cooling target. This costs up to 20 points. A room that sat cold for two hours and has just warmed up is no longer shown as perfect.
-- **Steadiness:** how much the temperature swings since the target last changed. A warm-up after a schedule change does not count as a swing. This costs up to 10 points.
+- **Steadiness:** how much the temperature swings since the target last changed or the room last stopped counting, for example a window open. A warm-up after a schedule change or an airing does not count as a swing. This costs up to 10 points.
 
-Both need at least an hour of history. Until then they show as not known and cost nothing. The history is kept in memory, so it starts over after a restart.
+A reading that the sensor stopped sending, or that RoomMind holds during a short dropout, is not added. Both need at least an hour of history. Until then they show as not known and cost nothing. The history is kept in memory, so it starts over after a restart.
 
 Apart from the score, RoomMind shows:
 

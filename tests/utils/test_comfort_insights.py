@@ -267,3 +267,21 @@ def test_without_history_the_score_is_the_released_one():
         new = calculate_comfort_score(**case)
         assert {k: new[k] for k in old} == old
         assert set(new) - set(old) == {"target"}
+
+
+def test_a_room_without_any_target_reaches_nothing():
+    result = calculate_comfort_score(mold_risk_level="ok", **{**_KW, "heat_target": None, "cool_target": None})
+    assert result["target"] == {"status": "unknown", "distance": None}
+    assert result["breakdown"]["temperature"] == {"penalty": 0, "status": "on_target"}  # unchanged
+
+
+def test_a_gap_starts_the_stability_window_over():
+    """The window was open an hour: the warm-up afterwards is below target, not unstable."""
+    history = ComfortHistory()
+    for i in range(20):
+        history.add(i * 3 * MIN, 21.0, 21.0, None)
+    start = 20 * 3 * MIN + 60 * MIN
+    for i in range(25):
+        history.add(start + i * 3 * MIN, 17.0 + min(4.0, i * 0.4), 21.0, None)
+    summary = history.summary(start + 25 * 3 * MIN)
+    assert summary.stability_minutes == pytest.approx(75)

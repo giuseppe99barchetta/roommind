@@ -3909,6 +3909,12 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         now = time.time()
         history = self._comfort_history.setdefault(area_id, ComfortHistory())
         temp = state.get("current_temp")
+        sensor_id = room.get("temperature_sensor")
+        stale = temp is not None and current_temp_raw is None  # the dropout cache stands in
+        sensor = self.hass.states.get(sensor_id) if sensor_id else None
+        reported = getattr(sensor, "last_reported", None) or getattr(sensor, "last_updated", None)
+        if isinstance(reported, datetime) and not stale:
+            stale = (dt_util.utcnow() - reported).total_seconds() > COMFORT_SENSOR_STALE_MINUTES * 60
         counted = not (
             temp is None
             or state.get("window_open")
@@ -3916,21 +3922,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             or room.get("is_outdoor")
             or not room.get("climate_control_enabled", True)
         )
-        if counted and temp is not None:
-            climate_mode = room.get("climate_mode")  # a heat-only room is not uncomfortable above cool
-            history.add(
-                now,
-                float(temp),
-                state.get("heat_target") if climate_mode != CLIMATE_MODE_COOL_ONLY else None,
-                state.get("cool_target") if climate_mode != CLIMATE_MODE_HEAT_ONLY else None,
-            )
+        if counted and temp is not None and not stale:  # a held or frozen reading is no history
+            # The same targets the score judges by: an overheated heat-only room is still too warm
+            history.add(now, float(temp), state.get("heat_target"), state.get("cool_target"))
         summary = history.summary(now)
-        sensor_id = room.get("temperature_sensor")
-        stale = temp is not None and current_temp_raw is None  # the dropout cache stands in
-        sensor = self.hass.states.get(sensor_id) if sensor_id else None
-        reported = getattr(sensor, "last_reported", None) or getattr(sensor, "last_updated", None)
-        if isinstance(reported, datetime) and not stale:
-            stale = (dt_util.utcnow() - reported).total_seconds() > COMFORT_SENSOR_STALE_MINUTES * 60
         quality = comfort_data_quality(
             current_temp=temp,
             has_external_sensor=bool(sensor_id),

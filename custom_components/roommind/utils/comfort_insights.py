@@ -92,7 +92,8 @@ class ComfortHistory:
         for i, (t, temp, heat, cool) in enumerate(samples):
             end = samples[i + 1][0] if i + 1 < len(samples) else now
             weight = max(0.0, min(end - t, cap))
-            if i and _target_moved(samples[i - 1], heat, cool):
+            # A target step or a gap (window open, room off) starts the stability window over
+            if i and (_target_moved(samples[i - 1], heat, cool) or t - samples[i - 1][0] > cap):
                 window = []
             window.append((weight, temp))
             total += weight
@@ -200,10 +201,11 @@ def calculate_comfort_score(
             distance = current_temp - cool_target
             status = "above_target"
         penalty = min(45, round(distance * 18))
-        target = {
-            "status": {"below_target": "below", "above_target": "above"}.get(status, "reached"),
-            "distance": round(distance, 1),
-        }
+        if heat_target is not None or cool_target is not None:  # no target: nothing to reach
+            target = {
+                "status": {"below_target": "below", "above_target": "above"}.get(status, "reached"),
+                "distance": round(distance, 1),
+            }
         score -= penalty
         factors["temperature"] = 100 - penalty
         breakdown["temperature"] = {"penalty": penalty, "status": status}

@@ -98,14 +98,15 @@ async def test_a_silent_sensor_is_stale(hass, mock_config_entry, hours, stale):
 
 
 @pytest.mark.asyncio
-async def test_a_heat_only_room_is_not_uncomfortable_above_its_cool_target(hass, mock_config_entry):
+async def test_history_judges_by_the_same_targets_as_the_score(hass, mock_config_entry):
+    """A heat-only room at 27 °C is too warm for comfort, as the instant score says too."""
     home = _home(hass, mock_config_entry)
     for i in range(13):
         with patch(NOW, return_value=5_000_000.0 + i * STEP):
             home.coordinator._comfort_history_now(
                 AREA, {"climate_mode": "heat_only"}, {**_STATE, "current_temp": 27.0}, 27.0
             )
-    assert home.coordinator._comfort_history[AREA].summary(5_000_000.0 + 13 * STEP).outside_share == 0.0
+    assert home.coordinator._comfort_history[AREA].summary(5_000_000.0 + 13 * STEP).outside_share == 1.0
 
 
 @pytest.mark.asyncio
@@ -115,3 +116,10 @@ async def test_a_removed_room_forgets_its_history(hass, mock_config_entry):
     with patch("homeassistant.helpers.entity_registry.async_get"):
         home.coordinator._forget_room(AREA)
     assert AREA not in home.coordinator._comfort_history
+
+
+@pytest.mark.asyncio
+async def test_a_dropped_sensor_adds_no_history(hass, mock_config_entry):
+    home = _home(hass, mock_config_entry)
+    _now(home, {"temperature_sensor": "sensor.t"}, _STATE, None)  # the cache stands in
+    assert home.coordinator._comfort_history[AREA].summary(5_000_000.0 + 60).minutes == 0
