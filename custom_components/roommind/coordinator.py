@@ -515,6 +515,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._adaptive_fan_manual_until: dict[str, float] = {}
         self._swing_manual_until: dict[str, float] = {}
         self._swing_attempts: dict[tuple[str, str], tuple[float, str]] = {}
+        # (area, AC) -> (swing before the night, night swing written); memory only, a restart forgets it
+        self._swing_before_night: dict[tuple[str, str], tuple[str | None, str]] = {}
         # Residual heat tracking (heating → idle transition)
         self._residual_tracker = ResidualHeatTracker()
         # Learns each radiator room's afterglow; control reads it only with the room's switch
@@ -4550,6 +4552,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
     ) -> None:
         """Reconcile opt-in louver settings only during actual thermal operation."""
         now = time.monotonic()
+        if not night_active and now >= self._swing_manual_until.get(area_id, 0):
+            await self._async_restore_day_swing(area_id, room)
         if (
             blocked
             or demand <= 0
@@ -4595,7 +4599,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 continue
             self._swing_attempts[attempt_key] = (now, desired)
             try:
-                await async_climate_call(
+                sent = await async_climate_call(
                     self.hass,
                     "set_swing_mode",
                     {"entity_id": eid, "swing_mode": desired},
@@ -4604,6 +4608,43 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 )
             except Exception:
                 _LOGGER.warning("Swing policy command failed for %s", eid, exc_info=True)
+                continue
+            # A night swing on a device without a day swing would otherwise stay after the night
+            if sent and night_active and not device.get(key) and (area_id, eid) not in self._swing_before_night:
+                self._swing_before_night[(area_id, eid)] = (state.attributes.get("swing_mode"), desired)
+
+    async def _async_restore_day_swing(self, area_id: str, room: dict) -> None:
+        """After the night, put back the swing a device had before RoomMind wrote the night swing."""
+        for (aid, eid), (before, written) in list(self._swing_before_night.items()):
+            if aid != area_id:
+                continue
+            device = next((d for d in room.get("devices", []) if d.get("entity_id") == eid), None)
+            state = self.hass.states.get(eid)
+            if device is not None and (state is None or state.state not in ("heat", "cool")):
+                continue  # off or unavailable: wait until it runs again
+            del self._swing_before_night[(aid, eid)]
+            if device is None or state is None:
+                continue
+            day = device.get("heating_swing_mode" if state.state == "heat" else "cooling_swing_mode")
+            attrs = state.attributes
+            # A day swing, a change by the user, or a value the device no longer offers: leave it
+            if (
+                day
+                or attrs.get("swing_mode") != written
+                or not before
+                or before not in (attrs.get("swing_modes") or [])
+            ):
+                continue
+            try:
+                await async_climate_call(
+                    self.hass,
+                    "set_swing_mode",
+                    {"entity_id": eid, "swing_mode": before},
+                    blocking=True,
+                    context=make_roommind_context(),
+                )
+            except Exception:
+                _LOGGER.warning("Swing restore failed for %s", eid, exc_info=True)
 
     def hold_adaptive_fan(self, area_id: str) -> None:
         """An explicit RoomMind fan-speed selection pauses the adaptive policy."""
@@ -6238,6 +6279,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._adaptive_fan_trend.reset(area_id)
         self._adaptive_fan_manual_until.pop(area_id, None)
         self._swing_manual_until.pop(area_id, None)
+        self._swing_before_night = {k: v for k, v in self._swing_before_night.items() if k[0] != area_id}
         self._swing_attempts = {key: value for key, value in self._swing_attempts.items() if key[0] != area_id}
         self._adaptive_fan_attempts = {
             key: value for key, value in self._adaptive_fan_attempts.items() if key[0] != area_id
