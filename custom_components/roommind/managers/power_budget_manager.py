@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from time import monotonic
 from typing import TYPE_CHECKING, Any
@@ -110,6 +110,8 @@ class _Start:
     last_seen: float
     seen: bool = False  # The device reported on
     shown: float = 0.0  # Part that the meter already includes
+    # Head -> watts, in rooms with several AC heads ("" = a start not tied to one head)
+    parts: dict[str, float] = field(default_factory=dict)
 
     @property
     def reserved(self) -> float:
@@ -341,8 +343,8 @@ class PowerBudgetManager:
         if len(self._starts) != 1 or self._drops or self._available is None or self._meter_changed is None:
             return
         load, start = next(iter(self._starts.items()))
-        if start.headroom is None:
-            return
+        if start.headroom is None or len(start.parts) > 1:
+            return  # Several heads of one room: their device readings do not say whose
         # A cloud reading can be minutes old. It counts only if its value changed after
         # the start, and the meter value changed after that.
         drawn = sum(watts for watts, changed in measured.get(load, []) if start.at < changed < self._meter_changed)
@@ -419,64 +421,90 @@ class PowerBudgetManager:
             else:
                 self._over.clear()
 
-    def request_heat_pump(self, load: str, watts: float, already_running: bool, *, restart: bool = False) -> bool:
+    def request_heat_pump(
+        self, load: str, watts: float, already_running: bool, *, restart: bool = False, entity_id: str | None = None
+    ) -> bool:
         """Grant a requested start, without charging it twice.
 
         *restart*: the AC is on, but its paused compressor is about to start, so check it anyway.
+        *entity_id*: the head, in rooms with several AC heads; the room's other heads' starts count.
         """
         self._denied.pop(load, None)
-        if not self._enabled or (not restart and (already_running or load in self._already_running)):
+        if self._exempt(load, already_running, restart):
             return True
+        reason = self._refusal(load, watts, entity_id)
+        if reason is not None:
+            self._denied[load] = reason
+            return False
+        self._grants[load] = max(0.0, watts)
+        return True
+
+    def would_admit(self, load: str, watts: float, entity_id: str | None = None) -> bool:
+        """Whether a start would get its power now. Changes nothing."""
+        return self._exempt(load, False, True) or self._refusal(load, watts, entity_id) is None
+
+    def _exempt(self, load: str, already_running: bool, restart: bool) -> bool:
+        return not self._enabled or (not restart and (already_running or load in self._already_running))
+
+    def _refusal(self, load: str, watts: float, entity_id: str | None = None) -> str | None:
+        """Why a start would be refused now, None if it would be granted. No writes."""
         watts = max(0.0, watts)
-        reason: str | None = None
         if watts <= 0:
             # An unknown AC rating is never a free zero-watt reservation.
             # The owner must supply a nominal power or enough learned samples.
-            reason = "estimate_missing"
-        elif self._must_wait_for_priority(load):
-            reason = "manual_priority"
-        elif self._available is None:
+            return "estimate_missing"
+        if self._must_wait_for_priority(load):
+            return "manual_priority"
+        if self._available is None:
             if not self._conservative:
                 # No reading to wait for: AC starts are spaced by the longest wait instead
-                if _is_ac(load) and self.stagger_reason(load) is not None:
-                    self._denied[load] = "start_in_progress"
-                    return False
-                self._grants[load] = watts
-                return True
-            reason = "reading_stale" if self._reading_is_old() else "reading_missing"
-        elif _is_ac(load) and self.stagger_reason(load) is not None:
-            reason = "start_in_progress"
-        elif self._one_at_a_time and any(
+                return "start_in_progress" if _is_ac(load) and self.stagger_reason(load, entity_id) else None
+            return "reading_stale" if self._reading_is_old() else "reading_missing"
+        if _is_ac(load) and self.stagger_reason(load, entity_id) is not None:
+            return "start_in_progress"
+        if self._one_at_a_time and any(
             (self._meter_changed is None or self._meter_changed <= start.at)
             # An unchanged meter holds the next start back at most as long as the stagger does
             and monotonic() - start.since < STAGGER_MAX_WAIT_SECONDS
             for other, start in self._starts.items()
-            if other != load
+            if other != load or (entity_id is not None and set(start.parts) - {entity_id})
         ):
-            reason = "start_in_progress"
+            return "start_in_progress"
         # The meter already includes running loads. Only grants, recent starts and
         # recent drops still need to be subtracted.
-        elif self._available - self._pending(load) < watts:
-            reason = "insufficient_power"
-        if reason is not None:
-            self._denied[load] = reason
-            return False
-        self._grants[load] = watts
-        return True
+        if self._available - self._pending(load, entity_id) < watts:
+            return "insufficient_power"
+        return None
 
     def granted(self, load: str) -> float | None:
         """The watts granted to the load in this cycle, None without a grant."""
         return self._grants.get(load)
 
-    def start(self, load: str) -> None:
-        """Keep a grant reserved across cycles, because its start command was sent."""
+    def start(self, load: str, entity_id: str | None = None) -> None:
+        """Keep a grant reserved across cycles, because its start command was sent.
+
+        With *entity_id* (rooms with several AC heads) each head keeps its own part: a second
+        head's start adds to the room's reservation instead of replacing it.
+        """
         watts = self._grants.pop(load, None)
-        if watts is not None:
-            now = monotonic()
-            repeated = load in self._starts  # The same start sent again: it keeps its turn
-            self._starts[load] = _Start(watts, self._available, utcnow(), now, now)
-            if _is_ac(load) and not repeated:
-                self.note_start(load)
+        if watts is None:
+            return
+        now = monotonic()
+        old = self._starts.get(load)
+        key = entity_id or ""
+        if old is None or (entity_id is None and set(old.parts) <= {""}):
+            repeated = old is not None  # The same start sent again: it keeps its turn
+            self._starts[load] = _Start(watts, self._available, utcnow(), now, now, parts={key: watts})
+        else:
+            repeated = entity_id is None or key in old.parts
+            # A start without a head never lowers the heads' parts
+            part = max(old.parts.get("", 0.0), watts) if entity_id is None else watts
+            parts = {**old.parts, key: part}
+            self._starts[load] = _Start(
+                sum(parts.values()), self._available, utcnow(), now, now, shown=old.shown, parts=parts
+            )
+        if _is_ac(load) and not repeated:
+            self.note_start(load, entity_id)
 
     def note_start(self, load: str, entity_id: str | None = None) -> None:
         """An AC start was sent or seen: the next one waits for the meter to show it."""
@@ -498,8 +526,8 @@ class PowerBudgetManager:
         if last is None:
             return None
         at, since, owner, owner_eid = last
-        if owner == load and (entity_id is None or owner_eid in (None, entity_id)):
-            return None  # Its own start
+        if owner == load and (entity_id is None or owner_eid == entity_id):
+            return None  # Its own start (a head is given only in rooms with several heads)
         if monotonic() - since >= STAGGER_MAX_WAIT_SECONDS:
             return None
         if self._meter_changed is not None and self._meter_changed > at:
@@ -514,11 +542,15 @@ class PowerBudgetManager:
         age = self._sensor_age_seconds
         return age is not None and age > _MAX_POWER_READING_AGE_SECONDS
 
-    def _pending(self, excluded: str | None = None) -> float:
+    def _pending(self, excluded: str | None = None, entity_id: str | None = None) -> float:
         grants = sum(watts for load, watts in self._grants.items() if load != excluded)
         starts = sum(
             start.reserved for load, start in self._starts.items() if load != excluded and load not in self._grants
         )
+        own = self._starts.get(excluded) if excluded is not None else None
+        if own is not None and entity_id is not None and excluded not in self._grants:
+            # The room's other heads: all of the start but this head's own part
+            starts += max(0.0, own.reserved - own.parts.get(entity_id, 0.0))
         return grants + starts + sum(drop.watts for drop in self._drops)
 
     def status(self) -> PowerBudgetStatus:

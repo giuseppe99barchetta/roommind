@@ -2178,39 +2178,81 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             return True
         area_id = self._head_area[eid]
         budget = self._power_budget_manager
+        head = self._budget_head(area_id, eid)
         restart = self._restart_intents.get(eid)
         if restart is not None and service == "set_temperature":
             # A head-offset rise restarts a paused compressor: admitted when the setpoint goes out
             del self._restart_intents[eid]
-            if budget.stagger_reason(area_id, eid) is not None:
+            if budget.stagger_reason(area_id, head) is not None:
                 self._head_offsets.rollback(eid, restart[1])
                 return False
-            if not self._reserve_start(area_id, "heat", restart=True):
+            if not self._reserve_start(area_id, "heat", restart=True, entity_id=head):
                 self._head_offsets.rollback(eid, restart[1])
                 return False
-            budget.note_start(area_id, eid)
+            budget.note_start(area_id, head)
             self._start_power.spoil_open(time.monotonic())
+            return True
+        now = time.monotonic()
+        if (
+            service == "set_temperature"
+            and now - self._start_dispatched.get(eid, -math.inf) >= CLAIM_SETTLE_SECONDS
+            and self._is_paused_head_rise(eid, area_id, data)
+        ):
+            # A higher setpoint restarts a paused compressor: one restart per meter reading, as a
+            # start. shortcut: stagger only, not reserved; its watts are not held for later starts
+            if budget.stagger_reason(area_id, head) is not None:
+                _LOGGER.debug("Setpoint rise of paused '%s' held back: start_in_progress", eid)
+                self._boiler_standin_acs.get(area_id, set()).discard(eid)
+                return False
+            budget.note_start(area_id, head)
+            self._start_power.spoil_open(now)
             return True
         if data.get("hvac_mode") in (None, "off", "fan_only") or is_compressor_active(self.hass.states.get(eid)):
             return True
-        now = time.monotonic()
         if now - self._start_dispatched.get(eid, -math.inf) < CLAIM_SETTLE_SECONDS:
             return True  # The same start: its mode went out already
-        reason = self._compressor_manager.activation_block_reason(eid) or budget.stagger_reason(area_id, eid)
+        reason = self._compressor_manager.activation_block_reason(eid) or budget.stagger_reason(area_id, head)
         # restart: this head is off, so another running head of the room does not cover its start
-        if reason is None and not self._reserve_start(area_id, str(data["hvac_mode"]), restart=True):
+        if reason is None and not self._reserve_start(area_id, str(data["hvac_mode"]), restart=True, entity_id=head):
             reason = budget.denial(area_id) or "insufficient_power"
         if reason is not None:
             _LOGGER.debug("Start of '%s' held back at its command: %s", eid, reason)
+            # Not running for the boiler either: its group does not count it as demand
+            self._boiler_standin_acs.get(area_id, set()).discard(eid)
             return False
         self._compressor_manager.dispatch(eid, area_id)
-        budget.note_start(area_id, eid)
+        budget.note_start(area_id, head)
         self._start_dispatched[eid] = now
         # A start the cycle may not attribute (manual, between cycles): no open rise is learned
         self._start_power.spoil_open(now)
         return True
 
-    def _reserve_start(self, area_id: str, hvac_mode: str, *, restart: bool = False) -> bool:
+    def _is_paused_head_rise(self, eid: str, area_id: str, data: dict[str, Any]) -> bool:
+        """A setpoint rise on a head in heat that shows it is not running (its action or its power)."""
+        state = self.hass.states.get(eid)
+        if state is None or state.state != "heat" or data.get("hvac_mode") not in (None, state.state):
+            return False
+        if "target_temp_low" in data or "target_temp_high" in data:
+            return False
+        try:
+            if float(data["temperature"]) <= float(state.attributes["temperature"]):
+                return False
+        except (KeyError, TypeError, ValueError):
+            return False
+        room = self.hass.data[DOMAIN]["store"].get_room(area_id) or {}
+        power = self._energy_manager.read_power_breakdown(room)[2].get(eid) if room else None
+        if state.attributes.get("hvac_action") is None and power is None:
+            return False  # No evidence either way: as before
+        return not self._has_running_evidence(state, power)
+
+    def _budget_head(self, area_id: str, eid: str) -> str | None:
+        """The head as the budget knows it: only rooms with several AC heads reserve per head."""
+        room = self.hass.data[DOMAIN]["store"].get_room(area_id) or {}
+        return eid if len(get_ac_eids(room.get("devices", []))) > 1 else None
+
+    def _reserve_start(
+        self, area_id: str, hvac_mode: str, *, restart: bool = False, entity_id: str | None = None
+    ) -> bool:
         """At the command: the start's watts are reserved until the meter shows it.
 
         A grant taken earlier may be gone (a new cycle began while a manual start waited), and

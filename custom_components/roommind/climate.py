@@ -705,6 +705,7 @@ class RoomMindClimate(RoomMindOverrideClimate):
         direction = selected.value
 
         if direction == "heat":
+            controlled = self.coordinator._live_climate_control_active() and room.get("climate_control_enabled", True)
             raw_target = celsius_to_ha_temp(hass, heat)
             for entity_id in trvs:
                 target = quantize_temperature_for_entity(hass, entity_id, raw_target, fallback_step=0.5)
@@ -719,12 +720,16 @@ class RoomMindClimate(RoomMindOverrideClimate):
                 modes = state.attributes.get("hvac_modes", []) if state else []
                 if resolve_hvac_mode("heat", modes) is not None:
                     target = quantize_temperature_for_entity(hass, entity_id, raw_target, fallback_step=1.0)
-                    await async_climate_call(
+                    sent = await async_climate_call(
                         hass,
                         "set_temperature",
                         {"entity_id": entity_id, "temperature": target},
                         blocking=True,
                     )
+                    if not sent and not is_held(entity_id) and not controlled:
+                        # A paused unit restarts with it and another start is not in the meter yet;
+                        # under control the next cycle sends the saved target again
+                        raise ValueError(f"The start of {entity_id} is not admitted now; try again in a few minutes")
             return
 
         if direction in ("cool", "dry"):
