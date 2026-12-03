@@ -39,11 +39,6 @@ For runs started by RoomMind, the host's window delays and quiet hours apply to
 the entire device. During quiet hours comfort pauses; significant mold risk may
 still request operation.
 
-## Mold Prevention Without An Outdoor Temperature
-
-The wall humidity behind the mold risk is estimated from the outdoor temperature. Until RoomMind has an outdoor reading since it started, the risk is still shown, but prevention (drying with the AC or a dehumidifier) acts only on the humidity measured in the room. The room says so when only the estimate would have started it. After the first outdoor reading the estimate counts as reliable until the next restart. A dehumidifier a room already uses for humidity comfort may still choose its fan level from the estimate.
-
-If the room was at mold risk for 24 hours or more in the last 7 days although prevention was on and a device could dry, the room shows a persistent humidity problem: ventilation or the wall may be the cause, and automatic drying alone may not fix it. The 7-day count includes times without an outdoor reading, when the risk was only estimated.
 Shared devices pause when the host reaches 45% humidity and resume from 50%.
 Native device limits can raise this effective floor, which is shown in the panel.
 For shared appliances, the device target follows this floor. It can therefore
@@ -71,6 +66,12 @@ because RoomMind sets the fan only once the device reports on.
 name for its normal Home Assistant controls. Automatic AC Dry is a fallback only
 when all associated devices are physically unavailable; intentional pauses do not
 trigger fallback. An "On" smart plug is not proof that its compressor is drying.
+
+## Mold Prevention Without An Outdoor Temperature
+
+The wall humidity behind the mold risk is estimated from the outdoor temperature. Until RoomMind has an outdoor reading since it started, the risk is still shown, but prevention (drying with the AC or a dehumidifier) acts only on the humidity measured in the room. The room says so when only the estimate would have started it. After the first outdoor reading the estimate counts as reliable until the next restart.
+
+If the room was at mold risk for 24 hours or more in the last 7 days although prevention was on and a device could dry, the room shows a persistent humidity problem: ventilation or the wall may be the cause, and automatic drying alone may not fix it. The 7-day count includes times without an outdoor reading, when the risk was only estimated.
 
 ## What Priority Does
 

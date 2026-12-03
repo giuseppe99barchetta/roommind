@@ -12,7 +12,7 @@ import {
 } from "../../utils/room-state";
 import { localize } from "../../utils/localize";
 import { formatTempLocale, tempUnit, toDisplayDelta } from "../../utils/temperature";
-import { formatMinutes, formatNumber, formatPercent } from "../../utils/format";
+import { formatMinutes, formatPercent } from "../../utils/format";
 import { buildSparkline, type RecentTemp, type SparklinePaths } from "../../utils/sparkline";
 import { NO_OVERRIDE, type EffectiveOverride } from "../../utils/override";
 import { boostHoursLeft } from "../../utils/learning";
