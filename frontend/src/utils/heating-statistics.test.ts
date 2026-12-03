@@ -54,6 +54,7 @@ describe("metricValue", () => {
 
 it("adds up the waits", () => {
   expect(waitTotal({ power: 1, min_off: 0.5, start_margin: 0.25 })).toBe(1.75);
+  expect(waitTotal({ power: 1, min_off: 0.5, start_margin: 0.25, max_active: 2 })).toBe(3.75);
 });
 
 describe("shiftDay", () => {

@@ -37,7 +37,7 @@ async def test_a_cycle_records_devices_comfort_and_source(hass, mock_config_entr
     assert call.kwargs["outdoor"] == 10.0
     assert call.kwargs["rooms"] == {AREA: RoomSample(20.0, 21.0)}
     assert call.kwargs["sources"] == {AREA: "secondary"}
-    assert call.kwargs["waits"] == {"power": 0, "min_off": 0, "start_margin": 0}
+    assert call.kwargs["waits"] == {"power": 0, "min_off": 0, "start_margin": 0, "max_active": 0}
 
 
 @pytest.mark.asyncio

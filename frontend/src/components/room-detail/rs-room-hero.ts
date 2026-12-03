@@ -661,7 +661,9 @@ export class RsRoomHero extends LitElement {
           live.compressor_protection_reason === "modulating"
             ? "insights.decision.compressor_modulating"
             : live.compressor_protection_reason === "max_active"
-              ? "insights.decision.compressor_max_active"
+              ? live.compressor_protection_detail === "cap_only"
+                ? "hero.compressor_max_active_cap_only"
+                : "insights.decision.compressor_max_active"
               : "hero.compressor_protection_info",
           l,
         ),

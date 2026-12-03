@@ -31,7 +31,7 @@ export function metricValue(
 }
 
 export function waitTotal(waits: WaitHours): number {
-  return waits.power + waits.min_off + waits.start_margin;
+  return waits.power + waits.min_off + waits.start_margin + (waits.max_active ?? 0);
 }
 
 /** The next clean number (1, 2 or 5 times a power of ten). */

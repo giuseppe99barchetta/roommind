@@ -104,3 +104,23 @@ def test_aging_caps_above_high(hass, mock_config_entry):
         coordinator._capacity_waiting_since["r"] = 100_000.0 - 10 * CAPACITY_AGING_STEP_MINUTES * 60
         tier = coordinator._capacity_tier("r", {"capacity_priority": "low"})
     assert (tier["base"], tier["effective"], tier["reason"]) == (0, 3, "aging")
+
+
+@pytest.mark.asyncio
+async def test_a_room_held_only_by_the_cap_says_so(hass, mock_config_entry):
+    home = ThreeRooms(hass, mock_config_entry)
+    await home.cycle()
+    for watts in (700, 900, 1100):
+        home.meter(watts)
+        data = await home.cycle()
+    waiting = next(area for area, eid in ROOM_AC.items() if eid not in home.running())
+    assert data["rooms"][waiting]["compressor_protection_reason"] == "max_active"
+    assert data["rooms"][waiting]["compressor_protection_detail"] == "cap_only"
+    with patch.object(home.coordinator._heating_stats, "update") as update:
+        await home.cycle()
+    assert update.call_args.kwargs["waits"]["max_active"] == 1  # Counted under its own reason
+
+    home.meter(3300)  # The house at its limit: the power would hold it too
+    data = await home.cycle()
+    assert data["rooms"][waiting]["compressor_protection_reason"] == "max_active"
+    assert data["rooms"][waiting]["compressor_protection_detail"] is None

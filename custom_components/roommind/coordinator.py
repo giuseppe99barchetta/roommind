@@ -897,6 +897,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                         else None
                     )
                 self._note_capacity_wait(area_id, room_state)
+                room_state["compressor_protection_detail"] = self._cap_only(area_id, room, room_state)
                 room_state["capacity_priority"] = tiers[area_id]
                 room_state["coordination_priority"] = priorities[area_id]
                 room_state["coordination_rank"] = rank
@@ -1241,6 +1242,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 "power": sum(bool(state.get("power_budget_reason")) for state in room_states.values()),
                 "min_off": reasons.count("min_off"),
                 "start_margin": reasons.count("start_margin"),
+                "max_active": reasons.count("max_active"),
             },
             rooms=samples,
             sources={
@@ -2143,6 +2145,14 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         if effective > base:
             reason = "aging"
         return {"base": base, "effective": effective, "waiting_minutes": round(waited), "reason": reason}
+
+    def _cap_only(self, area_id: str, room: dict, state: dict) -> str | None:
+        """ "cap_only" while the group's most active heads hold the room and the power would let it start."""
+        if state.get("compressor_protection_reason") != "max_active":
+            return None
+        mode = "cooling" if state.get("commanded_mode") == MODE_COOLING else "heating"
+        watts = self._ac_start_budget_w(area_id, mode, float(room.get("heat_pump_power_watts", 0) or 0))
+        return "cap_only" if self._power_budget_manager.would_admit(area_id, watts) else None
 
     def _note_capacity_wait(self, area_id: str, state: dict) -> None:
         """Start, keep or end the room's wait for AC capacity (only the group cap or too little power)."""

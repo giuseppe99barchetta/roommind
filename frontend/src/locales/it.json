@@ -1762,7 +1762,7 @@
   "statistics.shortfall_info": "Quanto le stanze sono rimaste in media sotto l'obiettivo. Le stanze abbastanza calde contano come 0. Sono escluse le stanze con finestre aperte, spente forzatamente o senza controllo. Se una modifica riduce i consumi ma alza questo valore, la casa è stata più fredda.",
   "statistics.waits": "Tempo di attesa",
   "statistics.waits_info": "È la somma di tutte le stanze: se due stanze aspettano un'ora, il totale è due ore. Se manca potenza, i condizionatori potrebbero non funzionare insieme.",
-  "statistics.waits_detail": "potenza {power}, pausa minima {pause}, differenza maggiore {margin}",
+  "statistics.waits_detail": "potenza {power}, pausa minima {pause}, differenza maggiore {margin}, unità esterna piena {slots}",
   "statistics.switches": "Cambi di fonte",
   "statistics.switches_info": "Quante volte RoomMind ha scelto l'altra fonte (condizionatore o radiatori) in una stanza. L'uso di entrambe insieme non conta. Molti cambi possono indicare una temperatura esterna vicina alla soglia o un sensore in una posizione sbagliata.",
   "statistics.boiler_hours": "Caldaia accesa",
@@ -1893,5 +1893,7 @@
   "compressor.max_active": "Massimo split accesi insieme",
   "compressor.max_active_hint": "Quanti split del gruppo possono far girare il compressore contemporaneamente (0 = nessun limite). Le partenze oltre il limite aspettano.",
   "hero.compressor_max_active": "Unità esterna al massimo: troppi split già accesi",
-  "insights.decision.compressor_max_active": "Il gruppo ha già il numero massimo di split accesi, quindi questo climatizzatore aspetta."
+  "insights.decision.compressor_max_active": "Il gruppo ha già il numero massimo di split accesi, quindi questo climatizzatore aspetta.",
+  "hero.compressor_max_active_cap_only": "Questa stanza è ferma solo per il limite di split accesi dell'unità esterna: il limite di potenza permetterebbe l'avvio. RoomMind non cambia il limite; alzalo nel gruppo compressore se la tua unità regge più split.",
+  "compressor.modulate_no_effect": "“Continua a bassa potenza vicino all'obiettivo” non ha effetto con “Imponi modalità uniforme”, un dispositivo master o uno script di azione."
 }

@@ -1762,7 +1762,7 @@
   "statistics.shortfall_info": "Wie weit die Räume im Schnitt unter ihrem Ziel lagen. Ausreichend warme Räume zählen als 0. Räume mit offenen Fenstern, erzwungen ausgeschaltete und nicht geregelte Räume zählen nicht. Spart eine Änderung Energie, erhöht aber diesen Wert, war es kälter.",
   "statistics.waits": "Wartezeit",
   "statistics.waits_info": "Über alle Räume summiert: Warten zwei Räume je eine Stunde, sind das zwei Stunden. Warten auf Leistung kann verhindern, dass Klimaanlagen gleichzeitig laufen.",
-  "statistics.waits_detail": "Leistung {power}, Mindestpause {pause}, größere Differenz {margin}",
+  "statistics.waits_detail": "Leistung {power}, Mindestpause {pause}, größere Differenz {margin}, Außengerät voll {slots}",
   "statistics.switches": "Quellenwechsel",
   "statistics.switches_info": "Wie oft RoomMind in einem Raum die andere Quelle (Klimaanlage oder Heizkörper) gewählt hat. Beide gleichzeitig zählt nicht. Viele Wechsel können bedeuten, dass die Außentemperatur nahe der Schwelle liegt oder ihr Sensor ungünstig sitzt.",
   "statistics.boiler_hours": "Kessel an",
@@ -1893,5 +1893,7 @@
   "compressor.max_active": "Höchstzahl gleichzeitig laufender Geräte",
   "compressor.max_active_hint": "Wie viele Innengeräte der Gruppe ihren Kompressor gleichzeitig betreiben dürfen (0 = keine Begrenzung). Starts über dem Limit warten.",
   "hero.compressor_max_active": "Außengerät am Limit: zu viele Geräte laufen bereits",
-  "insights.decision.compressor_max_active": "Die Gruppe betreibt bereits die maximale Zahl an Geräten, daher wartet diese Klimaanlage."
+  "insights.decision.compressor_max_active": "Die Gruppe betreibt bereits die maximale Zahl an Geräten, daher wartet diese Klimaanlage.",
+  "hero.compressor_max_active_cap_only": "Nur die Höchstzahl laufender Geräte am Außengerät hält diesen Raum zurück: Das Leistungsbudget würde den Start erlauben. RoomMind ändert die Grenze nicht; erhöhe sie in der Verdichtergruppe, wenn dein Gerät mehr verträgt.",
+  "compressor.modulate_no_effect": "„Nahe der Zieltemperatur sanft weiterlaufen“ wirkt nicht mit „Einheitlichen Modus erzwingen“, einem Hauptgerät oder einem Aktionsskript."
 }

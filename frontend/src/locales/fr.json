@@ -1762,7 +1762,7 @@
   "statistics.shortfall_info": "Écart moyen des pièces sous leur consigne. Les pièces assez chaudes comptent pour 0. Les pièces avec fenêtre ouverte, forcées à l’arrêt ou non contrôlées sont exclues. Si un changement économise de l’énergie mais augmente cette valeur, la maison était plus froide.",
   "statistics.waits": "Temps d’attente",
   "statistics.waits_info": "Somme de toutes les pièces : deux pièces qui attendent une heure comptent pour deux heures. L’attente de puissance peut empêcher les climatiseurs de fonctionner ensemble.",
-  "statistics.waits_detail": "puissance {power}, pause minimale {pause}, écart plus grand {margin}",
+  "statistics.waits_detail": "puissance {power}, pause minimale {pause}, écart plus grand {margin}, unité extérieure pleine {slots}",
   "statistics.switches": "Changements de source",
   "statistics.switches_info": "Combien de fois RoomMind a choisi l’autre source (climatiseur ou radiateurs) dans une pièce. L’usage des deux à la fois ne compte pas. De nombreux changements peuvent indiquer une température extérieure proche du seuil ou une sonde mal placée.",
   "statistics.boiler_hours": "Chaudière allumée",
@@ -1893,5 +1893,7 @@
   "compressor.max_active": "Nombre maximal d'unités actives ensemble",
   "compressor.max_active_hint": "Combien d'unités intérieures du groupe peuvent faire tourner leur compresseur en même temps (0 = aucune limite). Les démarrages au-delà de la limite attendent.",
   "hero.compressor_max_active": "Unité extérieure à sa limite : trop d'unités déjà en marche",
-  "insights.decision.compressor_max_active": "Le groupe fait déjà tourner le nombre maximal d'unités, ce climatiseur attend."
+  "insights.decision.compressor_max_active": "Le groupe fait déjà tourner le nombre maximal d'unités, ce climatiseur attend.",
+  "hero.compressor_max_active_cap_only": "Seule la limite d'unités en marche de l'unité extérieure retient cette pièce : le budget de puissance permettrait le démarrage. RoomMind ne change pas la limite ; augmentez-la dans le groupe de compresseurs si votre unité le permet.",
+  "compressor.modulate_no_effect": "« Continuer en douceur près de la consigne » est sans effet avec « Imposer un mode uniforme », un appareil maître ou un script d'action."
 }

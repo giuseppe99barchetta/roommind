@@ -1762,7 +1762,7 @@
   "statistics.shortfall_info": "How far rooms were below their target on average. Rooms that were warm enough count as 0. Open windows, rooms forced off and rooms without control are left out. If a change saves energy but raises this value, the home was colder.",
   "statistics.waits": "Waiting time",
   "statistics.waits_info": "Added up over the rooms: two rooms that wait for one hour count as two hours. Waits for power can keep ACs from running together.",
-  "statistics.waits_detail": "power {power}, minimum pause {pause}, larger difference {margin}",
+  "statistics.waits_detail": "power {power}, minimum pause {pause}, larger difference {margin}, outdoor unit full {slots}",
   "statistics.switches": "Source changes",
   "statistics.switches_info": "How often RoomMind chose the other source (AC or radiators) in a room. Using both at once does not count. Many changes may mean that the outdoor temperature is close to the threshold or that its sensor is in a bad place.",
   "statistics.boiler_hours": "Boiler on",
@@ -1893,5 +1893,7 @@
   "compressor.max_active": "Most heads running together",
   "compressor.max_active_hint": "How many heads of the group may run their compressor at the same time (0 = no limit). Starts beyond the limit wait.",
   "hero.compressor_max_active": "Outdoor unit at its limit: too many heads already running",
-  "insights.decision.compressor_max_active": "The group already runs its maximum number of heads, so this AC waits."
+  "insights.decision.compressor_max_active": "The group already runs its maximum number of heads, so this AC waits.",
+  "hero.compressor_max_active_cap_only": "Only the outdoor unit's limit of running heads holds this room: the power budget would allow the start. RoomMind does not change the limit; raise it in the compressor group if your unit supports more heads.",
+  "compressor.modulate_no_effect": "“Run on gently near the target” has no effect with “Enforce uniform mode”, a master device or an action script."
 }

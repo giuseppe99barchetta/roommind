@@ -16,7 +16,7 @@ JOIN_S = 60
 COMPLETE_DAY_S = 0.8 * 86400
 # Base of the Italian degree days
 DEGREE_DAY_BASE = 20.0
-WAIT_REASONS = ("power", "min_off", "start_margin")
+WAIT_REASONS = ("power", "min_off", "start_margin", "max_active")
 
 
 def _round(value: float | None, digits: int = 1) -> float | None:

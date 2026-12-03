@@ -540,6 +540,7 @@ async def websocket_list_rooms(
             "learning_paused_reason": learning_paused_reason,
             "compressor_protection_active": live.get("compressor_protection_active", False),
             "compressor_protection_reason": live.get("compressor_protection_reason"),
+            "compressor_protection_detail": live.get("compressor_protection_detail"),
             "smart_ventilation_active": live.get("smart_ventilation_active", False),
             "force_off": live.get("force_off", False),
             "heat_source_reason": live.get("heat_source_reason", "inactive"),

@@ -174,7 +174,7 @@ def test_system_figures():
     now = _report(data)["system"]["current"]
     assert (now["boiler_starts"], now["boiler_hours"]) == (2, 1.5)
     assert now["switches"] == 4
-    assert now["wait_hours"] == {"power": 0.5, "min_off": 1.0, "start_margin": 0.0}
+    assert now["wait_hours"] == {"power": 0.5, "min_off": 1.0, "start_margin": 0.0, "max_active": 0.0}
     assert now["outdoor"] == 10.0
     assert now["degree_days"] == 20.0
     assert now["rooms"] == {"sala": {"below_share": 5, "shortfall": 0.25}}

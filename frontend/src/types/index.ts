@@ -147,6 +147,8 @@ export interface RoomLiveData {
     | "modulating"
     | "max_active"
     | null;
+  /** "cap_only": held by the group's most active heads while the power would allow the start. */
+  compressor_protection_detail?: "cap_only" | null;
   smart_ventilation_active?: boolean;
   force_off?: boolean;
   decision_reasons?: string[];
@@ -710,6 +712,8 @@ export interface WaitHours {
   power: number;
   min_off: number;
   start_margin: number;
+  /** Held by the group's most active heads (missing from older versions). */
+  max_active?: number;
 }
 
 /** Figures of one compressor group (services/heating_report.py). */

@@ -297,6 +297,7 @@ export class RsStatistics extends LitElement {
             power: this._hours(now.wait_hours.power),
             pause: this._hours(now.wait_hours.min_off),
             margin: this._hours(now.wait_hours.start_margin),
+            slots: this._hours(now.wait_hours.max_active ?? 0),
           }),
         )}
         ${this._tile(
