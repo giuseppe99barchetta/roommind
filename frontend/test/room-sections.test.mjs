@@ -205,6 +205,7 @@ const FORK_HEAT_KEYS = [
   "heat_source_fallback_outdoor",
   "heat_source_fallback_power",
   "heat_source_fallback_deficit",
+  "heat_source_fallback_response",
 ];
 
 test("the heat source section emits the fork's keys only, native and legacy rules both reachable", () => {

@@ -351,3 +351,36 @@ test("with a backtest from the backend the chart draws the past model line", asy
     "backtest values reach the chart",
   );
 });
+
+test("a room with radiators and an AC shows each source's learned heat and can relearn one", async () => {
+  const page = await loadedPage();
+  const m = new Model();
+  const data = structuredClone(page._data);
+  data.model.source_response = {
+    radiators: { rate: 0.31, std: 0.12, samples: 140, status: "ok", hold: 3.9 },
+    ac: { rate: 1.8, std: 0.4, samples: 20, status: "learning", hold: 22.5 },
+    mixed_samples: 10,
+  };
+  Object.assign(m, {
+    hass,
+    data,
+    language: "en",
+    controlMode: "mpc",
+    canHeat: true,
+    canCool: false,
+    areaId: "sala",
+  });
+  const tiles = Object.fromEntries(m._tiles().map((t) => [t.id, t]));
+  assert.ok(tiles.source_radiators.value.includes("0.3"), tiles.source_radiators.value);
+  assert.ok(tiles.source_radiators.detail.includes("3.9"), tiles.source_radiators.detail);
+  assert.equal(tiles.source_ac.value, null); // still learning: no number yet
+  assert.ok(tiles.source_ac.detail.includes("60"), tiles.source_ac.detail);
+  const text = flat(m.render());
+  assert.equal(/NaN|undefined/.test(text), false);
+  const calls = [];
+  m.hass = { ...hass, callWS: async (msg) => calls.push(msg) };
+  await m._relearn("radiators");
+  assert.deepEqual(calls, [
+    { type: "roommind/model/reset_source", area_id: "sala", source: "radiators" },
+  ]);
+});

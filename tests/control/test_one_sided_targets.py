@@ -25,6 +25,7 @@ AC_DEVICE = {"entity_id": "climate.living_room_ac", "type": "ac", "role": "auto"
 def _trained_manager(model: RCModel) -> MagicMock:
     mgr = MagicMock()
     mgr.get_model.return_value = model
+    mgr.get_control_model.return_value = model  # no per-source rates: the same model
     mgr.get_mode_counts.return_value = (1500, 5, 243)
     mgr.get_prediction_std.return_value = 0.3
     return mgr

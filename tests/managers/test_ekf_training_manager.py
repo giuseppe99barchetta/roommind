@@ -369,3 +369,46 @@ class TestResyncAfterGap:
         mgr.process("r1", current_temp=20.0, **self.COMMON)
         model_manager.sync_temperature.assert_not_called()
         assert mgr._accumulated_dt["r1"] == pytest.approx(0.5)
+
+
+def _step(mgr, mode, sources, dt=1.0):
+    mgr.process(
+        "r1",
+        current_temp=20.0,
+        T_outdoor=5.0,
+        ekf_mode=mode,
+        ekf_pf=1.0 if mode == "heating" else 0.0,
+        window_open=False,
+        raw_open=False,
+        q_residual=0.0,
+        shading_factor=1.0,
+        q_solar=0.0,
+        can_heat=True,
+        can_cool=False,
+        dt_minutes=dt,
+        source_fractions=sources,
+    )
+
+
+class TestSourceFractions:
+    """P1: the (radiators, AC) output of a batch is its time-weighted mean."""
+
+    def test_a_batch_carries_its_mean_source_output(self, mgr, model_manager):
+        _step(mgr, "heating", (1.0, 0.0))
+        _step(mgr, "heating", (1.0, 1.0))
+        _step(mgr, "heating", (1.0, 0.5), dt=EKF_UPDATE_MIN_DT)
+        fractions = model_manager.update.call_args.kwargs["source_fractions"]
+        total = 2.0 + EKF_UPDATE_MIN_DT
+        assert fractions == pytest.approx((1.0, (1.0 + 0.5 * EKF_UPDATE_MIN_DT) / total))
+
+    def test_a_room_without_both_sources_passes_none(self, mgr, model_manager):
+        _step(mgr, "heating", None, dt=EKF_UPDATE_MIN_DT)
+        assert "source_fractions" not in model_manager.update.call_args.kwargs
+
+    def test_a_mode_change_flushes_the_sources_with_their_batch(self, mgr, model_manager):
+        _step(mgr, "heating", (0.0, 1.0))
+        _step(mgr, "idle", (0.0, 0.0))
+        assert model_manager.update.call_args.args[3] == "heating"
+        assert model_manager.update.call_args.kwargs["source_fractions"] == (0.0, 1.0)
+        mgr.clear("r1")
+        assert "r1" not in mgr._accumulated_sources

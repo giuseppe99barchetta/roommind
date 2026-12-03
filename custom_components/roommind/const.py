@@ -253,6 +253,21 @@ RESIDUAL_TAU_GRID = (5.0, 7.5, 10.0, 15.0, 20.0, 25.0, 30.0, 40.0, 50.0, 60.0)
 RESIDUAL_TAU_MIN = 5.0
 RESIDUAL_TAU_MAX = 60.0
 RESIDUAL_TAU_MIN_RISE_K = 0.3  # the shape of a smaller rise is lost in the sensor's 0.1-0.2 K steps
+
+# Heating rate per heat source (control/source_response.py, P1)
+SOURCE_RESPONSE_SETTLE_MINUTES = 20.0  # a mix younger than this still carries warm-up or afterglow
+SOURCE_RESPONSE_SEED_VAR = 4.0  # each source starts at the blended rate, σ ≈ 2 °C/h wider
+SOURCE_RESPONSE_SEGMENT_MINUTES = 30.0  # one observation per this much settled heating
+SOURCE_RESPONSE_DISTURBANCE_VAR = 0.002  # K² per batch the room drifts off the model on its own
+SOURCE_RESPONSE_Q_DRIFT = 0.0005  # rate drift per batch of the source that ran (slow: weeks)
+SOURCE_RESPONSE_MIN_SAMPLES = 40  # exclusive batches (≈ 2 h) before a rate counts as known
+SOURCE_RESPONSE_STD_ABS = 0.25  # °C/h: known once the std is below this ...
+SOURCE_RESPONSE_STD_REL = 0.25  # ... or below this share of the rate
+SOURCE_RESPONSE_EXCLUSIVE_MIN = 0.5  # a batch is one source's when it delivers at least this
+SOURCE_RESPONSE_EXCLUSIVE_MAX = 0.1  # ... and the other at most this
+SOURCE_RESPONSE_MIN_CONFIDENCE = 0.5  # the room's model must be this good before a rate is used
+SOURCE_RESPONSE_TARGET_MARGIN_K = 0.3  # insufficient: even the optimistic hold stays this far below target
+SOURCE_RESPONSE_HOLD_MINUTES = 30.0  # an insufficient verdict holds at least this long
 # Afterglow in control (room switch `residual_control_enabled`, off by default)
 RADIATOR_SHORT_RUN_AFTERGLOW_K = 0.5  # one min run's stored heat lifting the room more: single-block runs
 AFTERGLOW_READING_MAX_STEP_K = 0.5  # a sensor reporting step larger than this is not a step

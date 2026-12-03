@@ -360,7 +360,7 @@ class MPCOptimizer:
                 if best_action == MODE_HEATING:
                     if glow is not None:
                         # A restart cannot deliver less than the radiator still releases
-                        Q = max(Q, self.model.Q_heat * self._afterglow(glow_elapsed, glow))
+                        Q = max(Q, self.model.residual_rate * self._afterglow(glow_elapsed, glow))
                     run = _extend_run(run, dt_minutes)
                     glow = None
                 elif run is not None:
@@ -604,7 +604,7 @@ class MPCOptimizer:
             block_Q = Q if j < self.min_run_blocks else 0.0
             if glow_on and block_Q > 0.0 and run is None and glow is not None:
                 # Heating again after a stop: the radiator delivers at least what it still releases
-                block_Q = max(block_Q, self.model.Q_heat * self._afterglow(glow[1] + j * dt_minutes, glow[0]))
+                block_Q = max(block_Q, self.model.residual_rate * self._afterglow(glow[1] + j * dt_minutes, glow[0]))
             # Residual for the idle / post-run blocks. For the HEATING
             # hypothesis on a gated slow system, synthesize the afterglow this
             # hypothetical run would generate; otherwise fall back to the
@@ -756,9 +756,9 @@ class MPCOptimizer:
         # Add residual heat from thermal mass to drift
         if q_residual > 0:
             if alpha > 0.01:
-                T_drift += beta * self.model.Q_heat * q_residual / alpha
+                T_drift += beta * self.model.residual_rate * q_residual / alpha
             else:
-                T_drift += self.model.Q_heat * q_residual * dt_h
+                T_drift += self.model.residual_rate * q_residual * dt_h
         # Add predicted occupancy gain to drift
         if q_occupancy > 0:
             if alpha > 0.01:

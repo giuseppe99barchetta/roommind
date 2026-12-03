@@ -24,7 +24,7 @@ from ..control.mpc_controller import (
 )
 from ..control.residual_heat import learned_afterglow_info
 from ..utils.comfort_insights import energy_suggestions
-from ..utils.device_utils import is_ac_type, room_has_power_sensor
+from ..utils.device_utils import get_ac_eids, get_trv_eids, is_ac_type, room_has_power_sensor
 from ..utils.history_store import MODEL_INPUT_FIELDS
 from .analytics_stats import compute_period_stats, compute_rhythm, rhythm_window
 from .model_backtest import BACKTEST_HORIZON_S, MAX_START_SLACK_S, backtest
@@ -475,6 +475,9 @@ async def build_analytics_data(
             }
             if room_config.get("heating_system_type", "") == HEATING_SYSTEM_RADIATOR:
                 model_info.update(learned_afterglow_info(est))
+            devices = room_config.get("devices", [])
+            if get_trv_eids(devices) and get_ac_eids(devices):
+                model_info["source_response"] = est.source_response_info()
 
     # Build merged forecast: same format as history points, on a shared 5-min grid
     room_config = store.get_room(area_id) or {}

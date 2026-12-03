@@ -4,7 +4,13 @@
  */
 import { LitElement, html, css, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
-import type { HomeAssistant, AnalyticsData, BacktestFigures } from "../../types";
+import type {
+  HomeAssistant,
+  AnalyticsData,
+  BacktestFigures,
+  SourceRate,
+  SourceResponseInfo,
+} from "../../types";
 import { localize, type TranslationKey } from "../../utils/localize";
 import {
   formatAgo,
@@ -29,6 +35,9 @@ import "../shared/rs-list-card";
 import "../shared/rs-stat-tile";
 import "../shared/rs-hint-chip";
 import "../shared/rs-info-icon";
+import "../shared/rs-confirm-button";
+import { showToast } from "../../utils/toast";
+import { errorText } from "../../utils/errors";
 
 // Fixed reference so rooms and renovations stay comparable; the model knows no watts (C is unknown)
 const HEAT_LOSS_REFERENCE_K = 10;
@@ -85,6 +94,8 @@ export class RsAnalyticsModel extends LitElement {
   /** From the room's climate mode (the EKF lists every mode as applicable from the start). */
   @property({ type: Boolean }) public canHeat = true;
   @property({ type: Boolean }) public canCool = false;
+  /** The room shown, for relearning one heat source. */
+  @property({ type: String }) public areaId = "";
 
   render() {
     const l = this.language;
@@ -135,6 +146,7 @@ export class RsAnalyticsModel extends LitElement {
             ${this._mpcRunning() ? this._renderNow() : this._renderStages()}
           </div>
           <div class="tiles">${this._tiles().map((t) => this._renderTile(t))}</div>
+          ${this._renderSourceRelearn(m?.source_response)}
         </div>
       </rs-list-card>
     `;
@@ -415,6 +427,12 @@ export class RsAnalyticsModel extends LitElement {
         value: hasHeated && model ? rate(model.Q_heat) : null,
       });
     }
+    if (canHeat && m?.source_response) {
+      const sources = m.source_response;
+      for (const source of ["radiators", "ac"] as const) {
+        tiles.push(this._sourceTile(source, sources[source]));
+      }
+    }
     if (canHeat && hasHeated && m?.afterglow_k != null) {
       tiles.push({
         id: "afterglow",
@@ -506,6 +524,58 @@ export class RsAnalyticsModel extends LitElement {
       }
     }
     return tiles;
+  }
+
+  /** How well one heat source heats this room, learned apart from the other (P1). */
+  private _sourceTile(source: "radiators" | "ac", s: SourceRate): Tile {
+    const l = this.language;
+    const unit = tempUnit(this.hass);
+    const known = s.status === "ok" && s.rate != null && s.std != null;
+    const delta = (k: number) => formatNumber(toDisplayDelta(k, this.hass), this.hass, 1);
+    return {
+      id: `source_${source}`,
+      icon: source === "ac" ? "mdi:air-conditioner" : "mdi:radiator",
+      tone: "heat",
+      value: known ? `${delta(s.rate!)} ± ${delta(s.std!)} ${unit}/h` : null,
+      detail: known
+        ? localize("analytics.source_hold", l, { delta: `${delta(s.hold ?? 0)} ${unit}` })
+        : localize(
+            s.status === "learning" ? "analytics.source_learning" : "analytics.source_no_data",
+            l,
+            { minutes: String(Math.round(s.samples * 3)) },
+          ),
+      info: "analytics.info.source_rate",
+    };
+  }
+
+  /** Relearn one source: after a radiator was moved or an AC replaced. */
+  private _renderSourceRelearn(sources: SourceResponseInfo | undefined) {
+    if (!sources || !this.areaId || !this.canHeat) return nothing;
+    const l = this.language;
+    return html`<div class="relearn">
+      ${(["radiators", "ac"] as const).map(
+        (source) =>
+          html`<rs-confirm-button
+            .label=${localize(`analytics.relearn_${source}`, l)}
+            .confirmMessage=${localize("analytics.relearn_confirm", l, {
+              source: localize(`analytics.source_${source}`, l),
+            })}
+            icon="mdi:restart"
+            @confirmed=${() => this._relearn(source)}
+          ></rs-confirm-button>`,
+      )}
+    </div>`;
+  }
+
+  private async _relearn(source: "radiators" | "ac") {
+    const l = this.language;
+    try {
+      await this.hass.callWS({ type: "roommind/model/reset_source", area_id: this.areaId, source });
+      showToast(this, localize("analytics.relearn_done", l), l);
+      this.dispatchEvent(new CustomEvent("source-reset", { bubbles: true, composed: true }));
+    } catch (err) {
+      showToast(this, errorText(err, localize("error.unknown", l), l), l);
+    }
   }
 
   /** Mean deviation of the model one hour ahead, and which way it leans if it clearly does. */
@@ -768,6 +838,13 @@ export class RsAnalyticsModel extends LitElement {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 10px;
+      }
+
+      .relearn {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 12px;
       }
 
       @container (min-width: 560px) {

@@ -21,6 +21,8 @@ class EkfTrainingManager:
         self._accumulated_dt: dict[str, float] = {}
         self._accumulated_mode: dict[str, str] = {}
         self._accumulated_pf: dict[str, float] = {}
+        # Delivered (radiators, AC) output of the batch, rooms with both only (P1)
+        self._accumulated_sources: dict[str, tuple[float, float]] = {}
         # Rooms whose model temperature follows the measurement. After a restart or
         # skipped cycles it is stale, and learning the jump to the current reading as
         # one cycle's change dragged the model off (#478).
@@ -50,6 +52,7 @@ class EkfTrainingManager:
         accumulated = self._accumulated_dt.pop(area_id, 0.0)
         prev_mode = self._accumulated_mode.pop(area_id, None)
         pf = self._accumulated_pf.pop(area_id, 1.0)
+        sources = self._accumulated_sources.pop(area_id, None)
         if accumulated > 0 and prev_mode is not None:
             self._model_manager.update(
                 area_id,
@@ -63,6 +66,7 @@ class EkfTrainingManager:
                 q_solar=q_solar * shading_factor,
                 q_residual=q_residual,
                 q_occupancy=q_occupancy,
+                **({"source_fractions": sources} if sources is not None else {}),
             )
 
     def process(
@@ -81,6 +85,7 @@ class EkfTrainingManager:
         can_cool: bool,
         dt_minutes: float,
         q_occupancy: float = 0.0,
+        source_fractions: tuple[float, float] | None = None,
     ) -> None:
         """Process an EKF training step for a room.
 
@@ -151,11 +156,18 @@ class EkfTrainingManager:
             if new_dt > 0:
                 old_pf = self._accumulated_pf.get(area_id, 1.0)
                 self._accumulated_pf[area_id] = (old_pf * old_dt + ekf_pf * dt_minutes) / new_dt
+                if source_fractions is not None:
+                    old = self._accumulated_sources.get(area_id, source_fractions)
+                    self._accumulated_sources[area_id] = (
+                        (old[0] * old_dt + source_fractions[0] * dt_minutes) / new_dt,
+                        (old[1] * old_dt + source_fractions[1] * dt_minutes) / new_dt,
+                    )
             self._accumulated_dt[area_id] = new_dt
             self._accumulated_mode[area_id] = ekf_mode
 
             if self._accumulated_dt[area_id] >= EKF_UPDATE_MIN_DT:
                 pf = self._accumulated_pf.pop(area_id, 1.0)
+                sources = self._accumulated_sources.pop(area_id, None)
                 self._model_manager.update(
                     area_id,
                     current_temp,
@@ -168,6 +180,7 @@ class EkfTrainingManager:
                     q_solar=q_solar * shading_factor,
                     q_residual=q_residual,
                     q_occupancy=q_occupancy,
+                    **({"source_fractions": sources} if sources is not None else {}),
                 )
                 self._accumulated_dt[area_id] = 0.0
 
@@ -186,6 +199,7 @@ class EkfTrainingManager:
         self._accumulated_dt.pop(area_id, None)
         self._accumulated_mode.pop(area_id, None)
         self._accumulated_pf.pop(area_id, None)
+        self._accumulated_sources.pop(area_id, None)
 
     def remove_room(self, area_id: str) -> None:
         """Clean up all state for a removed room."""

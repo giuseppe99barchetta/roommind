@@ -125,6 +125,8 @@ export interface RoomLiveData {
   /** The strategy in force ("auto" when a manual choice or a hold overrides it). */
   heat_source_strategy?: HeatSourceStrategy;
   heat_source_strategy_configured?: HeatSourceStrategy;
+  /** What the room knows about each source's heat (rooms with radiators and an AC). */
+  heat_source_response?: HeatSourceResponse | null;
   learning_paused_reason: "outdoor_unavailable" | null;
   compressor_protection_active: boolean;
   compressor_protection_reason:
@@ -370,6 +372,7 @@ export interface RoomConfig {
   heat_source_fallback_outdoor?: boolean;
   heat_source_fallback_power?: boolean;
   heat_source_fallback_deficit?: boolean;
+  heat_source_fallback_response?: boolean;
   heat_source_hysteresis?: number;
   heat_source_min_dwell_minutes?: number;
   climate_control_enabled?: boolean;
@@ -682,6 +685,8 @@ export interface AnalyticsData {
     residual_scale?: number;
     residual_samples?: number;
     residual_decay_minutes?: number;
+    // Heating rate per source (rooms with radiators and an AC)
+    source_response?: SourceResponseInfo;
   };
 }
 
@@ -776,7 +781,13 @@ export const HEAT_SOURCE_STRATEGIES = [
   "radiators_only",
 ] as const;
 export type HeatSourceStrategy = (typeof HEAT_SOURCE_STRATEGIES)[number];
-export const HEAT_SOURCE_FALLBACKS = ["unavailable", "outdoor", "power", "deficit"] as const;
+export const HEAT_SOURCE_FALLBACKS = [
+  "unavailable",
+  "outdoor",
+  "power",
+  "deficit",
+  "response",
+] as const;
 export type HeatSourceFallback = (typeof HEAT_SOURCE_FALLBACKS)[number];
 /** Mirrors FALLBACK_DEFAULTS (utils/heat_source_strategy.py). */
 export const HEAT_SOURCE_FALLBACK_DEFAULTS: Record<HeatSourceFallback, boolean> = {
@@ -784,7 +795,31 @@ export const HEAT_SOURCE_FALLBACK_DEFAULTS: Record<HeatSourceFallback, boolean> 
   outdoor: true,
   power: false,
   deficit: false,
+  response: false,
 };
+
+/** A source's learning status: "ok" = known and used. */
+export type SourceResponseStatus = "ok" | "learning" | "no_data";
+/** Live: per source status, the preferred source judged insufficient, missing evidence. */
+export interface HeatSourceResponse {
+  radiators: SourceResponseStatus;
+  ac: SourceResponseStatus;
+  insufficient: "radiators" | "ac" | null;
+  evidence: "insufficient_learning_evidence" | null;
+}
+/** Analytics: one source's learned rate (°C/h at full output) and what it holds above outdoor. */
+export interface SourceRate {
+  rate: number | null;
+  std: number | null;
+  samples: number;
+  status: SourceResponseStatus;
+  hold: number | null;
+}
+export interface SourceResponseInfo {
+  radiators: SourceRate;
+  ac: SourceRate;
+  mixed_samples: number;
+}
 
 /** A person's heat source choice; "house" (rooms only) follows the house. */
 export interface HeatSourceChoice {

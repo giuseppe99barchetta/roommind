@@ -1078,7 +1078,8 @@ class MPCController:
         if current_temp is None or (targets.heat is None and targets.cool is None):
             return MODE_IDLE, 0.0
 
-        model = self._model_manager.get_model(self._area_id)
+        # The rate of the source about to heat, once the room knows it apart (P1)
+        model = self._model_manager.get_control_model(self._area_id)
         can_heat, can_cool = self._get_can_heat_cool()
 
         # Use heat target for horizon computation (heating is most common)
@@ -1719,7 +1720,7 @@ class MPCController:
         return heat_min_run_blocks(
             self._heating_system_type,
             PLAN_DT_MINUTES,
-            q_heat=self._model_manager.get_model(self._area_id).Q_heat,
+            q_heat=self._model_manager.get_control_model(self._area_id).residual_rate,
             scale=self._afterglow["scale"],
             tau_minutes=self._afterglow["tau"],
             fast_heater=check_acs_can_heat(self.hass, self.room_config),

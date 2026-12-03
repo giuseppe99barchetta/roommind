@@ -17,8 +17,8 @@ from ..utils.device_utils import get_ac_eids, get_trv_eids
 
 KEY = "heat_source_strategy"
 STRATEGIES = ("auto", "prefer_ac", "prefer_radiators", "ac_only", "radiators_only")
-FALLBACKS = ("unavailable", "outdoor", "power", "deficit")
-FALLBACK_DEFAULTS = {"unavailable": True, "outdoor": True, "power": False, "deficit": False}
+FALLBACKS = ("unavailable", "outdoor", "power", "deficit", "response")
+FALLBACK_DEFAULTS = {"unavailable": True, "outdoor": True, "power": False, "deficit": False, "response": False}
 UNAVAILABLE_GRACE_SECONDS = 600  # an AC that drops off the network for a moment is no reason for the boiler
 TARGET_REACHED = "delta_t <= 0"  # the standard routing's reason when the room needs no heat
 
@@ -95,6 +95,7 @@ def route(
     unusable: set[str],
     grace_over: bool,
     hold_radiators: bool = False,
+    insufficient: bool = False,
 ) -> str | None:
     """Route a standard heat source plan by the strategy. Returns the reason, None when untouched.
 
@@ -103,6 +104,8 @@ def route(
     *grace_over*: the preferred source has been unusable long enough for the unavailable fallback.
     *hold_radiators*: once the AC is usable again, keep the radiators of a fallback that the boiler
     still needs (its minimum run).
+    *insufficient*: the room's learned response says the preferred source cannot reach the
+    target on its own (P1); with the "response" fallback the other source helps.
     """
     # "none" is a reached target, unless the routing found no device at all (then the strategy explains)
     if not pol.active or plan.active_sources == "inactive":
@@ -137,6 +140,8 @@ def route(
         if hold_radiators and preferred == "ac" and usable_other:
             # The AC is back, but the boiler run the fallback started is still young
             return heat_with(usable_other, "fallback_hold_boiler_min_run")
+        if insufficient and pol.allows("response") and usable_other:
+            return heat_with(usable_preferred | usable_other, "fallback_insufficient_response")
         if plan.active_sources == "both" and pol.allows("deficit") and usable_other:
             return heat_with(usable_preferred | usable_other, "fallback_deficit", keep_fractions=True)
         return heat_with(usable_preferred, "preferred_heat_pump" if preferred == "ac" else "preferred_radiators")

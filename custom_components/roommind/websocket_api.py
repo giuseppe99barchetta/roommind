@@ -543,6 +543,7 @@ async def websocket_list_rooms(
             "heat_source_choice": live.get("heat_source_choice", "auto"),
             "heat_source_strategy": live.get("heat_source_strategy", "auto"),
             "heat_source_strategy_configured": configured_strategy(room_config),
+            "heat_source_response": live.get("heat_source_response"),
         }
         room_data["readiness"] = build_room_readiness(room_config, settings, outdoor_available)
         room_data["profile_targets"] = profile_targets(room_config)
@@ -713,6 +714,7 @@ async def websocket_list_rooms(
         vol.Optional("heat_source_fallback_outdoor"): bool,
         vol.Optional("heat_source_fallback_power"): bool,
         vol.Optional("heat_source_fallback_deficit"): bool,
+        vol.Optional("heat_source_fallback_response"): bool,
         vol.Optional("climate_control_enabled"): bool,
         vol.Optional("logical_heat_target"): _TEMP_C,
         vol.Optional("logical_cool_target"): _TEMP_C,
@@ -1519,6 +1521,31 @@ async def websocket_boost_learning(
     connection.send_result(msg["id"], {"success": True, "n_observations": n_obs})
 
 
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "roommind/model/reset_source",
+        vol.Required("area_id"): str,
+        vol.Required("source"): vol.In(("radiators", "ac")),
+    }
+)
+@websocket_api.async_response
+async def websocket_reset_source(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict,
+) -> None:
+    """Forget one heat source's learned rate in a room; the rest of its model stays (P1)."""
+    coordinator = _get_coordinator(hass)
+    if not coordinator:
+        connection.send_error(msg["id"], "no_coordinator", "Coordinator not ready")
+        return
+    if not coordinator.reset_heat_source_response(msg["area_id"], msg["source"]):
+        connection.send_error(msg["id"], "not_found", "The room has no learned model yet")
+        return
+    connection.send_result(msg["id"], {"success": True})
+
+
 # ---------------------------------------------------------------------------
 # Diagnostics
 # ---------------------------------------------------------------------------
@@ -1652,6 +1679,7 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, websocket_thermal_reset)
     websocket_api.async_register_command(hass, websocket_thermal_reset_all)
     websocket_api.async_register_command(hass, websocket_boost_learning)
+    websocket_api.async_register_command(hass, websocket_reset_source)
     websocket_api.async_register_command(hass, websocket_get_diagnostics)
     websocket_api.async_register_command(hass, websocket_control_preview)
     websocket_api.async_register_command(hass, websocket_covers_clear_override)

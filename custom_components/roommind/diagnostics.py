@@ -15,6 +15,7 @@ from .const import DOMAIN, HEATING_SYSTEM_RADIATOR, VERSION
 from .control.direct_valve import held_opening
 from .control.mpc_controller import _active_targets, _last_commands
 from .control.residual_heat import learned_afterglow_info
+from .control.source_response import SourceResponse
 from .utils.history_store import DETAIL_FIELDS
 
 # v2 adds what reproducing a setup needs (device capabilities, referenced entity states,
@@ -61,6 +62,12 @@ def _build_model_info(estimator: Any) -> dict[str, Any]:
         "prediction_std_heating": round(estimator.prediction_std(rc.Q_heat, 20.0, 10.0, 5.0), 4),
         "confidence": round(estimator.confidence, 4),
         "model_params": rc.to_dict(),
+        # Per-source heating rates (P1), once the room has learned any
+        **(
+            {"source_response": estimator.source_response_info()}
+            if isinstance(getattr(estimator, "_source", None), SourceResponse)
+            else {}
+        ),
     }
 
 

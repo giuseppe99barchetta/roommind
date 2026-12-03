@@ -296,6 +296,8 @@ export class RsAnalytics extends LitElement {
                       .canHeat=${flags.canHeat}
                       .canCool=${flags.canCool}
                       .boostHours=${null}
+                      .areaId=${this._selectedRoom}
+                      @source-reset=${() => this._fetchData()}
                     ></rs-analytics-model>`
                 : nothing}
             `

@@ -163,3 +163,33 @@ def test_no_device_at_all_is_explained(grace_over, fallback, reason):
     plan = _plan("none", ())  # the routing found nothing usable, though the room needs heat
     plan.reason = "none"
     assert _route(plan, policy(_room("prefer_ac", unavailable=fallback)), grace_over=grace_over) == reason
+
+
+@pytest.mark.parametrize("strategy", ["prefer_radiators", "prefer_ac"])
+def test_an_insufficient_preferred_source_gets_help_only_when_allowed(strategy):
+    """P1: the learned response says the preferred source cannot reach the target alone."""
+    preferred, other = (TRV, AC) if strategy == "prefer_radiators" else (AC, TRV)
+    plan = _plan("primary" if strategy == "prefer_radiators" else "secondary")
+    assert _route(plan, policy(_room(strategy, response=True)), insufficient=True) == "fallback_insufficient_response"
+    assert _on(plan) == {preferred, other}
+    assert plan.active_sources == "both"
+    assert all(c.power_fraction == 0.8 for c in plan.commands)
+    plan = _plan("primary" if strategy == "prefer_radiators" else "secondary")
+    assert _route(plan, policy(_room(strategy)), insufficient=True).startswith("preferred_")  # off by default
+    assert _on(plan) == {preferred}
+    plan = _plan("primary" if strategy == "prefer_radiators" else "secondary")
+    assert _route(plan, policy(_room(strategy, response=True))).startswith("preferred_")  # not insufficient
+    assert _on(plan) == {preferred}
+
+
+def test_an_insufficient_source_needs_a_usable_other_one():
+    plan = _plan("primary")
+    pol = policy(_room("prefer_radiators", response=True))
+    assert _route(plan, pol, insufficient=True, unusable={AC}) == "preferred_radiators"
+    assert _on(plan) == {TRV}
+
+
+def test_only_strategies_have_no_response_fallback():
+    assert "response" not in policy(_room("radiators_only", response=True)).fallbacks
+    assert "response" in policy(_room("prefer_radiators", response=True)).fallbacks
+    assert "response" not in policy(_room("prefer_ac")).fallbacks  # off by default

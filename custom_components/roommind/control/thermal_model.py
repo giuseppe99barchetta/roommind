@@ -28,7 +28,10 @@ from ..const import (
     RESIDUAL_SCALE_PRIOR_WEIGHT,
     RESIDUAL_TAU_MAX,
     RESIDUAL_TAU_MIN,
+    SOURCE_RESPONSE_MIN_CONFIDENCE,
+    SOURCE_RESPONSE_Q_DRIFT,
 )
+from .source_response import SOURCES, STATUS_OK, SourceEstimate, SourceResponse
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -74,6 +77,13 @@ class RCModel:
         self.Q_cool = Q_cool
         self.Q_solar = Q_solar
         self.Q_occupancy = Q_occupancy
+        # Rate of the radiators' afterglow when Q_heat is another source's (P1); None: Q_heat
+        self.Q_residual: float | None = None
+
+    @property
+    def residual_rate(self) -> float:
+        """The heating rate residual heat scales: the radiators' own when known apart."""
+        return self.Q_heat if self.Q_residual is None else self.Q_residual
 
     def predict(
         self,
@@ -104,7 +114,7 @@ class RCModel:
             return T_room
         dt_hours = dt_minutes / 60.0
         # Residual heat: only contributes when HVAC is off (no double-counting)
-        Q_residual = self.Q_heat * q_residual if Q_active == 0.0 and q_residual > 0 else 0.0
+        Q_residual = self.residual_rate * q_residual if Q_active == 0.0 and q_residual > 0 else 0.0
         # Total thermal input including solar gain, occupancy heat, and residual heat
         Q_total = Q_active + self.Q_solar * q_solar + self.Q_occupancy * q_occupancy + Q_residual
         # Equilibrium temperature: T_out + Q/U
@@ -338,6 +348,9 @@ class ThermalEKF:
         self._residual_tau_n: int = 0
         # Which states the last predict step could observe (F[0][i] != 0).
         self._excited: list[bool] = [True] * self._N
+        # Heating rate per source (rooms with radiators and an AC only); the EKF never reads it
+        self._source: SourceResponse | None = None
+        self._last_T_meas: float | None = None
 
     # -- public API ----------------------------------------------------------
 
@@ -484,6 +497,10 @@ class ThermalEKF:
         """
         if dt_minutes < self._K_WINDOW_MIN_DT:
             return
+        # No source learns across an open window
+        self._last_T_meas = T_measured
+        if self._source is not None:
+            self._source.break_mix()
         if not self._initialized:
             self._x[0] = T_measured
             self._initialized = True
@@ -545,6 +562,7 @@ class ThermalEKF:
         q_solar: float = 0.0,
         q_residual: float = 0.0,
         q_occupancy: float = 0.0,
+        source_fractions: tuple[float, float] | None = None,
     ) -> None:
         """Run one full EKF cycle: predict then update with measurement.
 
@@ -557,6 +575,8 @@ class ThermalEKF:
             q_solar: normalized solar irradiance (GHI/1000, 0–1).
             q_residual: residual heat fraction from thermal mass (0–1).
             q_occupancy: occupancy signal (0 = unoccupied, 1 = occupied).
+            source_fractions: delivered (radiators, AC) output in a room with both; None
+                elsewhere. Teaches the per-source rates only, never the EKF.
         """
         if dt_minutes <= 0:
             return
@@ -566,7 +586,10 @@ class ThermalEKF:
             self._x[0] = T_measured
             self._initialized = True
             self._last_mode = mode
+            self._last_T_meas = T_measured
             return
+
+        self._observe_sources(T_measured, T_outdoor, mode, dt_minutes, source_fractions, q_solar, q_occupancy)
 
         # `mode` represents the mode during the accumulated batch (set by the
         # EkfTrainingManager on flush).  Using self._last_mode would lag by one
@@ -610,6 +633,81 @@ class ThermalEKF:
         """Set the temperature state to a measurement without learning from the jump."""
         self._x[0] = T_measured
         self._initialized = True
+        self._last_T_meas = T_measured
+        if self._source is not None:
+            self._source.break_mix()
+
+    # -- heating rate per source ----------------------------------------------
+
+    def _observe_sources(
+        self,
+        T_measured: float,
+        T_outdoor: float,
+        mode: str,
+        dt_minutes: float,
+        fractions: tuple[float, float] | None,
+        q_solar: float,
+        q_occupancy: float,
+    ) -> None:
+        """Teach the per-source rates from one batch (before the EKF moves alpha)."""
+        T0, self._last_T_meas = self._last_T_meas, T_measured
+        if fractions is None:
+            return
+        learner = self.source_learner()
+        if mode != "heating" or T0 is None:
+            learner.break_mix()
+            return
+        learner.observe(
+            T0=T0,
+            T_meas=T_measured,
+            alpha=max(self._x[1], self._ALPHA_MIN),
+            u_other=max(self._x[4], 0.0) * q_solar + max(self._x[5], 0.0) * q_occupancy,
+            T_out=T_outdoor,
+            dt_minutes=dt_minutes,
+            pf_rad=max(0.0, fractions[0]),
+            pf_ac=max(0.0, fractions[1]),
+            sensor_var=self._R,
+        )
+
+    def source_learner(self) -> SourceResponse:
+        """The per-source rates, seeded from the blended heating rate on first use."""
+        if self._source is None:
+            self._source = SourceResponse.seeded(self._x[2], self._P[2][2], **self._source_bounds())
+        return self._source
+
+    @classmethod
+    def _source_bounds(cls) -> dict[str, float]:
+        return {"rate_min": cls._BETA_H_MIN, "rate_max": cls._BETA_H_MAX, "q_drift": SOURCE_RESPONSE_Q_DRIFT}
+
+    def source_estimate(self, source: str) -> SourceEstimate | None:
+        """A source's learned rate, None while the room never learned per source."""
+        return None if self._source is None else self._source.estimate(SOURCES.index(source))
+
+    def source_response_info(self) -> dict:
+        """Each source's learned rate for analytics and diagnostics (P1).
+
+        ``hold``: how far above outdoor the source alone holds the room at full output.
+        """
+        alpha = max(self._x[1], self._ALPHA_MIN)
+        info: dict = {"mixed_samples": self._source.n_mixed if self._source is not None else 0}
+        for source in SOURCES:
+            estimate = self.source_estimate(source)
+            info[source] = (
+                {"rate": None, "std": None, "samples": 0, "status": "no_data", "hold": None}
+                if estimate is None
+                else {
+                    "rate": round(estimate.rate, 3),
+                    "std": round(estimate.std, 3),
+                    "samples": estimate.samples,
+                    "status": estimate.status,
+                    "hold": round(estimate.rate / alpha, 1),
+                }
+            )
+        return info
+
+    def reset_source(self, source: str) -> None:
+        """Forget one source's rate: back to the blended rate (the EKF is untouched)."""
+        self.source_learner().reseed(SOURCES.index(source), self._x[2], self._P[2][2])
 
     def get_model(self) -> RCModel:
         """Extract an RCModel (C=1 normalization) for the MPC optimizer.
@@ -930,6 +1028,8 @@ class ThermalEKF:
             "residual_scale_n": self._residual_scale_n,
             "residual_tau": self._residual_tau,
             "residual_tau_n": self._residual_tau_n,
+            # An unknown key to older versions: rolling back keeps the model above
+            **({"source_response": self._source.to_dict()} if self._source is not None else {}),
         }
 
     def boost_covariance(self, factor: float = 2.5, floor_frac: float = 0.3) -> None:
@@ -988,6 +1088,8 @@ class ThermalEKF:
         tau = data.get("residual_tau")
         ekf._residual_tau = float(tau) if tau is not None else None
         ekf._residual_tau_n = int(data.get("residual_tau_n", 0))
+        if "source_response" in data:
+            ekf._source = SourceResponse.from_dict(data["source_response"], **cls._source_bounds())
         # Recovery migrations for models with alpha pegged at the upper bound.
         # Such models cannot escape on their own: 4-sigma anomaly detection
         # soft-rejects the large innovations and cross-covariance pulls alpha
@@ -1067,6 +1169,8 @@ class RoomModelManager:
 
     def __init__(self) -> None:
         self._estimators: dict[str, ThermalEKF] = {}
+        # The sources a room is about to heat with (P1): "radiators", "ac", "both" or absent
+        self._source_hints: dict[str, str] = {}
 
     def get_room_ids(self) -> list[str]:
         """Return list of room IDs with learned models."""
@@ -1092,6 +1196,7 @@ class RoomModelManager:
         q_solar: float = 0.0,
         q_residual: float = 0.0,
         q_occupancy: float = 0.0,
+        source_fractions: tuple[float, float] | None = None,
     ) -> None:
         """Feed an observed transition to the room's estimator."""
         est = self.get_estimator(area_id)
@@ -1105,6 +1210,7 @@ class RoomModelManager:
             q_solar=q_solar,
             q_residual=q_residual,
             q_occupancy=q_occupancy,
+            source_fractions=source_fractions,
         )
 
     def predict(
@@ -1121,6 +1227,52 @@ class RoomModelManager:
     def get_model(self, area_id: str) -> RCModel:
         """Return the learned RCModel for *area_id* (C=1 normalization)."""
         return self.get_estimator(area_id).get_model()
+
+    def set_source_hint(self, area_id: str, hint: str | None) -> None:
+        """The sources the room heats with next ("radiators", "ac", "both"); None: unknown."""
+        if hint is None:
+            self._source_hints.pop(area_id, None)
+        else:
+            self._source_hints[area_id] = hint
+
+    def known_source_rate(self, area_id: str, source: str) -> SourceEstimate | None:
+        """A source's rate when it can be relied on: known, and the room's model is good."""
+        est = self._estimators.get(area_id)
+        if est is None or est.confidence < SOURCE_RESPONSE_MIN_CONFIDENCE:
+            return None
+        estimate = est.source_estimate(source)
+        return estimate if estimate is not None and estimate.status == STATUS_OK else None
+
+    def get_control_model(self, area_id: str) -> RCModel:
+        """The model the controller plans with: the hinted source's rate once it is known.
+
+        Anything less known keeps the blended model, exactly as before P1.
+        """
+        model = self.get_model(area_id)
+        hint = self._source_hints.get(area_id)
+        if hint is None:
+            return model
+        rad = self.known_source_rate(area_id, "radiators")
+        ac = self.known_source_rate(area_id, "ac")
+        if hint == "radiators" and rad is not None:
+            model.Q_heat = rad.rate
+        elif hint == "ac" and ac is not None:
+            model.Q_heat = ac.rate
+        elif hint == "both" and rad is not None and ac is not None:
+            model.Q_heat = rad.rate + ac.rate
+        else:
+            return model
+        # Afterglow is the radiators' heat whichever source runs now
+        model.Q_residual = rad.rate if rad is not None else self.get_estimator(area_id)._x[2]
+        return model
+
+    def reset_source(self, area_id: str, source: str) -> bool:
+        """Forget one source's learned rate; False when the room has no model."""
+        est = self._estimators.get(area_id)
+        if est is None:
+            return False
+        est.reset_source(source)
+        return True
 
     def get_confidence(self, area_id: str) -> float:
         """Return model confidence for *area_id* (0.0 if never seen)."""
@@ -1230,6 +1382,7 @@ class RoomModelManager:
     def remove_room(self, area_id: str) -> None:
         """Discard learned data for *area_id*."""
         self._estimators.pop(area_id, None)
+        self._source_hints.pop(area_id, None)
 
     def to_dict(self) -> dict:
         """Serialize all room estimators."""

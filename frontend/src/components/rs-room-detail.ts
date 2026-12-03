@@ -591,6 +591,8 @@ export class RsRoomDetail extends LitElement {
         outdoor: this.config.heat_source_fallback_outdoor ?? HEAT_SOURCE_FALLBACK_DEFAULTS.outdoor,
         power: this.config.heat_source_fallback_power ?? HEAT_SOURCE_FALLBACK_DEFAULTS.power,
         deficit: this.config.heat_source_fallback_deficit ?? HEAT_SOURCE_FALLBACK_DEFAULTS.deficit,
+        response:
+          this.config.heat_source_fallback_response ?? HEAT_SOURCE_FALLBACK_DEFAULTS.response,
       };
       this._heatPumpPowerWatts = this.config.heat_pump_power_watts ?? 0;
     } else {
@@ -1633,9 +1635,11 @@ export class RsRoomDetail extends LitElement {
     const reason = live?.heat_source_reason ?? "";
     const reasonKey = `heat_source.reason_${reason}` as TranslationKey;
     const reasonText = localize(reasonKey, l);
+    const evidence = live?.heat_source_response?.evidence;
     return html`<p class="hint">
       ${localize("heat_source.strategy", l)}: ${localize(`heat_source.strategy_${strategy}`, l)}
       ${reasonText !== reasonKey ? html` · ${reasonText}` : nothing}
+      ${evidence ? html` · ${localize(`heat_source.reason_${evidence}`, l)}` : nothing}
     </p>`;
   }
 
@@ -1800,6 +1804,7 @@ export class RsRoomDetail extends LitElement {
       heat_source_fallback_outdoor: this._heatSourceFallbacks.outdoor,
       heat_source_fallback_power: this._heatSourceFallbacks.power,
       heat_source_fallback_deficit: this._heatSourceFallbacks.deficit,
+      heat_source_fallback_response: this._heatSourceFallbacks.response,
       heat_pump_power_watts: this._heatPumpPowerWatts,
       ...this._airQuality,
     };

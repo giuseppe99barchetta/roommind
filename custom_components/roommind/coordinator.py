@@ -85,6 +85,8 @@ from .const import (
     SCHEDULE_STATE_ON,
     SENSOR_STALE_REPAIR_DELAY,
     SETTLED_RUN_SECONDS,
+    SOURCE_RESPONSE_HOLD_MINUTES,
+    SOURCE_RESPONSE_TARGET_MARGIN_K,
     START_POWER_MARGIN,
     STATISTICS_SAVE_SECONDS,
     TARGET_REASON_AWAY,
@@ -196,6 +198,16 @@ from .utils.sensor_utils import read_sensor_value
 from .utils.temp_utils import celsius_delta_to_ha, celsius_to_ha_temp, ha_temp_to_celsius, ha_temp_unit_str
 
 _LOGGER = logging.getLogger(__name__)
+
+# A plan's active sources, as the per-source rates name them (P1)
+_SOURCE_HINTS = {
+    "primary": "radiators",
+    "boiler": "radiators",
+    "secondary": "ac",
+    "heat_pump": "ac",
+    "both": "both",
+    "hybrid": "both",
+}
 
 
 def _get_area_name(hass: HomeAssistant, area_id: str) -> str:
@@ -516,6 +528,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._heat_source_strategies: dict[str, str] = {}  # area -> the strategy this cycle used
         # area -> (strategy, monotonic) since its preferred source became unusable
         self._strategy_unusable_since: dict[str, tuple[str, float]] = {}
+        # When a strategy's preferred source was last found unable to reach the target (P1)
+        self._insufficient_since: dict[str, float] = {}
         # area -> strategy whose fallback to radiators is running (its return waits for the boiler)
         self._strategy_fallback: dict[str, str] = {}
         # Heads that really run as the boiler's stand-in this cycle: only they wake an AC group master
@@ -1778,6 +1792,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         held_acs: set[str],
         power_fraction: float,
         ac_allowed: bool,
+        target_heat: float | None = None,
     ) -> HeatSourcePlan:
         """Route a standard plan by the room's strategy (see utils/heat_source_strategy.py).
 
@@ -1817,6 +1832,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             hold_radiators=self._strategy_fallback.get(area_id) == strategy.strategy
             and bool(settings.get("boiler_entity"))
             and self._boiler_manager.radiators_must_stay(area_id, min_run),
+            insufficient=strategy.allows("response") and self._preferred_insufficient(area_id, strategy, target_heat),
         )
         if reason is None:
             return plan  # Nothing to heat: the return trip keeps its state
@@ -1824,11 +1840,72 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             "fallback_outdoor_limit",
             "fallback_device_unavailable",
             "fallback_hold_boiler_min_run",
+            "fallback_insufficient_response",
         ):
             self._strategy_fallback[area_id] = strategy.strategy
         else:
             self._strategy_fallback.pop(area_id, None)
         return plan
+
+    def _heat_source_response(self, area_id: str, room: dict) -> dict | None:
+        """What the room knows about each source's heat (P1); None without both kinds.
+
+        Per source "ok" (known and used), "learning" or "no_data". ``insufficient`` names the
+        strategy's preferred source while it is judged unable to reach the target;
+        ``evidence`` is "insufficient_learning_evidence" while the response fallback is on
+        but that source is not known well enough to judge.
+        """
+        devices = room.get("devices", [])
+        if not get_trv_eids(devices) or not get_ac_eids(devices):
+            return None
+        estimator = self._model_manager._estimators.get(area_id)
+        result: dict[str, str | None] = {}
+        for source in ("radiators", "ac"):
+            if self._model_manager.known_source_rate(area_id, source) is not None:
+                result[source] = "ok"
+                continue
+            estimate = estimator.source_estimate(source) if estimator is not None else None
+            # Known apart but the room's model is not good enough yet: still learning
+            result[source] = "learning" if estimate is not None and estimate.status != "no_data" else "no_data"
+        strategy = (
+            strategy_policy(room) if self._heat_source_strategies.get(area_id, "auto") != "auto" else STRATEGY_AUTO
+        )
+        preferred = {"ac": "ac", "thermostat": "radiators"}.get(strategy.preferred or "")
+        since = self._insufficient_since.get(area_id)
+        held = since is not None and time.monotonic() - since < SOURCE_RESPONSE_HOLD_MINUTES * 60
+        result["insufficient"] = preferred if preferred and held else None
+        result["evidence"] = (
+            "insufficient_learning_evidence"
+            if preferred and "response" in strategy.fallbacks and result[preferred] != "ok"
+            else None
+        )
+        return result
+
+    def _preferred_insufficient(self, area_id: str, strategy: StrategyPolicy, target_heat: float | None) -> bool:
+        """Whether the strategy's preferred source, as learned, cannot reach the target alone (P1).
+
+        Even its optimistic hold (rate + 2 std at full output, over the room's loss) stays below
+        the target. Only a known rate counts (see RoomModelManager.known_source_rate); a verdict
+        lasts SOURCE_RESPONSE_HOLD_MINUTES past its last sighting, so it does not flap at the edge.
+        """
+        source = "ac" if strategy.preferred == "ac" else "radiators"
+        known = self._model_manager.known_source_rate(area_id, source)
+        outdoor = self.outdoor_temp_effective
+        now = time.monotonic()
+        verdict = False
+        if known is not None and outdoor is not None and target_heat is not None:
+            alpha = self._model_manager.get_model(area_id).U
+            verdict = alpha > 0 and (
+                outdoor + (known.rate + 2 * known.std) / alpha < target_heat - SOURCE_RESPONSE_TARGET_MARGIN_K
+            )
+        if verdict:
+            self._insufficient_since[area_id] = now  # held from the last time it was seen
+            return True
+        since = self._insufficient_since.get(area_id)
+        if since is not None and now - since < SOURCE_RESPONSE_HOLD_MINUTES * 60:
+            return True
+        self._insufficient_since.pop(area_id, None)
+        return False
 
     def _track_preferred_outage(self, area_id: str, room: dict, strategy: StrategyPolicy, held: set[str]) -> None:
         """Run the outage clock of the strategy's preferred devices, every cycle and in every mode.
@@ -2573,6 +2650,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             control_room = dict(control_room)
             control_room["_outdoor_gate_rescue"] = gate_rescue
 
+        # The controller plans with the rate of the sources that heat the room now (P1)
+        self._model_manager.set_source_hint(area_id, self._source_hint(room, area_id))
         controller = MPCController(
             self.hass,
             control_room,
@@ -2895,7 +2974,15 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 )
                 if strategy.active:
                     heat_source_plan = self._route_by_strategy(
-                        area_id, room, settings, strategy, heat_source_plan, held_acs, power_fraction, ac_allowed
+                        area_id,
+                        room,
+                        settings,
+                        strategy,
+                        heat_source_plan,
+                        held_acs,
+                        power_fraction,
+                        ac_allowed,
+                        targets.heat,
                     )
                 elif (
                     heat_source_plan is not None
@@ -3953,6 +4040,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         if learning_active and current_temp_raw is not None and self.outdoor_temp_effective is not None:
             can_heat, can_cool = get_can_heat_cool(room, acs_can_heat=check_acs_can_heat(self.hass, room))
             self._ekf_training.process(
+                source_fractions=self._source_training_fractions(room, ekf_mode, ekf_pf, heat_source_plan),
                 area_id=area_id,
                 current_temp=current_temp_raw,
                 T_outdoor=self.outdoor_temp_effective,
@@ -4587,6 +4675,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             "heat_source_choice": self._heat_source_choices.get(area_id, "auto"),
             "heat_source_strategy": self._heat_source_strategies.get(area_id, "auto"),
             "heat_source_strategy_configured": configured_strategy(room),
+            "heat_source_response": self._heat_source_response(area_id, room),
             "compressor_protection_active": compressor_protection_reason is not None,
             "compressor_protection_reason": compressor_protection_reason,
         }
@@ -5001,6 +5090,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         commanded_pf: float,
         heat_source_plan: Any | None,
         entity_ids: set[str] | None = None,
+        *,
+        nothing_driven: float | None = None,
     ) -> float:
         """Share of the driven devices that report running in ``mode`` (EKF training label).
 
@@ -5008,7 +5099,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         that is not off. A parked device still running (compressor hold) delivers, so it
         counts as well. Devices without a usable ``hvac_action`` keep their commanded pf;
         no observable device at all keeps ``commanded_pf``. ``entity_ids`` limits the driven
-        and parked devices to these (the afterglow learner's radiators).
+        and parked devices to these (the afterglow learner's radiators). ``nothing_driven``
+        replaces ``commanded_pf`` when none of them is driven or observed (a source that is off).
         """
         running_actions = ("heating", "preheating") if mode == MODE_HEATING else ("cooling",)
         if heat_source_plan is not None and heat_source_plan.commands:
@@ -5046,7 +5138,35 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             state = self.hass.states.get(eid)
             if state is not None and state.attributes.get("hvac_action") in running_actions:
                 labels.append(1.0)
-        return sum(labels) / len(labels) if labels else commanded_pf
+        if labels:
+            return sum(labels) / len(labels)
+        return commanded_pf if nothing_driven is None else nothing_driven
+
+    def _source_hint(self, room: dict, area_id: str) -> str | None:
+        """The sources the room's last plan heated with; None outside rooms with both."""
+        devices = room.get("devices", [])
+        if not get_trv_eids(devices) or not get_ac_eids(devices):
+            return None
+        return _SOURCE_HINTS.get(self._heat_source_states.get(area_id) or "")
+
+    def _source_training_fractions(
+        self, room: dict, ekf_mode: str | None, ekf_pf: float, heat_source_plan: Any | None
+    ) -> tuple[float, float] | None:
+        """Delivered (radiators, AC) output for the per-source rates (P1); None without both.
+
+        Only a batch the EKF learns as heating has any: every other one is (0, 0) and makes
+        the per-source learner start its settle time over.
+        """
+        devices = room.get("devices", [])
+        trvs, acs = set(get_trv_eids(devices)), set(get_ac_eids(devices))
+        if not trvs or not acs:
+            return None
+        if ekf_mode != MODE_HEATING:
+            return (0.0, 0.0)
+        return (
+            self._delivered_training_power(room, MODE_HEATING, ekf_pf, heat_source_plan, trvs, nothing_driven=0.0),
+            self._delivered_training_power(room, MODE_HEATING, ekf_pf, heat_source_plan, acs, nothing_driven=0.0),
+        )
 
     def _devices_lack_hvac_action(self, room: dict) -> bool:
         """Return True if at least one active device lacks hvac_action.
@@ -5979,6 +6099,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._heat_source_states.pop(area_id, None)
         self._heat_source_strategies.pop(area_id, None)
         self._strategy_unusable_since.pop(area_id, None)
+        self._insufficient_since.pop(area_id, None)
         self._strategy_fallback.pop(area_id, None)
         self._boiler_standin_acs.pop(area_id, None)
 
@@ -6076,6 +6197,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
     def boost_learning(self, area_id: str) -> int:
         """Boost EKF covariance for a room. Returns n_observations."""
         return self._model_manager.boost_learning(area_id)
+
+    def reset_heat_source_response(self, area_id: str, source: str) -> bool:
+        """Forget one source's learned rate in a room (P1); False without a model."""
+        self._insufficient_since.pop(area_id, None)  # a verdict on the old rate ends with it
+        return self._model_manager.reset_source(area_id, source)
 
     def clear_cover_override(self, area_id: str) -> None:
         """Clear a user cover override so automatic cover control resumes."""
