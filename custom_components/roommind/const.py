@@ -286,6 +286,15 @@ DEFAULT_GAS_KWH_PER_M3 = 10.69
 OVERLOAD_HOLD_SECONDS = 300
 # Margin on the rise the house meter showed when an AC started on its own
 START_POWER_MARGIN = 1.1
+# A start's group slot and unconfirmed power reservation last this long without the device showing it
+CLAIM_SETTLE_SECONDS = 180.0
+# A new AC start waits for a meter value newer than the last start, or this long
+STAGGER_MAX_WAIT_SECONDS = 300.0
+# A peer counts as a settled running compressor after this long with running evidence
+SETTLED_RUN_SECONDS = 300.0
+# Before a room learned what joining a running outdoor unit costs: this share of a solo start
+JOIN_FALLBACK_FRACTION = 0.6
+JOIN_MIN_W = 250.0
 
 # Cold room alert, per room (°C, 0 = off) and how long the room must be cold or without a reading
 DEFAULT_COLD_ALERT_TEMPERATURE = 15.0

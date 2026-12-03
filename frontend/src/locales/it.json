@@ -1814,5 +1814,9 @@
   "heat_choice.house_title": "Fonte di calore per tutta la casa",
   "heat_choice.default_minutes": "Durata predefinita di una scelta",
   "heat_choice.default_minutes_hint": "Usata dalle entità e dal servizio senza durata. 0 = finché non la cambi.",
-  "statistics.setting.heat_source_choice": "Fonte di calore della casa"
+  "statistics.setting.heat_source_choice": "Fonte di calore della casa",
+  "compressor.max_active": "Massimo split accesi insieme",
+  "compressor.max_active_hint": "Quanti split del gruppo possono far girare il compressore contemporaneamente (0 = nessun limite). Le partenze oltre il limite aspettano.",
+  "hero.compressor_max_active": "Unità esterna al massimo: troppi split già accesi",
+  "insights.decision.compressor_max_active": "Il gruppo ha già il numero massimo di split accesi, quindi questo climatizzatore aspetta."
 }

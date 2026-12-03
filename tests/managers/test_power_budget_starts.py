@@ -68,6 +68,9 @@ def test_a_second_ac_cannot_start_before_the_meter_shows_the_first(house):
     assert house.start("sala", 2000)
     house.cycle({"sala": 2000})  # On, but the meter still reads 1000 W
     assert not house.budget.request_heat_pump("studio", 1400, False)
+    assert house.budget.denial("studio") == "start_in_progress"
+    house.cycle({"sala": 2000}, watts=1001)  # A new value, still without the start
+    assert not house.budget.request_heat_pump("studio", 1400, False)
     assert house.budget.denial("studio") == "insufficient_power"
     assert house.budget.request_heat_pump("camera", 900, False)
 
@@ -102,8 +105,9 @@ def test_its_own_start_does_not_make_a_load_wait(house):
 
 
 def test_a_start_that_never_happens_is_given_back(house):
+    """Kept as long as its group slot (180 s): the device may still show it late."""
     house.start("sala", 2000)
-    house.cycle(after=119, watts=1000)
+    house.cycle(after=179, watts=1000)
     assert house.budget.status().reserved_watts == 2000
     house.cycle(after=1, watts=1000)
     assert house.budget.status().reserved_watts == 0
@@ -237,14 +241,18 @@ def test_during_recovery_the_next_start_waits_for_a_newer_reading(house):
     assert house.budget.denial("studio") is None
 
 
-def test_outside_recovery_starts_that_fit_go_together(house):
+def test_starts_that_fit_still_go_one_at_a_time(house):
+    """Three heads started together once tripped the supply: power that fits is not enough."""
     assert house.start("camera", 500)
-    assert house.start("studio", 500)
+    assert not house.start("studio", 500)
+    assert house.budget.denial("studio") == "start_in_progress"
 
 
-def test_an_unstarted_grant_does_not_take_the_recovery_turn(house):
+def test_the_first_grant_of_a_cycle_holds_back_the_next(house):
     house.cycle(watts=1000, one_at_a_time=True)
     assert house.budget.request_heat_pump("camera", 500, False)
+    assert not house.budget.request_heat_pump("studio", 500, False)
+    house.budget.end_cycle()  # Never sent: the next cycle is free again
     assert house.budget.request_heat_pump("studio", 500, False)
 
 
@@ -614,6 +622,7 @@ def test_manual_requests_queue_in_order_and_repeating_one_keeps_its_place(house)
     assert house.budget.denial("sala") == "manual_priority"
     assert house.budget.request_heat_pump("studio", 300, False)
     house.budget.release_priority("studio")
+    house.budget.end_cycle()
     assert house.budget.request_heat_pump("sala", 300, False)
 
 
@@ -642,3 +651,68 @@ def test_without_a_budget_there_is_no_manual_priority(monkeypatch):
     home.settings["power_budget_enabled"] = False
     home.cycle()
     assert home.budget.priorities() == []
+
+
+def test_an_unchanged_meter_holds_the_next_start_until_the_longest_wait(house):
+    assert house.start("sala", 500)
+    for _ in range(9):
+        house.cycle(watts=1000)  # Published again, the same value
+        assert not house.budget.request_heat_pump("studio", 500, False)
+        assert house.budget.denial("studio") == "start_in_progress"
+    house.cycle(after=31, watts=1000)  # 300 s after the start
+    assert house.budget.request_heat_pump("studio", 500, False)
+
+
+def test_a_meter_value_from_before_the_start_does_not_count(house):
+    assert house.start("sala", 500)
+    house.seconds += 30
+    house.watts, house.changed, house.reported = 1001, house.now - timedelta(seconds=60), house.now
+    house.budget.begin_cycle(house.hass, house.settings, {})
+    assert not house.budget.request_heat_pump("studio", 500, False)
+    house.cycle(watts=1002)
+    assert house.budget.request_heat_pump("studio", 500, False)
+
+
+def test_without_a_reading_and_permissive_starts_are_spaced(monkeypatch):
+    house = House(monkeypatch, power_budget_unavailable_behavior="allow")
+    house.watts = "unavailable"
+    house.cycle()
+    assert house.start("sala", 500)
+    house.cycle(after=299)
+    assert not house.budget.request_heat_pump("studio", 500, False)
+    assert house.budget.denial("studio") == "start_in_progress"
+    house.cycle(after=1)
+    assert house.budget.request_heat_pump("studio", 500, False)
+
+
+def test_a_start_seen_on_a_device_holds_back_the_next(house):
+    house.cycle({})
+    house.cycle({"sala": 1200})  # Switched on with its remote
+    assert not house.budget.request_heat_pump("studio", 500, False)
+    assert house.budget.denial("studio") == "start_in_progress"
+
+
+def test_a_head_started_by_remote_in_a_running_room_holds_back_the_next(house):
+    house.cycle({"sala": 1200}, watts=1001)
+    house.budget.note_start("sala", "climate.sala_2")  # A second head of the running room
+    assert not house.budget.request_heat_pump("studio", 500, False)
+
+
+def test_an_unconfirmed_start_keeps_its_power_while_its_slot_lasts(house):
+    """At 130 s a changed meter lets the turn go, but the first head may still start."""
+    house.watts = 2000
+    house.cycle(watts=2000)
+    assert house.start("sala", 1500)
+    house.cycle(after=130, watts=2001)
+    assert house.budget.status().reserved_watts == 1500
+    assert not house.budget.request_heat_pump("studio", 1000, False)
+    assert house.budget.denial("studio") == "insufficient_power"
+
+
+def test_during_recovery_an_unchanged_meter_holds_the_next_start_at_most_five_minutes(house):
+    house.cycle(watts=1000, one_at_a_time=True)
+    assert house.start("camera", 500)
+    house.cycle({"camera": 500}, after=290, watts=1000, one_at_a_time=True)
+    assert not house.budget.request_heat_pump("studio", 500, False)
+    house.cycle({"camera": 500}, after=15, watts=1000, one_at_a_time=True)  # 305 s, the same value
+    assert house.budget.request_heat_pump("studio", 500, False)

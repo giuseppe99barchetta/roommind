@@ -10,6 +10,7 @@ export const DECISION_KEYS: Record<string, TranslationKey> = {
   window_open: "insights.decision.window_open",
   power_budget: "insights.decision.power_budget",
   compressor_min_off: "insights.decision.compressor_min_off",
+  compressor_max_active: "insights.decision.compressor_max_active",
   compressor_min_run: "insights.decision.compressor_min_run",
   compressor_start_margin: "insights.decision.compressor_start_margin",
   compressor_modulating: "insights.decision.compressor_modulating",

@@ -17,6 +17,9 @@ def test_preview_simulates_budget_without_writing_or_mutating_live_allocator():
     coordinator._boiler_manager.demand_rooms = set()
     coordinator.rooms = {"sala": {"window_open": False}}
     coordinator._compressor_manager.check_can_activate.return_value = True
+    coordinator._ac_start_budget_w.side_effect = lambda area, mode, nominal: (
+        coordinator._energy_manager.budget_power_estimate(area, mode, nominal)[0]
+    )
     rooms = {"sala": {"heat_pump_power_watts": 1000, "devices": [{"type": "ac", "entity_id": "climate.ac"}]}}
     settings = {
         "climate_control_active": True,
@@ -44,6 +47,9 @@ def test_preview_respects_disabled_global_control():
     coordinator._boiler_manager.demand_rooms = set()
     coordinator.rooms = {"sala": {}}
     coordinator._compressor_manager.check_can_activate.return_value = True
+    coordinator._ac_start_budget_w.side_effect = lambda area, mode, nominal: (
+        coordinator._energy_manager.budget_power_estimate(area, mode, nominal)[0]
+    )
     rooms = {"sala": {"heat_pump_power_watts": 700, "devices": [{"type": "ac", "entity_id": "climate.ac"}]}}
     result = build_control_preview(hass, {"climate_control_active": False}, rooms, coordinator)
     assert result["rooms"]["sala"]["would_allow"] is False
@@ -60,6 +66,9 @@ def test_preview_does_not_reserve_power_for_window_blocked_room():
     coordinator._boiler_manager.demand_rooms = set()
     coordinator.rooms = {"a": {"window_open": True}, "b": {"window_open": False}}
     coordinator._compressor_manager.check_can_activate.return_value = True
+    coordinator._ac_start_budget_w.side_effect = lambda area, mode, nominal: (
+        coordinator._energy_manager.budget_power_estimate(area, mode, nominal)[0]
+    )
     rooms = {
         key: {"heat_pump_power_watts": 1000, "devices": [{"type": "ac", "entity_id": f"climate.{key}"}]}
         for key in ("a", "b")

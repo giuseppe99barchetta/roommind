@@ -207,6 +207,13 @@ class _FarRoom:
             self.budget._available = budget_watts
             self.budget._already_running = {self.room["area_id"]}
 
+    def send_setpoint(self):
+        """The controller's setpoint write that carries the rise."""
+        self.coordinator._head_area[AC] = self.room["area_id"]
+        return self.coordinator._gate_start(
+            "set_temperature", {"entity_id": AC, "temperature": 30.0, "hvac_mode": "heat"}
+        )
+
     def run(self, seconds):
         with patch(f"{COORD}.time") as clock:
             for _ in range(int(seconds / 30) + 1):
@@ -231,8 +238,30 @@ def test_a_normal_recovery_must_fit_the_power_budget_and_is_reserved(hass, mock_
     room = _FarRoom(hass, mock_config_entry, budget_watts=1300)
     room.states[AC].attributes["current_temperature"] = 25.0
     assert room.run(600) == 6.0
+    room.send_setpoint()
     room.budget.end_cycle()
     assert room.budget.status().reserved_watts == 1300
+
+
+def test_a_rise_whose_setpoint_is_never_sent_is_undone(hass, mock_config_entry):
+    """A later ordinary setpoint must not use a higher offset that was never admitted at its write."""
+    room = _FarRoom(hass, mock_config_entry, budget_watts=1300)
+    room.states[AC].attributes["current_temperature"] = 25.0
+    assert room.run(600) == 6.0
+    room.coordinator._discard_restart_intents(room.room)  # The room ended without the write
+    assert room.coordinator._head_offsets.offset(AC, "heat") == 2.5
+    room.budget.end_cycle()
+    assert room.budget.status().reserved_watts == 0
+
+
+def test_a_restart_refused_at_its_write_is_undone(hass, mock_config_entry):
+    """Another start went out between the rise and its write: the write waits, the rise is undone."""
+    room = _FarRoom(hass, mock_config_entry, budget_watts=1300)
+    room.states[AC].attributes["current_temperature"] = 25.0
+    assert room.run(600) == 6.0
+    room.budget.note_start("other_room", "climate.other")
+    assert not room.send_setpoint()
+    assert room.coordinator._head_offsets.offset(AC, "heat") == 2.5
 
 
 def test_a_far_stall_waits_for_a_recent_room_report(hass, mock_config_entry):
@@ -248,5 +277,6 @@ def test_a_far_step_must_fit_the_power_budget_and_is_reserved(hass, mock_config_
     assert blocked.budget.denial(blocked.room["area_id"]) == "insufficient_power"
     room = _FarRoom(hass, mock_config_entry, budget_watts=1300)
     assert room.run(600) == 4.5
+    room.send_setpoint()
     room.budget.end_cycle()
     assert room.budget.status().reserved_watts == 1300

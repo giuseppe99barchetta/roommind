@@ -1145,6 +1145,7 @@ SETTINGS_SAVE_SCHEMA = {
             ),
             vol.Optional("modulate_minutes", default=0): vol.All(vol.Coerce(int), vol.Range(min=0, max=120)),
             vol.Optional("max_power_watts", default=0): vol.All(_FLOAT, vol.Range(min=0, max=20000)),
+            vol.Optional("max_active_members", default=0): vol.All(vol.Coerce(int), vol.Range(min=0, max=10)),
             vol.Optional("master_entity", default=""): str,
             vol.Optional("conflict_resolution", default=DEFAULT_CONFLICT_RESOLUTION): vol.In(CONFLICT_RESOLUTIONS),
             vol.Optional("action_script", default=""): str,

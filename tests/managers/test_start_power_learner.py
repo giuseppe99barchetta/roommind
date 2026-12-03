@@ -59,3 +59,52 @@ def test_only_the_last_starts_are_kept_and_bad_state_is_ignored():
     restored = StartPowerLearner()
     restored.load_state({"sala": [1500.0, "x", -3, 1700.0], "bad": "x"})
     assert restored.get_state() == {"sala": [1500.0, 1700.0]}
+
+
+def test_a_join_onto_a_settled_run_is_learned_apart():
+    learner = StartPowerLearner()
+    peers = frozenset({"climate.sala"})
+    for i, peak in enumerate((2700.0, 2800.0, 2750.0)):
+        t = i * 1000.0
+        learner.started("studio", 2100.0, t, alone=False, join_peers=peers)
+        learner.peers_running({"climate.sala"})
+        learner.reading(peak, t + 60)
+        learner.reading(peak, t + WINDOW_S + 10)
+    assert learner.get_state() == {"studio:join": [600.0, 700.0, 650.0]}
+    assert learner.estimate("studio:join") == 700.0
+    assert learner.estimate("studio") is None
+
+
+def test_a_join_whose_peer_stops_is_not_learned():
+    """A 900 W rise masked by a 700 W stop would teach a 200 W join."""
+    learner = StartPowerLearner()
+    learner.started("studio", 2100.0, 0.0, alone=False, join_peers=frozenset({"climate.sala"}))
+    learner.peers_running(set())  # Sala stopped before the meter showed the start
+    learner.reading(2300.0, 60.0)
+    learner.reading(2300.0, WINDOW_S + 10)
+    assert learner.get_state() == {}
+
+
+def test_two_starts_minutes_apart_spoil_both():
+    learner = StartPowerLearner()
+    learner.started("sala", 400.0, 0.0, alone=True)
+    learner.started("studio", 2400.0, 120.0, alone=True)
+    learner.reading(4400.0, 200.0)
+    learner.reading(4400.0, 2 * WINDOW_S)
+    assert learner.get_state() == {}
+
+
+def test_a_remote_start_spoils_open_windows():
+    learner = StartPowerLearner()
+    learner.started("sala", 400.0, 0.0, alone=True)
+    learner.spoil_open(60.0)
+    learner.reading(4400.0, 100.0)
+    learner.reading(4400.0, WINDOW_S + 10)
+    assert learner.get_state() == {}
+
+
+def test_old_data_round_trips_with_join_keys():
+    learner = StartPowerLearner()
+    data = {"camera_da_letto": [248.0, 1283.0], "studio": [782.0], "studio:join": [650.0]}
+    learner.load_state(data)
+    assert learner.get_state() == data

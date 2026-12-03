@@ -651,14 +651,18 @@ export class RsRoomHero extends LitElement {
               ? "hero.compressor_start_margin"
               : live.compressor_protection_reason === "modulating"
                 ? "hero.compressor_modulating"
-                : "hero.compressor_protection_min_off",
+                : live.compressor_protection_reason === "max_active"
+                  ? "hero.compressor_max_active"
+                  : "hero.compressor_protection_min_off",
           l,
         ),
         variant: "default",
         info: localize(
           live.compressor_protection_reason === "modulating"
             ? "insights.decision.compressor_modulating"
-            : "hero.compressor_protection_info",
+            : live.compressor_protection_reason === "max_active"
+              ? "insights.decision.compressor_max_active"
+              : "hero.compressor_protection_info",
           l,
         ),
       });

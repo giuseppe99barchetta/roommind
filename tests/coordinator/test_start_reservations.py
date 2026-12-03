@@ -79,20 +79,31 @@ async def test_the_second_room_waits_while_the_meter_lags(hass, mock_config_entr
         assert not home.started(({AC, OTHER} - set(started)).pop())
         assert data["reserved_power"] == 2000
     waiting = AREA if started == [OTHER] else STUDIO
-    assert data["rooms"][waiting]["power_budget_reason"] == "insufficient_power"
+    # The meter has not shown the first start yet: one start at a time
+    assert data["rooms"][waiting]["power_budget_reason"] == "start_in_progress"
     assert data["rooms"][waiting]["power_budget_waiting_since"] <= time.time()
+    home.meter(600)  # A new value, still without the first AC: then it is the power
+    data = await home.cycle()
+    assert data["rooms"][waiting]["power_budget_reason"] == "insufficient_power"
     home.coordinator.data = data
     sensor = RoomMindComfortScoreSensor(home.coordinator, waiting)
     assert sensor.extra_state_attributes["power_budget_reason"] == "insufficient_power"
 
 
 @pytest.mark.asyncio
-async def test_rooms_that_fit_still_start_in_the_same_cycle(hass, mock_config_entry):
+async def test_rooms_that_fit_start_one_meter_reading_apart(hass, mock_config_entry):
+    """Three heads started in one cycle once tripped the supply, though each one fitted."""
     home = TwoRooms(hass, mock_config_entry, watts=1000)
     data = await home.cycle()
-    assert home.started(AC) and home.started(OTHER)
-    assert data["rooms"][AREA]["power_budget_reason"] is None
-    assert data["rooms"][AREA]["power_budget_waiting_since"] is None
+    first, second = (AC, OTHER) if home.started(AC) else (OTHER, AC)
+    assert home.started(first) and not home.started(second)
+    waiting = STUDIO if second == OTHER else AREA
+    assert data["rooms"][waiting]["power_budget_reason"] == "start_in_progress"
+    home.meter(600)  # A newer meter value: the second start may go (the first stays reserved)
+    data = await home.cycle()
+    assert home.started(second)
+    assert data["rooms"][waiting]["power_budget_reason"] is None
+    assert data["rooms"][waiting]["power_budget_waiting_since"] is None
 
 
 @pytest.mark.asyncio
@@ -144,7 +155,8 @@ async def test_a_sent_start_counts_even_if_the_room_then_fails(hass, mock_config
 @pytest.mark.asyncio
 async def test_unstarted_grants_end_with_the_cycle(hass, mock_config_entry):
     home = TwoRooms(hass, mock_config_entry)
-    with patch("custom_components.roommind.coordinator.activated_since", return_value=False):
+    # Granted, but no start command went out: the grant is not carried into the next cycle
+    with patch.object(home.coordinator, "_gate_start", return_value=False):
         await home.cycle()
     assert home.coordinator._power_budget_manager.status().reserved_watts == 0
 
@@ -158,11 +170,16 @@ async def test_a_manual_start_keeps_and_adds_reservations(hass, mock_config_entr
     budget.begin_cycle(hass, home.store.get_settings(), {})
     for start in list(budget._starts):
         del budget._starts[start]
+    budget._last_start = None
     assert budget.request_heat_pump(AREA, 2000, False)  # A cycle is under way
-    with pytest.raises(ValueError, match="insufficient_power"):
+    with pytest.raises(ValueError, match="start_in_progress"):
         home.entity(STUDIO)._manual_activation_guard("heat")
     budget.end_cycle()
+    # Only a check: the grant holds until the cycle that sends the start takes it on
     home.entity(STUDIO)._manual_activation_guard("heat")
+    assert budget.status().reserved_watts == 2000
+    assert not budget.request_heat_pump(AREA, 2000, False)
+    budget.start(STUDIO)  # The start command went out
     budget.begin_cycle(hass, home.store.get_settings(), {})  # The AC does not report on yet
     assert budget.status().reserved_watts == 2000
 

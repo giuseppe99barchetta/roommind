@@ -499,3 +499,10 @@ test("the outdoor unit's power is set per group and off for older groups", () =>
     .flatMap((e) => e.value);
   assert.ok(groups.some((group) => group.max_power_watts === 7));
 });
+
+test("the most heads running together is set per group", () => {
+  const groups = touchEveryPanel()
+    .filter((e) => e.key === "compressorGroups")
+    .flatMap((e) => e.value);
+  assert.ok(groups.some((group) => group.max_active_members === 7));
+});

@@ -7,7 +7,7 @@ hold also stops a control cycle that was already under way when it was set.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from time import monotonic
 from typing import Any
 
@@ -17,6 +17,8 @@ _LOGGER = logging.getLogger(__name__)
 
 _held: set[str] = set()
 _activated: dict[str, float] = {}
+# Asked right before a command that can start a device: (service, data) -> send it?
+START_GATE = "start_gate"
 
 
 def set_held_devices(entity_ids: Iterable[str]) -> None:
@@ -41,6 +43,13 @@ async def async_climate_call(hass: HomeAssistant, service: str, data: dict[str, 
     turns_off = service == "set_hvac_mode" and data.get("hvac_mode") == "off"
     if isinstance(entity_id, str) and is_held(entity_id) and not turns_off:
         _LOGGER.debug("climate.%s not sent to '%s': the device is on hold", service, entity_id)
+        return False
+    domain_data = hass.data.get("roommind") if isinstance(getattr(hass, "data", None), dict) else None
+    gate: Callable[[str, dict[str, Any]], bool] | None = (
+        domain_data.get(START_GATE) if isinstance(domain_data, dict) else None
+    )
+    if isinstance(entity_id, str) and gate is not None and not gate(service, data):
+        _LOGGER.debug("climate.%s not sent to '%s': its start is not admitted now", service, entity_id)
         return False
     if isinstance(entity_id, str) and data.get("hvac_mode") not in (None, "off", "fan_only"):
         # Before the call: it can be slow, or fail after the device got the command

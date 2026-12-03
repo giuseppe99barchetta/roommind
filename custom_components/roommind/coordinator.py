@@ -10,7 +10,7 @@ from collections import deque
 from collections.abc import AsyncIterator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any
 
@@ -28,6 +28,7 @@ from .const import (
     AC_COOLING_BOOST_TARGET,
     AC_HEATING_BOOST_TARGET,
     BANGBANG_HEAT_HYSTERESIS,
+    CLAIM_SETTLE_SECONDS,
     CLIMATE_MODE_COOL_ONLY,
     CLIMATE_MODE_HEAT_ONLY,
     COMPRESSOR_STATE_SETTLE_SECONDS,
@@ -59,6 +60,8 @@ from .const import (
     HOLD_STOP_MAX_ATTEMPTS,
     HOLD_STOP_RETRY_SECONDS,
     HOLD_STOP_TIMEOUT_SECONDS,
+    JOIN_FALLBACK_FRACTION,
+    JOIN_MIN_W,
     MANUAL_START_SECONDS,
     MAX_PREDICTION_DELTA,
     MAX_SENSOR_STALENESS,
@@ -81,6 +84,7 @@ from .const import (
     OVERLOAD_HOLD_SECONDS,
     SCHEDULE_STATE_ON,
     SENSOR_STALE_REPAIR_DELAY,
+    SETTLED_RUN_SECONDS,
     START_POWER_MARGIN,
     STATISTICS_SAVE_SECONDS,
     TARGET_REASON_AWAY,
@@ -118,7 +122,7 @@ from .control.residual_heat import residual_tau
 from .control.solar import compute_q_solar_norm
 from .control.thermal_model import RoomModelManager
 from .managers.air_quality_manager import AirQualityTracker, VentilationController
-from .managers.boiler_manager import BoilerManager, bypass_entities
+from .managers.boiler_manager import DEFAULT_BOILER_MIN_RUN_MINUTES, BoilerManager, bypass_entities
 from .managers.cold_room_manager import COLD, ColdRoomManager
 from .managers.compressor_group_manager import (
     CompressorGroupConfig,
@@ -155,7 +159,7 @@ from .managers.weather_manager import WeatherManager
 from .managers.window_impact_manager import WindowImpactManager
 from .managers.window_manager import WindowManager
 from .utils.area_utils import REST_SHUTDOWN_EXPIRED, REST_SWITCHED_OFF, has_area, rooms_with_area
-from .utils.climate_commands import activated_since, async_climate_call, is_held
+from .utils.climate_commands import START_GATE, activated_since, async_climate_call, is_held
 from .utils.comfort_insights import active_profile, calculate_comfort_score
 from .utils.device_utils import (
     DEVICE_TYPE_TRV,
@@ -491,6 +495,17 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         # Learns each AC's own-sensor offset from the room sensor (#461); applied only with the setting
         self._head_offsets = HeadOffsetTracker()
         self._start_power = StartPowerLearner()
+        # Per AC: whether it showed a running compressor last cycle, and since when it shows running evidence
+        self._ac_was_active: dict[str, bool] = {}
+        self._ac_running_since: dict[str, float] = {}
+        self._head_area: dict[str, str] = {}
+        # Starts let through at their command (monotonic): a mode and its setpoint pass as one start
+        self._start_dispatched: dict[str, float] = {}
+        # Head-offset rises that may restart a compressor: entity -> (area, state before the rise)
+        self._restart_intents: dict[str, tuple[str, tuple]] = {}
+        # Rooms whose radiators heat while their AC waited for power, until the AC really runs:
+        # area -> entered (monotonic), the choice then, when the wait began (wall clock)
+        self._power_wait_fallback: dict[str, dict[str, Any]] = {}
         self._heat_source_choices: dict[str, str] = {}  # area -> the choice this cycle used
         # External holds (load shedding); the stop progress per device is memory only
         self._device_holds = DeviceHoldManager()
@@ -719,6 +734,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         )
         # Before any room may start an AC: the meter says too much is running already
         meter_load = self._power_budget_manager.house_load
+        if isinstance(self.hass.data.get(DOMAIN), dict):
+            self.hass.data[DOMAIN][START_GATE] = self._gate_start
+        # First: a peer seen stopped spoils its join window before this reading may close it
+        self._observe_ac_heads(rooms)
         if self._power_budget_manager.reading_is_new:
             self._start_power.reading(meter_load, time.monotonic())
         try:
@@ -817,9 +836,16 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     continue
                 refusal = self._power_budget_manager.denial(area_id)
                 room_state["power_budget_reason"] = refusal
-                room_state["power_budget_waiting_since"] = (
-                    self.rooms.get(area_id, {}).get("power_budget_waiting_since") or time.time() if refusal else None
-                )
+                fallback = self._power_wait_fallback.get(area_id)
+                if fallback is not None and fallback["wait_since"] is not None:
+                    # The same wait goes on while the radiators cover it, refused or not
+                    room_state["power_budget_waiting_since"] = fallback["wait_since"]
+                else:
+                    room_state["power_budget_waiting_since"] = (
+                        self.rooms.get(area_id, {}).get("power_budget_waiting_since") or time.time()
+                        if refusal
+                        else None
+                    )
                 room_state["coordination_priority"] = priorities[area_id]
                 room_state["coordination_rank"] = rank
                 room_states[area_id] = room_state
@@ -831,14 +857,22 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 activated = {eid for eid in get_ac_eids(room.get("devices", [])) if activated_since(eid, room_began)}
                 if activated:
                     self._power_budget_manager.start(area_id)
+                self._compressor_manager.drop_planned(area_id)
                 if started := activated - was_on:
                     others = {e for r in rooms.values() for e in get_ac_eids(r.get("devices", []))} - started
+                    running = {e for e in others if is_compressor_active(self.hass.states.get(e))}
+                    heating = processed is not None and processed.get("mode") == MODE_HEATING
+                    one = len(started) == 1 and len(get_ac_eids(room.get("devices", []))) == 1
+                    settled = self._settled_peers(next(iter(started))) if one and heating and running else set()
                     self._start_power.started(
                         area_id,
                         meter_load,
                         time.monotonic(),
-                        alone=not any(is_compressor_active(self.hass.states.get(e)) for e in others),
+                        alone=one and not running and heating,
+                        # Only settled compressors of its own group run: what joining costs
+                        join_peers=frozenset(running) if settled and running <= settled else None,
                     )
+                self._discard_restart_intents(room)
                 self._update_manual_priority(area_id, room, processed)
 
         self._humidity_sensor_snapshot = {}
@@ -1645,6 +1679,72 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         except Exception:
             _LOGGER.warning("Sending the overload notice failed", exc_info=True)
 
+    def _apply_power_wait_fallback(
+        self,
+        area_id: str,
+        settings: dict,
+        mode: str,
+        choice: str,
+        plan: Any,
+        power_fraction: float,
+        held_acs: set[str],
+    ) -> bool:
+        """Keep a room's power-wait radiators until its AC really runs. True while the AC still waits.
+
+        Ending it when power came back once let the radiators close while the AC could not start
+        (group minimum off), and the boiler stopped after 2 minutes. The AC gets its turn after the
+        source switch time, through the normal admission; the radiators close only once it runs and
+        no boiler run is starting or younger than its minimum run.
+        """
+        state = self._power_wait_fallback.get(area_id)
+        if state is None:
+            return False
+        radiators = [c for c in plan.commands if c.device_type == "thermostat"] if plan is not None else []
+        if mode != MODE_HEATING or not radiators or choice != state["choice"] or choice == "ac":
+            # No heat needed, or a person's new choice: it decides from now on
+            del self._power_wait_fallback[area_id]
+            return False
+        acs = [c for c in plan.commands if c.device_type == "ac" and c.entity_id not in held_acs]
+        wanted = [c for c in acs if c.active]  # The normal routing chose the AC
+        # Only a chosen head heating hands back: a remote DRY or COOL start is not this room's heat
+        ac_on = any(
+            (shown := self.hass.states.get(c.entity_id)) is not None
+            and shown.state in ("heat", "heat_cool", "auto")
+            and is_compressor_active(shown)
+            for c in wanted
+        )
+        min_run = float(settings.get("boiler_min_run_minutes", DEFAULT_BOILER_MIN_RUN_MINUTES)) * 60
+        boiler_needs_them = bool(settings.get("boiler_entity")) and self._boiler_manager.radiators_must_stay(
+            area_id, min_run
+        )
+        if ac_on and not boiler_needs_them:
+            # Handed back: the normal plan applies, radiators included if it still wants both
+            del self._power_wait_fallback[area_id]
+            if plan.active_sources == "secondary":
+                self._last_heat_source[area_id] = ("secondary", time.monotonic())
+            return False
+        min_switch = 60 * float(settings.get("heat_source_min_switch_minutes", DEFAULT_HEAT_SOURCE_MIN_SWITCH_MINUTES))
+        try_ac = ac_on or (
+            bool(wanted)
+            and time.monotonic() - state["since"] >= min_switch
+            and all(
+                self._compressor_manager.check_can_activate(c.entity_id)
+                and self._compressor_manager.get_enforced_action(c.entity_id) != "cool"
+                for c in wanted
+            )
+        )
+        for command in radiators:
+            command.active, command.power_fraction, command.reason = True, power_fraction, "power_wait"
+        for command in acs:
+            command.active = try_ac and command in wanted
+            command.power_fraction = power_fraction if command.active else 0.0
+            command.reason = "power_wait"
+        # Both while the AC takes over: the outdoor unit gets heat demand, the boiler keeps it too
+        plan.active_sources = "both" if try_ac else "primary"
+        plan.reason = "power_wait"
+        self._heat_source_states[area_id] = plan.active_sources
+        return not try_ac
+
     def _waited_for_power(self, area_id: str, settings: dict) -> bool:
         """Whether the room's AC has waited for power at least as long as set (0 = never)."""
         minutes = float(settings.get("power_wait_radiator_minutes", 0) or 0)
@@ -1675,6 +1775,207 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         measured = self._start_power.estimate(area_id) if mode == "heating" else None
         # What the house meter showed at its starts is never cut: the AC's own reading can be far too low
         return max(watts, measured * START_POWER_MARGIN) if measured is not None else watts
+
+    def _ac_start_budget_w(self, area_id: str, mode: str, nominal_w: float) -> float:
+        """Power a new start of the room's AC reserves: less when it joins a steadily running outdoor unit.
+
+        A head joining a settled run added about 0.5-0.7 kW on the meter, a cold start about 2 kW.
+        Only single-head rooms; anything else, or a peer not yet settled, pays the solo price.
+        """
+        solo = self._ac_budget_w(area_id, mode, nominal_w)
+        if mode != "heating":
+            return solo
+        room = self.hass.data[DOMAIN]["store"].get_room(area_id) or {}
+        acs = get_ac_eids(room.get("devices", []))
+        if len(acs) != 1 or not self._settled_peers(acs[0]):
+            return solo
+        learned = self._start_power.estimate(f"{area_id}:join")
+        if learned is not None:
+            return learned * START_POWER_MARGIN
+        # shortcut: a fixed share of a solo start until three joins are measured
+        return max(JOIN_MIN_W, JOIN_FALLBACK_FRACTION * solo) if solo > 0 else 0.0
+
+    def _settled_peers(self, entity_id: str) -> set[str]:
+        """Other members of the entity's group that have shown a running compressor long enough."""
+        members, _ = self._compressor_manager.group_members(entity_id)
+        for eid in members:
+            if eid != entity_id and eid in self._ac_running_since and not self._shows_running(eid):
+                del self._ac_running_since[eid]  # The run broke off: settling starts again
+        now = time.monotonic()
+        return {
+            eid
+            for eid in members
+            if eid != entity_id
+            and (since := self._ac_running_since.get(eid)) is not None
+            and now - since >= SETTLED_RUN_SECONDS
+            # Checked again now: it may have stopped, or idled in heat, since this cycle observed it
+            and not self._compressor_manager.is_stopping(eid)
+        }
+
+    def _shows_running(self, entity_id: str) -> bool:
+        """Running evidence now: its action, or its room's fresh power reading of it."""
+        room = self.hass.data[DOMAIN]["store"].get_room(self._head_area.get(entity_id, "")) or {}
+        _, _, powers = self._energy_manager.read_power_breakdown(room) if room else (0.0, 0, {})
+        return self._has_running_evidence(self.hass.states.get(entity_id), powers.get(entity_id))
+
+    @staticmethod
+    def _has_running_evidence(state: Any, power_w: float | None) -> bool:
+        """A compressor mode and proof that it runs: its action, or a fresh power reading of a running unit."""
+        if state is None or state.state not in ("heat", "cool", "heat_cool", "auto", "dry"):
+            return False
+        action = state.attributes.get("hvac_action")
+        if action is not None:
+            return action in ("heating", "cooling", "drying")
+        return power_w is not None and power_w >= HEAD_OFFSET_RUNNING_W
+
+    def _observe_ac_heads(self, rooms: dict[str, dict]) -> None:
+        """Before any start: what each AC shows. Starts made outside RoomMind count as starts too."""
+        now = time.monotonic()
+        compressor = self._compressor_manager
+        self._head_area = {}
+        observed: list[tuple[str, Any, float | None]] = []
+        for area_id, room in rooms.items():
+            acs = get_ac_eids(room.get("devices", []))
+            _, _, powers = self._energy_manager.read_power_breakdown(room) if acs else (0.0, 0, {})
+            for eid in acs:
+                self._head_area[eid] = area_id
+                observed.append((eid, self.hass.states.get(eid), powers.get(eid)))
+        # Group members no processed room has (another integration's room, a removed one) count too
+        seen = {eid for eid, _, _ in observed}
+        roomless: set[str] = set()
+        for group in compressor.get_groups().values():
+            for eid in group.members:
+                if eid not in seen:
+                    seen.add(eid)
+                    roomless.add(eid)
+                    observed.append((eid, self.hass.states.get(eid), None))
+        # A head no longer observed starts over: its old run is no proof after a gap
+        for history in (self._ac_running_since, self._ac_was_active):
+            for eid in set(history) - seen:
+                del history[eid]
+        # After a restart, units already running hold their slots (not settled yet)
+        compressor.seed_running({eid for eid, state, _ in observed if is_compressor_active(state)})
+        for eid, state, power_w in observed:
+            known = state is not None and state.state not in ("unknown", "unavailable")
+            active = is_compressor_active(state)
+            if known and active and self._ac_was_active.get(eid) is False:
+                if not activated_since(eid, now - CLAIM_SETTLE_SECONDS):
+                    # A remote start: the next start still waits for the meter, no rise is learned
+                    self._power_budget_manager.note_start(self._head_area.get(eid, eid), eid)
+                    self._start_power.spoil_open(now)
+            if known and not active:
+                self._start_dispatched.pop(eid, None)  # Seen off: a later command is a new start
+            if known:
+                self._ac_was_active[eid] = active
+            if self._has_running_evidence(state, power_w):
+                self._ac_running_since.setdefault(eid, now)
+            else:
+                self._ac_running_since.pop(eid, None)
+            compressor.observe(eid, known, active, self._stopped_at(state) if known and not active else None)
+            if (
+                eid in roomless
+                and known
+                and not active
+                and not compressor.has_claim(eid)
+                and not compressor.recently_started(eid, COMPRESSOR_STATE_SETTLE_SECONDS)
+            ):
+                self._stop_member(eid)  # No room's processing will release it; a fresh start may still lag
+        self._start_power.peers_running(
+            {eid for eid, since in self._ac_running_since.items() if now - since >= SETTLED_RUN_SECONDS}
+        )
+
+    def _track_member(self, entity_id: str, active: bool) -> None:
+        if active:
+            self._compressor_manager.update_member(entity_id, True)
+        else:
+            self._stop_member(entity_id)
+
+    def _stop_member(self, entity_id: str) -> None:
+        """Left or commanded off: its group slot is freed only once a known state shows it off."""
+        # A later command for it is a new start, and it is no peer to join
+        self._start_dispatched.pop(entity_id, None)
+        self._ac_running_since.pop(entity_id, None)
+        state = self.hass.states.get(entity_id)
+        known = state is not None and state.state not in ("unknown", "unavailable")
+        confirmed = known and not is_compressor_active(state)
+        self._compressor_manager.stop_member(entity_id, confirmed, self._stopped_at(state) if confirmed else None)
+
+    @staticmethod
+    def _stopped_at(state: Any) -> float | None:
+        """When the device turned off (monotonic), from its own state time."""
+        changed = getattr(state, "last_changed", None)
+        if not isinstance(changed, datetime):
+            return None
+        return float(time.monotonic() - max(0.0, (dt_util.utcnow() - changed.astimezone(UTC)).total_seconds()))
+
+    def _gate_start(self, service: str, data: dict[str, Any]) -> bool:
+        """Asked right before every climate command: may a command that can start a compressor go out?
+
+        The last check of a start, and where it takes its group slot and its turn: the decision
+        sites only validated it. A mode and the setpoint that carries it pass as one start.
+        """
+        eid = data.get("entity_id")
+        if not isinstance(eid, str) or eid not in self._head_area:
+            return True
+        area_id = self._head_area[eid]
+        budget = self._power_budget_manager
+        restart = self._restart_intents.get(eid)
+        if restart is not None and service == "set_temperature":
+            # A head-offset rise restarts a paused compressor: admitted when the setpoint goes out
+            del self._restart_intents[eid]
+            if budget.stagger_reason(area_id, eid) is not None:
+                self._head_offsets.rollback(eid, restart[1])
+                return False
+            if not self._reserve_start(area_id, "heat", restart=True):
+                self._head_offsets.rollback(eid, restart[1])
+                return False
+            budget.note_start(area_id, eid)
+            self._start_power.spoil_open(time.monotonic())
+            return True
+        if data.get("hvac_mode") in (None, "off", "fan_only") or is_compressor_active(self.hass.states.get(eid)):
+            return True
+        now = time.monotonic()
+        if now - self._start_dispatched.get(eid, -math.inf) < CLAIM_SETTLE_SECONDS:
+            return True  # The same start: its mode went out already
+        reason = self._compressor_manager.activation_block_reason(eid) or budget.stagger_reason(area_id, eid)
+        if reason is None and not self._reserve_start(area_id, str(data["hvac_mode"])):
+            reason = budget.denial(area_id) or "insufficient_power"
+        if reason is not None:
+            _LOGGER.debug("Start of '%s' held back at its command: %s", eid, reason)
+            return False
+        self._compressor_manager.dispatch(eid, area_id)
+        budget.note_start(area_id, eid)
+        self._start_dispatched[eid] = now
+        # A start the cycle may not attribute (manual, between cycles): no open rise is learned
+        self._start_power.spoil_open(now)
+        return True
+
+    def _reserve_start(self, area_id: str, hvac_mode: str, *, restart: bool = False) -> bool:
+        """At the command: the start's watts are reserved until the meter shows it.
+
+        A grant taken earlier may be gone (a new cycle began while a manual start waited), and
+        the watts may have fallen since: then it is asked for again, against the last reading.
+        """
+        budget = self._power_budget_manager
+        # Always asked again: an earlier grant or start of the room does not cover this one
+        room = self.hass.data[DOMAIN]["store"].get_room(area_id) or {}
+        mode = {"cool": "cooling", "dry": "dry"}.get(hvac_mode, "heating")
+        # Priced now: a join granted earlier pays the solo price if its peer stopped running since
+        watts = self._ac_start_budget_w(area_id, mode, float(room.get("heat_pump_power_watts", 0) or 0))
+        granted = budget.granted(area_id)
+        if granted is not None:
+            watts = max(watts, granted)  # Never below what its decision site set
+        if not budget.request_heat_pump(area_id, watts, False, restart=restart):
+            return False
+        budget.start(area_id)
+        return True
+
+    def _discard_restart_intents(self, room: dict) -> None:
+        """A rise whose setpoint was never sent is undone, so no later write uses it unadmitted."""
+        for eid in get_ac_eids(room.get("devices", [])):
+            intent = self._restart_intents.pop(eid, None)
+            if intent is not None:
+                self._head_offsets.rollback(eid, intent[1])
 
     def _update_manual_priority(self, area_id: str, room: dict, state: dict | None) -> None:
         """After processing, keep a request in front only while the room needs it.
@@ -1903,7 +2204,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             state = self.hass.states.get(entity_id)
         if state is not None and state.state == "off":
             stop.state = "confirmed"
-            self._compressor_manager.update_member(entity_id, False)
+            self._stop_member(entity_id)
 
     async def _async_process_room(
         self,
@@ -2346,6 +2647,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             )
         ):
             previous_source = self._heat_source_states.get(area_id, "inactive")
+            if area_id in self._power_wait_fallback and previous_source == "both":
+                # The radiators only stayed for the handover: routing starts from them, not from "both"
+                previous_source = "primary"
             # A pre-heat runs towards the coming block's target, not the eco target still in force
             source_target = controller.direct_target(mode, targets.heat) if targets.heat is not None else None
             if room.get("native_heat_source", False):
@@ -2369,12 +2673,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     # Routing history is not proof of physical operation: an
                     # external off command may have stopped the AC meanwhile.
                     running = any(
-                        (state := self.hass.states.get(eid)) is not None and state.state in ("heat", "cool", "dry")
-                        for eid in get_ac_eids(room.get("devices", []))
+                        is_compressor_active(self.hass.states.get(eid)) for eid in get_ac_eids(room.get("devices", []))
                     )
                     if not self._power_budget_manager.request_heat_pump(
                         area_id,
-                        self._ac_budget_w(area_id, "heating", float(room.get("heat_pump_power_watts", 0) or 0)),
+                        self._ac_start_budget_w(area_id, "heating", float(room.get("heat_pump_power_watts", 0) or 0)),
                         running,
                     ):
                         heat_pump_denied = True
@@ -2412,10 +2715,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                         native_budget_checked = True
                         within_dwell = self._power_budget_manager.request_heat_pump(
                             area_id,
-                            self._ac_budget_w(area_id, "heating", float(room.get("heat_pump_power_watts", 0) or 0)),
+                            self._ac_start_budget_w(
+                                area_id, "heating", float(room.get("heat_pump_power_watts", 0) or 0)
+                            ),
                             any(
-                                (state := self.hass.states.get(eid)) is not None
-                                and state.state in ("heat", "cool", "dry")
+                                is_compressor_active(self.hass.states.get(eid))
                                 for eid in get_ac_eids(room.get("devices", []))
                             ),
                         )
@@ -2455,6 +2759,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     and chosen_source is None
                     and heat_source_plan.active_sources in ("primary", "secondary")
                     and heat_source_plan.active_sources != last_source
+                    and area_id not in self._power_wait_fallback  # It records its own switches
                 ):
                     # The first choice is no switch, so it does not start the minimum time
                     self._last_heat_source[area_id] = (
@@ -2480,6 +2785,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             # so re-enabling starts fresh.
             self._heat_source_states.pop(area_id, None)
 
+        # Radiators heating while the AC waited for power hold until the AC really runs
+        power_wait_hold = self._apply_power_wait_fallback(
+            area_id, settings, mode, choice, heat_source_plan, power_fraction, held_acs
+        )
+
         # Radiators are the chosen source but the boiler is not running (start
         # quorum not reached, min-off, fault).  Rather than leaving the room
         # cold, heat with the room's AC meanwhile.  active_sources is left as
@@ -2491,6 +2801,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             and settings.get("boiler_entity")
             and not self._boiler_manager.heat_available
             and choice != "radiators"  # the person asked for the boiler, not for a stand-in
+            and not power_wait_hold  # the AC still waits for power
             and not any(c.device_type == "ac" and c.active for c in heat_source_plan.commands)
         ):
             for command in heat_source_plan.commands:
@@ -2540,15 +2851,24 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             command.device_type == "ac" and command.active and command.entity_id not in waiting_acs
             for command in heat_source_plan.commands
         )
-        if ac_eids and mode in (MODE_HEATING, MODE_COOLING) and plan_uses_ac and not native_budget_checked:
+        # The group decides first: a head it holds back asks for no power and reports its group reason
+        group_lets_start = any(
+            is_compressor_active(self.hass.states.get(eid))
+            or self._compressor_manager.activation_block_reason(eid) is None
+            for eid in ac_eids
+        )
+        if (
+            ac_eids
+            and mode in (MODE_HEATING, MODE_COOLING)
+            and plan_uses_ac
+            and not native_budget_checked
+            and group_lets_start
+        ):
             nominal_w = float(room.get("heat_pump_power_watts", 0) or 0)
-            already_running = any(
-                (state := self.hass.states.get(entity_id)) is not None and state.state in ("heat", "cool", "dry")
-                for entity_id in ac_eids
-            )
+            already_running = any(is_compressor_active(self.hass.states.get(entity_id)) for entity_id in ac_eids)
             if not self._power_budget_manager.request_heat_pump(
                 area_id,
-                self._ac_budget_w(
+                self._ac_start_budget_w(
                     area_id,
                     "heating" if mode == MODE_HEATING else "cooling",
                     nominal_w,
@@ -2570,6 +2890,13 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                         heat_source_plan.active_sources = "primary"
                         heat_source_plan.reason = "power_wait"
                         self._heat_source_states[area_id] = "primary"
+                        if area_id not in self._power_wait_fallback:
+                            self._power_wait_fallback[area_id] = {
+                                "since": time.monotonic(),
+                                "choice": choice,
+                                "wait_since": self.rooms.get(area_id, {}).get("power_budget_waiting_since"),
+                            }
+                            self._last_heat_source[area_id] = ("primary", time.monotonic())
 
         # Compressor group constraints
         all_device_eids = get_all_entity_ids(room.get("devices", []))
@@ -2577,6 +2904,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         compressor_forced_off: set[str] = set()
         modulating_acs: set[str] = set()
         compressor_protection_reason: str | None = None
+        block_reasons: set[str] = set()
 
         plan_parked_eids = (
             {cmd.entity_id for cmd in heat_source_plan.commands if not cmd.active}
@@ -2591,7 +2919,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 if mode == MODE_HEATING:
                     self._compressor_manager.end_modulation(eid)
                 if mode != MODE_IDLE:
-                    if eid in margin_acs or not self._compressor_manager.check_can_activate(eid):
+                    block = None if eid in margin_acs else self._compressor_manager.activation_block_reason(eid)
+                    if block is not None:
+                        block_reasons.add(block)
+                    if eid in margin_acs or block is not None:
                         compressor_forced_off.add(eid)
                     else:
                         enforced = self._compressor_manager.get_enforced_action(eid)
@@ -2604,6 +2935,14 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     # device: for the compressor that is a stop like any other.
                     if eid in plan_parked_eids and self._compressor_manager.check_must_stay_active(eid):
                         compressor_forced_on.add(eid)
+                    elif (
+                        eid not in compressor_forced_off
+                        and eid not in plan_parked_eids
+                        and eid not in budget_blocked_acs
+                        and not is_compressor_active(self.hass.states.get(eid))
+                    ):
+                        # Its slot, before the room's next head or a later room is checked
+                        self._compressor_manager.claim(eid, area_id)
                 else:
                     if self._compressor_manager.check_must_stay_active(eid):
                         compressor_forced_on.add(eid)
@@ -2626,7 +2965,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 # Also when the room was already set to idle above
                 compressor_protection_reason = "start_margin"
             elif compressor_forced_off:
-                compressor_protection_reason = "min_off"
+                # Without a minimum off time, the group runs its most heads at once
+                compressor_protection_reason = "max_active" if block_reasons == {"max_active"} else "min_off"
             elif compressor_forced_on:
                 compressor_protection_reason = "modulating" if compressor_forced_on == modulating_acs else "min_run"
 
@@ -2963,7 +3303,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                             or "dry" not in (ac_state.attributes.get("hvac_modes") or [])
                         ):
                             continue
-                        if ac_state.state == "off" and not self._compressor_manager.check_can_activate(ac_eid):
+                        # fan_only -> dry starts the compressor too
+                        if not is_compressor_active(ac_state) and not self._compressor_manager.check_can_activate(
+                            ac_eid
+                        ):
                             continue
                         if not self._power_budget_manager.request_heat_pump(
                             area_id,
@@ -3003,15 +3346,15 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     continue
                 if is_held(eid):
                     # It may still be finishing its minimum run: count what it really does.
-                    self._compressor_manager.update_member(eid, is_compressor_active(self.hass.states.get(eid)))
+                    self._track_member(eid, is_compressor_active(self.hass.states.get(eid)))
                 elif eid in device_forced_off:
-                    self._compressor_manager.update_member(eid, False)
+                    self._stop_member(eid)
                 elif eid in compressor_forced_on:
                     # Verify device is actually running before tracking as active.
                     # If user manually turned it off, respect that.
                     # An "off" reading right after our own start is state lag (polling), not a
                     # manual switch-off: keep the min-run protection (#436).
-                    self._compressor_manager.update_member(
+                    self._track_member(
                         eid,
                         is_compressor_active(self.hass.states.get(eid))
                         or self._compressor_manager.recently_started(eid, COMPRESSOR_STATE_SETTLE_SECONDS),
@@ -3019,12 +3362,12 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 elif eid in mold_aux_activated:
                     self._compressor_manager.update_member(eid, True)
                 elif mode != MODE_IDLE:
-                    self._compressor_manager.update_member(
+                    self._track_member(
                         eid,
                         eid in controller.commanded_on or is_compressor_active(self.hass.states.get(eid)),
                     )
                 else:
-                    self._compressor_manager.update_member(eid, False)
+                    self._stop_member(eid)
 
         # --- Cover/blind automatic control ---
         has_override = is_override_active(room)
@@ -4226,13 +4569,13 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         room_age = max(0.0, time.time() - report[0]) if report is not None else None
 
         def admit_restart() -> bool:
-            """Reserve the power of a compressor that the next setpoint may restart."""
+            """Check the power of a compressor that the next setpoint may restart; taken when it is sent."""
             area_id = room["area_id"]
             nominal_w = float(room.get("heat_pump_power_watts", 0) or 0)
-            watts = self._ac_budget_w(area_id, "heating", nominal_w)
+            watts = self._ac_start_budget_w(area_id, "heating", nominal_w)
             granted = self._power_budget_manager.request_heat_pump(area_id, watts, True, restart=True)
             if granted:
-                self._power_budget_manager.start(area_id)
+                self._restart_intents[current] = (area_id, checkpoint)
             return granted
 
         for eid in get_ac_eids(room.get("devices", [])):
@@ -4250,6 +4593,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 # Defrost and unknown power are not evidence of thermostat idle.
                 eligible = eligible and (action in ("heating", "idle") or (action is None and eid in powers))
                 idle = self._head_offset_state(state, powers.get(eid), MODE_HEATING) == "idle"
+            current, checkpoint = eid, self._head_offsets.checkpoint(eid)
             self._head_offsets.update_heating_recovery(
                 eid,
                 eligible=eligible,
@@ -5348,6 +5692,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._last_valid_temps.pop(area_id, None)
         self._manual_starts.pop(area_id, None)
         self._last_heat_source.pop(area_id, None)
+        self._power_wait_fallback.pop(area_id, None)
+
         self.recent_temps.forget(area_id)
         self._adaptive_fan_trend.reset(area_id)
         self._adaptive_fan_manual_until.pop(area_id, None)

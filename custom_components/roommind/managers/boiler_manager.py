@@ -140,6 +140,17 @@ class BoilerManager:
             "valves": dict(self.valve_status),
         }
 
+    def radiators_must_stay(self, area_id: str, min_run_seconds: float) -> bool:
+        """Whether closing this room's radiators now would cut a starting or young boiler run short.
+
+        Closing the last open valve stops the boiler (hydraulic guard): that was a 2-minute run.
+        """
+        if self.state == BoilerState.PREOPENING:
+            return area_id in self.demand_rooms
+        if self.state == BoilerState.ON:
+            return self._on_since is None or monotonic() - self._on_since < min_run_seconds
+        return False
+
     @property
     def heat_available(self) -> bool:
         """True while radiators can actually receive hot water (or are about to)."""

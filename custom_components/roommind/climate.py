@@ -42,7 +42,7 @@ from .managers.room_climate import (
 )
 from .utils.area_utils import rooms_with_area
 from .utils.climate_commands import async_climate_call, is_held
-from .utils.device_utils import get_ac_eids, get_all_entity_ids, get_trv_eids, is_ac_type
+from .utils.device_utils import get_ac_eids, get_all_entity_ids, get_trv_eids, is_ac_type, is_compressor_active
 from .utils.night_mode import apply_night_targets
 from .utils.temp_utils import celsius_to_ha_temp, quantize_temperature_for_entity
 
@@ -250,10 +250,19 @@ class RoomMindOverrideClimate(CoordinatorEntity, ClimateEntity):
 
         compressor = self.coordinator._compressor_manager
         compressor.load_groups(settings.get("compressor_groups", []))
+        # Before a first cycle after a restart: units already running hold their slots
+        members = {eid for group in compressor.get_groups().values() for eid in group.members}
+        compressor.seed_running({eid for eid in members if is_compressor_active(hass.states.get(eid))})
+        # Only a check: the slot is taken when the start command goes out
         for entity_id in acs:
-            state = hass.states.get(entity_id)
-            already_running = bool(state and state.state not in ("off", "unknown", "unavailable", "fan_only"))
-            if not already_running and not compressor.check_can_activate(entity_id):
+            if is_compressor_active(hass.states.get(entity_id)):
+                continue
+            if compressor.check_can_activate(entity_id):
+                continue
+            block = compressor.activation_block_reason(entity_id)
+            if block == "max_active":
+                raise ValueError(f"The compressor group already runs its most units at once, blocking {entity_id}")
+            if block is not None:
                 raise ValueError(f"Compressor minimum-off protection blocks {entity_id}")
 
         if not settings.get("power_budget_enabled", False):
@@ -265,7 +274,7 @@ class RoomMindOverrideClimate(CoordinatorEntity, ClimateEntity):
         budget.refresh(hass, settings, **loads, one_at_a_time=self.coordinator.starts_one_at_a_time())
         if not budget.request_heat_pump(
             self._area_id,
-            self.coordinator._energy_manager.budget_power_w(
+            self.coordinator._ac_start_budget_w(
                 self._area_id,
                 {"heat": "heating", "cool": "cooling", "dry": "dry"}[mode],
                 float(room.get("heat_pump_power_watts", 0) or 0),
@@ -274,7 +283,7 @@ class RoomMindOverrideClimate(CoordinatorEntity, ClimateEntity):
         ):
             reason = budget.denial(self._area_id)
             raise ValueError(f"RoomMind power budget blocks this climate activation ({reason})")
-        budget.start(self._area_id)  # The start command follows
+        # The grant stays reserved until the cycle that sends the start takes it on
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Legacy override endpoint behaviour retained for automations."""
@@ -620,7 +629,7 @@ class RoomMindClimate(RoomMindOverrideClimate):
             await self.coordinator.async_request_refresh()
             return
 
-        self._manual_activation_guard(selected.value)
+        # Only setpoints go out: an AC that is off stays off, so no start needs admitting here
         mode = selected.value
         await store.async_update_room(
             self._area_id,
@@ -800,7 +809,7 @@ class RoomMindClimate(RoomMindOverrideClimate):
                 state = hass.states.get(entity_id)
                 if state is not None and state.state in ("dry", "fan_only"):
                     await async_turn_off_climate(hass, entity_id, area_id=self._area_id)
-                    self.coordinator._compressor_manager.update_member(entity_id, False)
+                    self.coordinator._stop_member(entity_id)
         await self.async_set_hvac_mode(mode)
 
     async def _async_apply_manual_hvac_mode(self, mode: str, heat: float, cool: float) -> None:
@@ -813,7 +822,7 @@ class RoomMindClimate(RoomMindOverrideClimate):
         if mode == "off":
             for entity_id in get_all_entity_ids(devices):
                 await async_turn_off_climate(hass, entity_id, area_id=self._area_id)
-                self.coordinator._compressor_manager.update_member(entity_id, False)
+                self.coordinator._stop_member(entity_id)
             return
 
         # TRVs only participate in heating-capable manual modes.
@@ -850,12 +859,15 @@ class RoomMindClimate(RoomMindOverrideClimate):
             resolved = resolve_hvac_mode(mode, supported)
             if resolved is None:
                 continue
-            await async_climate_call(
+            sent = await async_climate_call(
                 hass,
                 "set_hvac_mode",
                 {"entity_id": entity_id, "hvac_mode": resolved},
                 blocking=True,
             )
+            if not sent and not is_held(entity_id):
+                # Another start took the last slot or turn since the check: nothing is saved
+                raise ValueError(f"The start of {entity_id} is not admitted now; try again in a few minutes")
             if mode in ("cool", "heat", "heat_cool", "auto"):
                 data: dict[str, Any] = {"entity_id": entity_id}
                 if mode in ("heat_cool", "auto") and state and state.attributes.get("target_temp_low") is not None:
@@ -873,8 +885,12 @@ class RoomMindClimate(RoomMindOverrideClimate):
                         hass, entity_id, celsius_to_ha_temp(hass, target), fallback_step=1.0
                     )
                 await async_climate_call(hass, "set_temperature", data, blocking=True)
-            if not is_held(entity_id):  # the gate blocked the commands above
-                compressor.update_member(entity_id, mode in ("heat", "cool", "dry"))
+            if is_held(entity_id):  # The hold blocked the commands above
+                continue
+            if mode in ("heat", "cool", "dry"):
+                compressor.update_member(entity_id, True)
+            else:
+                self.coordinator._stop_member(entity_id)
 
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         if fan_mode not in self._capabilities().fan_modes:

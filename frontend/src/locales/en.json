@@ -1814,5 +1814,9 @@
   "heat_choice.house_title": "Heat source for the whole house",
   "heat_choice.default_minutes": "Default length of a choice",
   "heat_choice.default_minutes_hint": "Used by the entities and the action without a duration. 0 = until changed.",
-  "statistics.setting.heat_source_choice": "Heat source for the house"
+  "statistics.setting.heat_source_choice": "Heat source for the house",
+  "compressor.max_active": "Most heads running together",
+  "compressor.max_active_hint": "How many heads of the group may run their compressor at the same time (0 = no limit). Starts beyond the limit wait.",
+  "hero.compressor_max_active": "Outdoor unit at its limit: too many heads already running",
+  "insights.decision.compressor_max_active": "The group already runs its maximum number of heads, so this AC waits."
 }

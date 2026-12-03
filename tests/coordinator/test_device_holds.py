@@ -266,6 +266,7 @@ def _saved(**changes):
 @pytest.mark.asyncio
 async def test_restart_restores_the_hold_and_stops_the_device_first(hass, mock_config_entry):
     home = Home(hass, mock_config_entry, settings={"device_holds": [_saved()], "compressor_groups": [GROUP]})
+    home.states[OTHER].state = "off"  # A member showing heat would hold its slot and keep the group running
     with patch("custom_components.roommind.coordinator.time.time", return_value=1_800_000_100.0):
         await home.coordinator._async_update_data()
     climate = [call for call in home.calls if call[0] == "climate" and call[2].get("entity_id") == AC]
@@ -273,7 +274,6 @@ async def test_restart_restores_the_hold_and_stops_the_device_first(hass, mock_c
     assert all(data.get("hvac_mode") == "off" and service == "set_hvac_mode" for _, service, data in climate)
     assert is_held(AC)
     # The last stop is unknown after a restart, so the whole group waits.
-    home.states[OTHER].state = "off"
     assert home.coordinator._compressor_manager.check_can_activate(AC) is False
 
 

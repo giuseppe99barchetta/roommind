@@ -1814,5 +1814,9 @@
   "heat_choice.house_title": "Source de chaleur pour toute la maison",
   "heat_choice.default_minutes": "Durée par défaut d'un choix",
   "heat_choice.default_minutes_hint": "Utilisée par les entités et l'action sans durée. 0 = jusqu'à modification.",
-  "statistics.setting.heat_source_choice": "Source de chaleur de la maison"
+  "statistics.setting.heat_source_choice": "Source de chaleur de la maison",
+  "compressor.max_active": "Nombre maximal d'unités actives ensemble",
+  "compressor.max_active_hint": "Combien d'unités intérieures du groupe peuvent faire tourner leur compresseur en même temps (0 = aucune limite). Les démarrages au-delà de la limite attendent.",
+  "hero.compressor_max_active": "Unité extérieure à sa limite : trop d'unités déjà en marche",
+  "insights.decision.compressor_max_active": "Le groupe fait déjà tourner le nombre maximal d'unités, ce climatiseur attend."
 }

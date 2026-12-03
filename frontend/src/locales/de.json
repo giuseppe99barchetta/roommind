@@ -1814,5 +1814,9 @@
   "heat_choice.house_title": "Wärmequelle für das ganze Haus",
   "heat_choice.default_minutes": "Standarddauer einer Wahl",
   "heat_choice.default_minutes_hint": "Für die Entitäten und die Aktion ohne Dauer. 0 = bis zur Änderung.",
-  "statistics.setting.heat_source_choice": "Wärmequelle des Hauses"
+  "statistics.setting.heat_source_choice": "Wärmequelle des Hauses",
+  "compressor.max_active": "Höchstzahl gleichzeitig laufender Geräte",
+  "compressor.max_active_hint": "Wie viele Innengeräte der Gruppe ihren Kompressor gleichzeitig betreiben dürfen (0 = keine Begrenzung). Starts über dem Limit warten.",
+  "hero.compressor_max_active": "Außengerät am Limit: zu viele Geräte laufen bereits",
+  "insights.decision.compressor_max_active": "Die Gruppe betreibt bereits die maximale Zahl an Geräten, daher wartet diese Klimaanlage."
 }

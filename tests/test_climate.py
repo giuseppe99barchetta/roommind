@@ -108,10 +108,13 @@ def test_manual_ac_start_uses_learned_cooling_peak_without_manual_watts(mock_coo
         [{"timestamp": 1_700_000_000 + n * 60, "energy_mode": "cooling", "ac_power_w": 400} for n in range(6)],
     )
     coordinator._power_budget_manager = PowerBudgetManager()
+    # The guard asks the coordinator for a start's estimate; without peers that is the learned one
+    coordinator._ac_start_budget_w.side_effect = coordinator._energy_manager.budget_power_w
     entity = RoomMindClimate(coordinator, "living_room")
 
     with patch("custom_components.roommind.managers.power_budget_manager.read_sensor_value", return_value=2000):
         entity._manual_activation_guard("cool")  # 1100 W free, learned request 520 W
+        coordinator._power_budget_manager.end_cycle()  # Validated only: its cycle sends it
         with pytest.raises(ValueError, match="power budget"):
             entity._manual_activation_guard("heat")  # No heating samples or manual fallback
 
@@ -794,6 +797,8 @@ async def test_real_off_still_starts_compressor_minimum_off_lockout(mock_coordin
             physical.state = data["hvac_mode"]
 
     coordinator.hass.services.async_call = AsyncMock(side_effect=apply_service)
+    # The device shows off right away: the stop is confirmed
+    coordinator._stop_member = lambda eid: coordinator._compressor_manager.stop_member(eid, physical.state == "off")
     entity = RoomMindClimate(coordinator, "living_room")
 
     await entity.async_set_hvac_mode(HVACMode.OFF)

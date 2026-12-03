@@ -12,6 +12,7 @@ from time import monotonic
 
 from ..const import (
     BANGBANG_HEAT_HYSTERESIS,
+    CLAIM_SETTLE_SECONDS,
     DEFAULT_COMPRESSOR_MIN_OFF_MINUTES,
     DEFAULT_COMPRESSOR_MIN_RUN_MINUTES,
     DEFAULT_CONFLICT_RESOLUTION,
@@ -39,6 +40,17 @@ class CompressorGroupConfig:
     modulate_seconds: float = 0.0
     # Most the outdoor unit draws with all its members on (W, 0 = unknown)
     max_power_w: float = 0.0
+    # Most members whose compressor may run at once (0 = no limit)
+    max_active_members: int = 0
+
+
+@dataclass
+class Claim:
+    """A slot taken for a start that the devices do not show yet."""
+
+    owner: str
+    expires: float  # monotonic
+    dispatched: bool = False
 
 
 @dataclass
@@ -55,6 +67,16 @@ class CompressorGroupState:
     master_off_since: float | None = None
     member_started_at: dict[str, float] = field(default_factory=dict)
     modulating_since: dict[str, float] = field(default_factory=dict)
+    # Starts decided or sent, not yet seen as active members
+    claims: dict[str, Claim] = field(default_factory=dict)
+    # Told to stop, but no known state shows it off yet: still holds its slot
+    stopping: set[str] = field(default_factory=set)
+    # Running, started outside RoomMind: holds a slot and can be joined, no minimum run
+    external: set[str] = field(default_factory=set)
+    # The members running at a restart were added once
+    seeded: bool = False
+    # The latest stop of this run: min-off counts from it, whatever order the stops are seen in
+    last_stop: float | None = None
 
 
 class CompressorGroupManager:
@@ -84,6 +106,7 @@ class CompressorGroupManager:
                 start_margin=float(g.get("start_margin", BANGBANG_HEAT_HYSTERESIS)),
                 modulate_seconds=float(g.get("modulate_minutes", 0)) * 60,
                 max_power_w=float(g.get("max_power_watts", 0) or 0),
+                max_active_members=int(g.get("max_active_members", 0) or 0),
             )
             for eid in g.get("members", []):
                 new_entity_map[eid] = gid
@@ -92,6 +115,10 @@ class CompressorGroupManager:
             else:
                 state = self._states[gid]
                 state.active_members &= set(g.get("members", []))
+                state.stopping &= set(g.get("members", []))
+                state.external &= set(g.get("members", []))
+                for stale in set(state.claims) - set(g.get("members", [])):
+                    del state.claims[stale]
                 for times in (state.member_started_at, state.modulating_since):
                     for stale in set(times) - state.active_members:
                         del times[stale]
@@ -105,20 +132,164 @@ class CompressorGroupManager:
     def check_can_activate(self, entity_id: str) -> bool:
         """Can this entity be turned on?
 
-        Returns False if the entity's compressor group is in min-off phase
-        (compressor recently turned off and hasn't waited long enough).
-        Returns True if entity is not in any group.
+        False while the group's compressor waits out its minimum off time, or when the
+        group already runs its most members at once. True for an entity in no group.
         """
+        return self.activation_block_reason(entity_id) is None
+
+    def activation_block_reason(self, entity_id: str) -> str | None:
+        """Why the entity may not start now: "min_off", "max_active", or None."""
         group_id = self._entity_to_group.get(entity_id)
         if group_id is None:
-            return True
+            return None
         state = self._states[group_id]
-        if state.active_members:
-            return True  # Compressor already running, can join
+        group = self._groups[group_id]
+        self._expire_claims(state)
+        occupied = self._occupied(state)
+        if entity_id in occupied - state.stopping:
+            return None  # Already counted: never refused
+        if group.max_active_members > 0 and len(occupied | {entity_id}) > group.max_active_members:
+            return "max_active"
+        if state.active_members or state.claims or state.external:
+            return None  # Compressor already running or starting, can join
+        if state.stopping:
+            return "min_off"  # It may have stopped already: its off time has not begun
         if state.compressor_off_since is None:
-            return True  # No known off time (e.g. after restart)
+            return None  # No known off time (e.g. after restart)
         elapsed = monotonic() - state.compressor_off_since
-        return elapsed >= self._groups[group_id].min_off_seconds
+        return None if elapsed >= group.min_off_seconds else "min_off"
+
+    @staticmethod
+    def _occupied(state: CompressorGroupState) -> set[str]:
+        return state.active_members | state.stopping | state.external | set(state.claims)
+
+    @staticmethod
+    def _expire_claims(state: CompressorGroupState) -> None:
+        now = monotonic()
+        for eid, claim in list(state.claims.items()):
+            if now >= claim.expires:
+                del state.claims[eid]
+
+    def claim(self, entity_id: str, owner: str) -> None:
+        """Take a slot for a start the caller has decided on, before its command is sent."""
+        state = self._state_of(entity_id)
+        if state is None or entity_id in state.active_members:
+            return
+        claim = state.claims.get(entity_id)
+        if claim is None:
+            state.claims[entity_id] = Claim(owner, monotonic() + CLAIM_SETTLE_SECONDS)
+        elif not claim.dispatched:
+            claim.owner = owner
+
+    def dispatch(self, entity_id: str, owner: str) -> None:
+        """The start command is about to be sent: the slot stays until the device shows it, or expires."""
+        state = self._state_of(entity_id)
+        if state is None:
+            return
+        claim = state.claims.get(entity_id)
+        if claim is None or not claim.dispatched:
+            state.claims[entity_id] = Claim(owner, monotonic() + CLAIM_SETTLE_SECONDS, dispatched=True)
+
+    def drop_planned(self, owner: str) -> None:
+        """Give back the slots *owner* took for starts it never sent."""
+        for state in self._states.values():
+            for eid, claim in list(state.claims.items()):
+                if claim.owner == owner and not claim.dispatched:
+                    del state.claims[eid]
+
+    def is_stopping(self, entity_id: str) -> bool:
+        state = self._state_of(entity_id)
+        return state is not None and entity_id in state.stopping
+
+    def has_claim(self, entity_id: str) -> bool:
+        state = self._state_of(entity_id)
+        if state is None:
+            return False
+        self._expire_claims(state)
+        return entity_id in state.claims
+
+    def _state_of(self, entity_id: str) -> CompressorGroupState | None:
+        group_id = self._entity_to_group.get(entity_id)
+        return None if group_id is None else self._states[group_id]
+
+    def seed_running(self, running: set[str]) -> None:
+        """After a restart: members the devices show running count as active, not yet settled."""
+        now = monotonic()
+        for group_id, state in self._states.items():
+            if state.seeded:
+                continue
+            state.seeded = True
+            for eid in set(self._groups[group_id].members) & running:
+                if eid in state.active_members:
+                    continue
+                state.active_members.add(eid)
+                state.member_started_at[eid] = now
+                if state.compressor_on_since is None:
+                    state.compressor_on_since = now
+                state.compressor_off_since = None
+
+    def observe(self, entity_id: str, known: bool, active: bool, stopped_at: float | None = None) -> None:
+        """What the device shows. A head started outside RoomMind takes a slot; a stop is confirmed.
+
+        *known*: the state is neither missing nor unknown nor unavailable. *stopped_at*: when it
+        turned off (monotonic), if the device says so.
+        """
+        state = self._state_of(entity_id)
+        if state is None or not known:
+            return  # Unknown: the last known occupancy holds
+        if active:
+            # A stop still under way stays one (late reports); only RoomMind's own start counts it active
+            tracked = state.active_members | state.stopping | set(state.claims)
+            if entity_id not in tracked:
+                state.external.add(entity_id)
+                state.compressor_off_since = None
+            else:
+                # A stop under way comes first: it stays stopping until a known state shows it off
+                if entity_id in state.claims and entity_id not in state.active_members | state.stopping:
+                    self.update_member(entity_id, True)  # Its start is seen: it runs, its claim may expire
+                if entity_id in state.active_members:
+                    state.claims.pop(entity_id, None)
+            return
+        if entity_id in state.stopping or entity_id in state.external:
+            state.external.discard(entity_id)
+            self._confirm_stop(state, entity_id, stopped_at)
+
+    def stop_member(self, entity_id: str, confirmed: bool, stopped_at: float | None = None) -> None:
+        """Commanded or left off. Until a known state shows it off, it keeps its slot."""
+        state = self._state_of(entity_id)
+        if state is None:
+            return
+        if not confirmed and (entity_id in state.external or entity_id in state.stopping):
+            return  # Still showing on: it keeps its slot until a known state shows it off
+        if confirmed or entity_id not in state.active_members:
+            if entity_id in state.stopping or entity_id in state.external:
+                state.external.discard(entity_id)
+                self._confirm_stop(state, entity_id, stopped_at)
+            else:
+                self.update_member(entity_id, False, stopped_at)
+            return
+        # Leaves the running set (no min-run, nothing to join), but holds its slot
+        state.active_members.discard(entity_id)
+        state.member_started_at.pop(entity_id, None)
+        state.modulating_since.pop(entity_id, None)
+        state.stopping.add(entity_id)
+        if not state.active_members:
+            state.compressor_on_since = None
+
+    def _confirm_stop(self, state: CompressorGroupState, entity_id: str, stopped_at: float | None) -> None:
+        state.stopping.discard(entity_id)
+        state.claims.pop(entity_id, None)
+        self._note_stop(state, stopped_at)
+        if not state.active_members and not state.stopping and not state.external:
+            # The off time starts when the last one really stopped, not at the command
+            state.compressor_off_since, state.last_stop = state.last_stop, None
+            state.compressor_on_since = None
+
+    @staticmethod
+    def _note_stop(state: CompressorGroupState, stopped_at: float | None) -> None:
+        now = monotonic()
+        stop = min(now, stopped_at) if stopped_at is not None else now
+        state.last_stop = stop if state.last_stop is None else max(state.last_stop, stop)
 
     def start_margin(self, entity_id: str) -> float | None:
         """Gap needed to start the entity's group, None when the normal start difference applies."""
@@ -187,7 +358,7 @@ class CompressorGroupManager:
         if group_id is not None:
             self._states[group_id].modulating_since.pop(entity_id, None)
 
-    def update_member(self, entity_id: str, is_active: bool) -> None:
+    def update_member(self, entity_id: str, is_active: bool, stopped_at: float | None = None) -> None:
         """Update tracking after commands are sent."""
         group_id = self._entity_to_group.get(entity_id)
         if group_id is None:
@@ -198,18 +369,27 @@ class CompressorGroupManager:
             if entity_id not in state.active_members:
                 state.member_started_at[entity_id] = monotonic()
             state.active_members.add(entity_id)
+            state.stopping.discard(entity_id)
+            state.external.discard(entity_id)
+            claim = state.claims.get(entity_id)
+            if claim is not None and not claim.dispatched:
+                del state.claims[entity_id]  # A sent start keeps its claim until the device shows it
         else:
+            if entity_id in state.active_members:
+                self._note_stop(state, stopped_at)
             state.active_members.discard(entity_id)
             state.member_started_at.pop(entity_id, None)
             state.modulating_since.pop(entity_id, None)
+            state.claims.pop(entity_id, None)  # Stopped: a new start is checked again, min-off included
         is_running = len(state.active_members) > 0
         # Track transitions
         if not was_running and is_running:
             state.compressor_on_since = monotonic()
-            state.compressor_off_since = None
+            state.compressor_off_since = state.last_stop = None
         elif was_running and not is_running:
-            state.compressor_off_since = monotonic()
             state.compressor_on_since = None
+            if not state.stopping and not state.external:
+                state.compressor_off_since, state.last_stop = state.last_stop, None
 
     def assume_just_stopped(self, entity_id: str) -> None:
         """Start the minimum off time when the real stop is unknown (after a restart)."""

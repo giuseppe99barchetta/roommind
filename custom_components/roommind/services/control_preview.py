@@ -8,7 +8,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 
 from ..managers.power_budget_manager import read_loads
-from ..utils.device_utils import get_ac_eids
+from ..utils.device_utils import get_ac_eids, is_compressor_active
 from ..utils.room_insights import build_decision_reasons
 
 
@@ -26,8 +26,9 @@ def build_control_preview(
     loads = read_loads(hass, energy, rooms)
     running_rooms = set(loads["running_loads"])
 
-    # A copy, so open starts count but the live reservations never change.
+    # Copies, so open starts and group slots count but the live ones never change.
     budget = deepcopy(coordinator._power_budget_manager)
+    compressor = deepcopy(coordinator._compressor_manager)
     budget.begin_cycle(hass, settings, **loads, one_at_a_time=coordinator.starts_one_at_a_time())
     simulated_rooms = {}
     preview_order = sorted(
@@ -39,23 +40,38 @@ def build_control_preview(
         acs = get_ac_eids(room.get("devices", []))
         if not acs:
             continue
-        watts, source, samples = energy.budget_power_estimate(
-            area_id, mode, float(room.get("heat_pump_power_watts", 0) or 0)
-        )
+        nominal_w = float(room.get("heat_pump_power_watts", 0) or 0)
+        _, source, samples = energy.budget_power_estimate(area_id, mode, nominal_w)
+        # What a start of this room really reserves now: solo, or joining a settled run
+        watts = coordinator._ac_start_budget_w(area_id, mode, nominal_w)
         live = coordinator.rooms.get(area_id, {})
         physical_running = area_id in running_rooms
-        compressor_ok = physical_running or all(coordinator._compressor_manager.check_can_activate(eid) for eid in acs)
+        # Head by head, as they are sent: each one that fits takes its slot before the next is checked
+        owner = f"preview:{area_id}"
+        blocks: set[str] = set()
+        fitting = 0
+        for eid in acs:
+            if is_compressor_active(hass.states.get(eid)):
+                continue
+            block = None if compressor.check_can_activate(eid) else compressor.activation_block_reason(eid)
+            if block is None:
+                compressor.claim(eid, owner)
+                fitting += 1
+            else:
+                blocks.add(block)
         enabled = bool(settings.get("climate_control_active", True)) and room.get("climate_control_enabled", True)
         if room.get("is_outdoor") or not enabled:
             reason = "control_disabled"
         elif live.get("window_open") or live.get("force_off"):
             reason = "room_safety"
-        elif not compressor_ok:
-            reason = "compressor_protection"
+        elif not physical_running and not fitting:
+            reason = "max_active" if blocks == {"max_active"} else "compressor_protection"
         elif not budget.request_heat_pump(area_id, watts, physical_running):
-            reason = "power_budget"
+            reason = "start_in_progress" if budget.denial(area_id) == "start_in_progress" else "power_budget"
         else:
-            reason = "eligible"
+            reason = "eligible"  # Its heads keep their slots: the next room sees them taken
+        if reason != "eligible":
+            compressor.drop_planned(owner)
         simulated_rooms[area_id] = {
             "watts": watts,
             "source": source,

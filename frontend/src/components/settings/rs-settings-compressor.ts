@@ -209,6 +209,16 @@ export class RsSettingsCompressor extends LitElement {
               @value-changed=${(e: CustomEvent<{ value: number }>) =>
                 this._updateGroup(idx, "max_power_watts", e.detail.value)}
             ></rs-number-field>
+            <rs-number-field
+              .label=${localize("compressor.max_active", l)}
+              .hint=${localize("compressor.max_active_hint", l)}
+              .min=${0}
+              .max=${10}
+              .step=${1}
+              .value=${group.max_active_members ?? 0}
+              @value-changed=${(e: CustomEvent<{ value: number }>) =>
+                this._updateGroup(idx, "max_active_members", e.detail.value)}
+            ></rs-number-field>
           </div>
         </ha-expansion-panel>
 
@@ -370,6 +380,7 @@ export class RsSettingsCompressor extends LitElement {
         start_margin: 0.2,
         modulate_minutes: 0,
         max_power_watts: 0,
+        max_active_members: 0,
         master_entity: "",
         conflict_resolution: "heating_priority" as ConflictResolution,
         action_script: "",

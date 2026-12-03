@@ -124,7 +124,7 @@ export interface RoomLiveData {
   heat_source_choice?: HeatSourceMode;
   learning_paused_reason: "outdoor_unavailable" | null;
   compressor_protection_active: boolean;
-  compressor_protection_reason: "min_off" | "min_run" | "start_margin" | "modulating" | null;
+  compressor_protection_reason: "min_off" | "min_run" | "start_margin" | "modulating" | "max_active" | null;
   smart_ventilation_active?: boolean;
   force_off?: boolean;
   decision_reasons?: string[];
@@ -260,6 +260,8 @@ export interface CompressorGroup {
   modulate_minutes?: number;
   /** Most the outdoor unit draws with all members on (W); missing or 0 = unknown. */
   max_power_watts?: number;
+  /** Most heads that may run their compressor at once; missing or 0 = no limit. */
+  max_active_members?: number;
   master_entity: string;
   conflict_resolution: ConflictResolution;
   action_script: string;

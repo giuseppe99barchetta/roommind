@@ -17,6 +17,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from ..const import (
     HEAD_OFFSET_ALPHA,
@@ -116,6 +117,25 @@ class HeadOffsetTracker:
             entry[0] += HEAD_OFFSET_ALPHA * (delta - entry[0])
             entry[1] += 1
         self.dirty = True
+
+    def checkpoint(self, entity_id: str) -> tuple:
+        """The entity's recovery state, to undo a rise whose restart was never sent."""
+        far = self._far.get(entity_id)
+        return (
+            self._recovery.get(entity_id),
+            None if far is None else _FarRecovery(far.temp, far.since, far.peak, far.setpoint),
+            self._recovery_since.get(entity_id),
+        )
+
+    def rollback(self, entity_id: str, checkpoint: tuple) -> None:
+        """Back to *checkpoint*: a higher offset is never used without its own admission."""
+        recovery, far, since = checkpoint
+        stores: tuple[dict[str, Any], ...] = (self._recovery, self._far, self._recovery_since)
+        for store, value in zip(stores, (recovery, far, since), strict=True):
+            if value is None:
+                store.pop(entity_id, None)
+            else:
+                store[entity_id] = value
 
     def offset(self, entity_id: str, intent: str) -> float:
         """Learned offset, with bounded provisional heating and temporary stall recovery."""

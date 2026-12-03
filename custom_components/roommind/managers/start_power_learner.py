@@ -5,6 +5,9 @@ drew about 3.5 kW on the meter. A start is measured only when no other AC runs o
 starts, as the rise from the last meter reading before it to the highest reading in
 the next minutes. Another appliance switched on meanwhile makes it too high, which is
 the safe side for a reservation.
+
+A start that joins an outdoor unit already running steadily draws much less; those rises
+are kept apart, as "<room>:join", and spoiled if a running peer stops before the end.
 """
 
 from __future__ import annotations
@@ -23,17 +26,48 @@ class StartPowerLearner:
 
     def __init__(self) -> None:
         self._samples: dict[str, list[float]] = {}
-        # load -> [start time, baseline, peak, spoiled]
+        # key -> [start time, baseline, peak, spoiled]
         self._open: dict[str, list[Any]] = {}
+        # Join windows: the peers whose steady run they were measured against
+        self._peers: dict[str, frozenset[str]] = {}
         self.dirty = False
 
-    def started(self, load: str, baseline: float | None, now: float, *, alone: bool) -> None:
-        """An AC of *load* was switched on. *alone*: no other AC is running."""
-        if baseline is None or not alone:
+    def started(
+        self,
+        load: str,
+        baseline: float | None,
+        now: float,
+        *,
+        alone: bool,
+        join_peers: frozenset[str] | None = None,
+    ) -> None:
+        """An AC of *load* was switched on. *alone*: no other AC is running.
+
+        *join_peers*: instead of alone, only these settled compressors of its group run.
+        """
+        # Two starts at once: neither rise belongs to one AC
+        overlap = any(now - measurement[0] <= WINDOW_S for measurement in self._open.values())
+        self.spoil_open(now)
+        if baseline is None:
             return
+        if alone:
+            self._open[load] = [now, baseline, baseline, overlap]
+        elif join_peers:
+            key = f"{load}:join"
+            self._open[key] = [now, baseline, baseline, overlap]
+            self._peers[key] = join_peers
+
+    def spoil_open(self, now: float) -> None:
+        """Another start, or a change no window can tell apart: open rises are not learned."""
         for measurement in self._open.values():
-            measurement[3] = True  # two starts at once: neither rise belongs to one AC
-        self._open[load] = [now, baseline, baseline, bool(self._open)]
+            if now - measurement[0] <= WINDOW_S:
+                measurement[3] = True
+
+    def peers_running(self, settled: set[str]) -> None:
+        """A join window whose peer stopped or lost its running evidence shows the stop as well."""
+        for key, peers in self._peers.items():
+            if key in self._open and not peers <= settled:
+                self._open[key][3] = True
 
     def reading(self, house_load: float | None, now: float) -> bool:
         """A new meter reading. Returns True when a start was learned."""
@@ -44,6 +78,7 @@ class StartPowerLearner:
                     self._open[load][2] = max(peak, house_load)
                 continue
             del self._open[load]
+            self._peers.pop(load, None)
             rise = peak - baseline
             if not spoiled and MIN_RISE_W <= rise <= MAX_RISE_W:
                 self._samples[load] = [*self._samples.get(load, []), round(rise, 1)][-KEEP:]

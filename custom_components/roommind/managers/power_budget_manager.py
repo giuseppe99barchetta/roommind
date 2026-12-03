@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.core import HomeAssistant
 from homeassistant.util.dt import utcnow
 
+from ..const import CLAIM_SETTLE_SECONDS, STAGGER_MAX_WAIT_SECONDS
 from ..utils.device_utils import get_ac_eids, is_compressor_active
 from ..utils.sensor_utils import power_to_watts, read_sensor_value
 
@@ -168,6 +169,8 @@ class PowerBudgetManager:
         self._house_load: float | None = None  # Whole house (W), from the last valid reading
         self._over: list[float] = []  # Times of the new readings in a row above the limit
         self._one_at_a_time = False
+        # The last AC start (sent or seen): UTC for meter times, monotonic for the timeout, and whose
+        self._last_start: tuple[datetime, float, str, str | None] | None = None
         self._enabled = False
         self._conservative = True
         self._sensor_age_seconds: float | None = None
@@ -322,12 +325,16 @@ class PowerBudgetManager:
             turned_on = before is not None and load not in before and load not in self._never_seen
             if turned_on and (start is None or start.seen):
                 start = self._starts[load] = _Start(max(0.0, watts), headroom_before, utcnow(), now, now)
+                if _is_ac(load):
+                    self.note_start(load)  # Seen now: later than the real start, the safe side
             if start is not None:
                 start.seen = True
         for load, start in list(self._starts.items()):
             if self._running and load in self._running:
                 start.last_seen = now
-            if now - start.since >= _START_RESERVATION_SECONDS or now - start.last_seen >= _START_CONFIRM_SECONDS:
+            # Not shown by its device yet: kept as long as its group slot, the start may still come
+            confirm = _START_CONFIRM_SECONDS if start.seen else max(_START_CONFIRM_SECONDS, CLAIM_SETTLE_SECONDS)
+            if now - start.since >= _START_RESERVATION_SECONDS or now - start.last_seen >= confirm:
                 del self._starts[load]
 
         # With several starts or a drop, the meter cannot tell whose load it shows: all stay reserved
@@ -430,10 +437,19 @@ class PowerBudgetManager:
             reason = "manual_priority"
         elif self._available is None:
             if not self._conservative:
+                # No reading to wait for: AC starts are spaced by the longest wait instead
+                if _is_ac(load) and self.stagger_reason(load) is not None:
+                    self._denied[load] = "start_in_progress"
+                    return False
+                self._grants[load] = watts
                 return True
             reason = "reading_stale" if self._reading_is_old() else "reading_missing"
+        elif _is_ac(load) and self.stagger_reason(load) is not None:
+            reason = "start_in_progress"
         elif self._one_at_a_time and any(
-            self._meter_changed is None or self._meter_changed <= start.at
+            (self._meter_changed is None or self._meter_changed <= start.at)
+            # An unchanged meter holds the next start back at most as long as the stagger does
+            and monotonic() - start.since < STAGGER_MAX_WAIT_SECONDS
             for other, start in self._starts.items()
             if other != load
         ):
@@ -448,12 +464,47 @@ class PowerBudgetManager:
         self._grants[load] = watts
         return True
 
+    def granted(self, load: str) -> float | None:
+        """The watts granted to the load in this cycle, None without a grant."""
+        return self._grants.get(load)
+
     def start(self, load: str) -> None:
         """Keep a grant reserved across cycles, because its start command was sent."""
         watts = self._grants.pop(load, None)
         if watts is not None:
             now = monotonic()
+            repeated = load in self._starts  # The same start sent again: it keeps its turn
             self._starts[load] = _Start(watts, self._available, utcnow(), now, now)
+            if _is_ac(load) and not repeated:
+                self.note_start(load)
+
+    def note_start(self, load: str, entity_id: str | None = None) -> None:
+        """An AC start was sent or seen: the next one waits for the meter to show it."""
+        if self._enabled:
+            self._last_start = (utcnow(), monotonic(), load, entity_id)
+
+    def stagger_reason(self, load: str, entity_id: str | None = None) -> str | None:
+        """ "start_in_progress" while another AC start is not in a meter value yet, else None.
+
+        One start at a time: three heads started together once tripped the supply. A meter
+        value counts only if it changed after the start; an unchanged one waits at most
+        STAGGER_MAX_WAIT_SECONDS.
+        """
+        if not self._enabled:
+            return None
+        if any(other != load and _is_ac(other) and other not in self._starts for other in self._grants):
+            return "start_in_progress"  # Another start granted in this cycle
+        last = self._last_start
+        if last is None:
+            return None
+        at, since, owner, owner_eid = last
+        if owner == load and (entity_id is None or owner_eid in (None, entity_id)):
+            return None  # Its own start
+        if monotonic() - since >= STAGGER_MAX_WAIT_SECONDS:
+            return None
+        if self._meter_changed is not None and self._meter_changed > at:
+            return None
+        return "start_in_progress"
 
     def denial(self, load: str) -> str | None:
         """Why the load's last request in this cycle was refused."""
