@@ -111,6 +111,7 @@ async def test_new_heating_gives_a_new_time(hass, mock_config_entry):
 async def test_an_ac_stops_while_another_one_keeps_the_compressor_on(hass, mock_config_entry):
     home = Modulation(hass, mock_config_entry)
     await home.warm_up()
+    home.states[OTHER].state = "heat"  # The other head runs too
     home.coordinator._compressor_manager.update_member(OTHER, True)
     await home.at(21, TARGET + 0.1)
     assert not home.on

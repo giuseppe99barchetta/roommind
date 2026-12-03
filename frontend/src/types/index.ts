@@ -124,7 +124,13 @@ export interface RoomLiveData {
   heat_source_choice?: HeatSourceMode;
   learning_paused_reason: "outdoor_unavailable" | null;
   compressor_protection_active: boolean;
-  compressor_protection_reason: "min_off" | "min_run" | "start_margin" | "modulating" | "max_active" | null;
+  compressor_protection_reason:
+    | "min_off"
+    | "min_run"
+    | "start_margin"
+    | "modulating"
+    | "max_active"
+    | null;
   smart_ventilation_active?: boolean;
   force_off?: boolean;
   decision_reasons?: string[];
