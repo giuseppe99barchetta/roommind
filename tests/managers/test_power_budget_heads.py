@@ -1,8 +1,8 @@
 """Rooms with several AC heads reserve per head (HS20-01); _refusal decides like before."""
 
 import importlib.util
-import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -91,12 +91,8 @@ def test_would_admit_changes_nothing(house):
 
 
 def _released_module():
-    source = subprocess.run(
-        ["git", "show", "v1.30.0:custom_components/roommind/managers/power_budget_manager.py"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
+    # A copy of v1.30.0's manager: CI checkouts have no tags to `git show` it from
+    source = (Path(__file__).parent / "released_power_budget_manager_v1_30_0.py.txt").read_text(encoding="utf-8")
     name = "custom_components.roommind.managers._pbm_released"
     spec = importlib.util.spec_from_loader(name, loader=None)
     released = importlib.util.module_from_spec(spec)
