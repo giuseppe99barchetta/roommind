@@ -314,7 +314,7 @@ The **Statistics** tab covers the last 7, 14, 30 or 90 days, including today, an
 | kWh per degree day | Base 20 °C. Uses only complete days on which at least 80% of the day was recorded, including the outdoor temperature and the power of every AC in the group. |
 | Measured AC energy | All readings from the AC power sensors, including cooling and drying, with the cost if an energy price is set. |
 | Missing warmth | How far rooms were below their target on average. Rooms that are warm enough count as 0. Open windows, rooms forced off and rooms without control are left out. |
-| Waiting time | Added up over the rooms: for power, for the minimum off time and for the larger start difference. |
+| Waiting time | Added up over the rooms: for power, for the minimum off time, for the larger start difference and for a full outdoor unit (its most running ACs). |
 | Source changes | Changes between AC and radiators. Using both does not count. |
 | Boiler on | How long the boiler entity reported on, and how often it was switched on. |
 
@@ -408,6 +408,8 @@ With the power budget on, RoomMind starts an AC or dehumidifier only if the hous
   - If all those ACs have a power estimate, no more than their total is reserved.
   - If the house power rises again and there are no open starts, the reserved drop shrinks by the same amount.
   - Slow declines are not reserved, so several ACs can run together when there is enough power.
+- **When a paused AC's setpoint goes up:** an AC that is on in heat but not running (its `hvac_action` is not heating, or, without an action, its power reading is under 100 W) restarts its compressor when its setpoint rises. That rise waits like a start while another start is not in the meter yet, at most 5 minutes each; several paused ACs raised together go one after another. It is not reserved. RoomMind sends a refused setpoint again in the next cycle. A setpoint you change by hand in a room without RoomMind's control fails with "try again in a few minutes" instead. ACs without an action and without a power sensor are not held.
+- **Rooms with several ACs:** each AC's start is reserved on its own and adds to the room's other pending starts; a second AC of the room waits for the meter like any other start.
 
 `power_budget_reason`, an attribute of the room's comfort score sensor, shows why a start was refused in the latest control cycle. It is empty when none was refused:
 
@@ -433,12 +435,14 @@ The priority ends when the room's AC is on, the request is changed or cancelled,
 
 The change must come from a Home Assistant user or through Home Assistant's HomeKit Bridge. Home Assistant automations that run by themselves get no priority. An external tool that signs in as a user counts as that user. HomeKit does not say who made a change, so an Apple Home automation counts as a manual request too. Choosing `heat`, `cool` or `dry` directly still starts the AC at once or fails with an error, so it creates no waiting request. That direct start must also wait behind an earlier request.
 
-**Room order:** after manual requests, the room furthest from its target, in the direction it needs, goes first. A warm room no longer goes before a cold one when both need heat. Occupied rooms still come first. A refused room slowly moves up, by at most as much as 1 °C of extra difference. The order also applies without the power budget. It can then change the order of commands and, with compressor groups, which room starts first.
+**AC capacity priority:** in the room's heat source settings, **AC capacity priority** (`capacity_priority`: low, normal, high; default normal) decides which room gets the next AC start when an outdoor unit's most running ACs or the power budget allow only some. It only orders starts: a running AC is never stopped for a higher room, and every power, stagger, window and compressor limit still applies. An optional entity (`capacity_priority_entity`, a schedule, input_boolean or binary_sensor) makes the room high while it is on; when it is unavailable, the configured priority applies. A room that waits for the outdoor unit's limit or for power moves up one step every 45 minutes, up to above high; then the longest waiter goes first, so no room waits for ever. The wait ends when the room's AC runs, or 10 minutes after it stops waiting. RoomMind never changes the priority by itself. The room's `capacity_priority` (base, effective, waiting minutes, reason) is in its live data.
+
+**Room order:** after manual requests and the AC capacity priority, the room furthest from its target, in the direction it needs, goes first. A warm room no longer goes before a cold one when both need heat. Occupied rooms still come first. A refused room slowly moves up, by at most as much as 1 °C of extra difference. The order also applies without the power budget. It can then change the order of commands and, with compressor groups, which room starts first.
 
 **Limits**
 
 - The budget limits new starts. It does not turn off running devices or limit their power.
-- Each room counts as one load. A second AC in a room that is already running is not checked.
+- Each room counts as one load for its grants. In rooms with several ACs, each AC's start is reserved on its own; the meter does not shrink a start of several ACs.
 - A running AC's compressor can always start again. The reserved drop only makes other starts wait. It does not cover a restart after 10 minutes, a slow decline, or a drop hidden by another load that turns on, or by a managed device that turns off.
 - The meter cannot tell an AC from an oven. When another large load turns off, starts can wait for up to 10 minutes without need. When another load turns on, the reserved drop can shrink too early.
 - Direct starts from a remote control, the AC's app or another automation are reserved only once RoomMind sees them. It cannot refuse them.
@@ -450,6 +454,8 @@ The change must come from a Home Assistant user or through Home Assistant's Home
 **Most power of the outdoor unit** (`max_power_watts`, under **Advanced** in each compressor group; 0 turns it off) caps the reservation of each AC in the group. It only lowers a single AC's reservation; the reservations of several ACs still add up.
 
 Version 1.23.0 also assumed that units on one outdoor unit draw no more together than this limit, and let a second unit start with almost nothing reserved. That was wrong: in one home three units drew about 3.5 kW together and the supply tripped. Since 1.25.0 the limit no longer does that. Leave it at 0 unless an AC's learned estimate is clearly too high.
+
+When a room waits only because the group already runs its **Most heads running together** (`max_active_members`) while the power budget would allow the start, the room says so (`compressor_protection_detail: cap_only`), and the statistics count it as waiting for a full outdoor unit. RoomMind never raises the limit; whether the unit supports more ACs is your call.
 
 ### Power Measured On The House Meter
 
