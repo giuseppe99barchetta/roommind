@@ -427,6 +427,8 @@
   "analytics.relearn_radiators": "Riapprendi termosifoni",
   "analytics.relearn_ac": "Riapprendi split",
   "analytics.relearn_confirm": "Dimenticare quanto appreso su {source} in questa stanza? Da usare dopo aver spostato un termosifone o un sensore, o sostituito un'unità. Il resto del modello resta.",
+  "analytics.source_name_radiators": "i termosifoni",
+  "analytics.source_name_ac": "lo split",
   "analytics.relearn_done": "L'apprendimento ricomincia per questa fonte.",
   "analytics.cooling_rate": "Efficacia raffrescamento",
   "analytics.solar_gain": "Apporto solare",

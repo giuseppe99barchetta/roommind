@@ -427,6 +427,8 @@
   "analytics.relearn_radiators": "Relearn radiators",
   "analytics.relearn_ac": "Relearn AC",
   "analytics.relearn_confirm": "Forget what was learned about {source} in this room? Use it after moving a radiator, a sensor or replacing a unit. The rest of the model stays.",
+  "analytics.source_name_radiators": "the radiators",
+  "analytics.source_name_ac": "the AC",
   "analytics.relearn_done": "Learning starts over for this source.",
   "analytics.cooling_rate": "Cooling Strength",
   "analytics.solar_gain": "Solar Gain",

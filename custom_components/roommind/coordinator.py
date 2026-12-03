@@ -1882,7 +1882,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         preferred = {"ac": "ac", "thermostat": "radiators"}.get(strategy.preferred or "")
         since = self._insufficient_since.get(area_id)
         held = since is not None and time.monotonic() - since < SOURCE_RESPONSE_HOLD_MINUTES * 60
-        result["insufficient"] = preferred if preferred and held else None
+        # Only while the fallback that acts on it is on: a verdict left from before is no news
+        result["insufficient"] = preferred if preferred and held and "response" in strategy.fallbacks else None
         result["evidence"] = (
             "insufficient_learning_evidence"
             if preferred and "response" in strategy.fallbacks and result[preferred] != "ok"

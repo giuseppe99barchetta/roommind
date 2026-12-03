@@ -132,6 +132,14 @@ def test_return_trip_keeps_the_radiators_for_the_boiler():
     assert _on(plan) == {TRV}
 
 
+def test_a_weak_ac_keeps_heating_while_the_boiler_holds():
+    """prefer_ac + response: the radiators it called in start the boiler; the AC stays on beside them."""
+    plan = _plan("secondary")
+    pol = policy(_room("prefer_ac", response=True))
+    assert _route(plan, pol, hold_radiators=True, insufficient=True) == "fallback_insufficient_response"
+    assert _on(plan) == {AC, TRV}
+
+
 def test_return_trip_needs_the_ac_back():
     plan = _plan("primary", ("thermostat",))  # AC still offline
     pol = policy(_room("prefer_ac"))

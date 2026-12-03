@@ -154,3 +154,30 @@ async def test_the_cycle_feeds_the_per_source_learner(hass, mock_config_entry):
     with patch.object(home.coordinator._ekf_training, "process") as process:
         await home.cycle()
     assert process.call_args.kwargs["source_fractions"] is not None
+
+
+@pytest.mark.asyncio
+async def test_a_weak_ac_stays_on_while_the_boiler_it_called_in_runs(hass, mock_config_entry):
+    """prefer_ac + response: the boiler's minimum run must not park the AC that still heats."""
+    home = _home(hass, mock_config_entry, "prefer_ac", outdoor=10.0)
+    _response(home)
+    with _weak_radiators(home, {"ac": WEAK}):
+        first = await home.cycle()
+        assert first["heat_source_reason"] == "fallback_insufficient_response"
+        home.states[AC].state = "heat"  # both started
+        home.states[TRV].state = "heat"
+        second = await home.cycle()
+    assert second["heat_source_reason"] == "fallback_insufficient_response"
+    assert second["active_heat_sources"] == "both"
+
+
+@pytest.mark.asyncio
+async def test_a_verdict_is_not_shown_once_the_fallback_is_off(hass, mock_config_entry):
+    home = _home(hass, mock_config_entry, "prefer_radiators", outdoor=10.0)
+    _response(home)
+    with _weak_radiators(home):
+        await home.cycle()
+        _response(home, on=False)
+        state = await home.cycle()
+    assert state["heat_source_reason"] == "preferred_radiators"
+    assert state["heat_source_response"]["insufficient"] is None

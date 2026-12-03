@@ -241,6 +241,8 @@ def test_the_learned_rates_survive_a_restart():
         {"b": [1.0]},
         {"b": [1.0, 2.0], "P": [[1.0]], "n": [0, 0]},
         {"b": [float("nan"), 1.0], "P": [[1.0, 0.0], [0.0, 1.0]], "n": [0, 0]},
+        {"b": [1.0, 2.0], "P": [[1.0, 0.0], [0.0, 1.0]], "n": [0, 0], "n_mixed": "x"},
+        {"b": [1.0, 2.0], "P": [[1.0, 0.0], [0.0, 1.0]], "n": [float("inf"), 0]},
     ],
 )
 def test_a_damaged_entry_is_dropped_not_the_model(stored):
@@ -300,3 +302,10 @@ def test_the_info_names_each_source():
     assert info["radiators"]["status"] == "ok"
     assert info["radiators"]["hold"] < info["ac"]["hold"]
     assert ThermalEKF().source_response_info()["ac"]["status"] == "no_data"
+
+
+def test_a_stored_covariance_is_kept_positive_definite():
+    stored = {"b": [1.0, 2.0], "P": [[1.0, 5.0], [5.0, 1.0]], "n": [0, 0]}
+    learner = SourceResponse.from_dict(stored, rate_min=0.1, rate_max=200.0, q_drift=0.005)
+    (p00, p01), (_, p11) = learner.P
+    assert p00 * p11 - p01 * p01 > 0
