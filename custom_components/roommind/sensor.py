@@ -185,9 +185,16 @@ class RoomMindComfortScoreSensor(_RoomMindBaseSensor):
             "window": "window",
             "air_quality": "air_quality_or_mold",
             "anomalies": "anomaly",
+            "below_target": "thermal",
+            "stability": "thermal",
         }
+        quality = assessment.get("data_quality") or {}
         return {
             "label": assessment.get("label"),
+            # How far the score can be trusted, and whether the setpoint itself is reached (P2)
+            "data_quality": quality.get("level"),
+            "data_quality_reasons": quality.get("reasons") or [],
+            "target_status": (assessment.get("target") or {}).get("status"),
             "factors": assessment.get("factors") or {},
             "breakdown": breakdown,
             "reasons": reasons,

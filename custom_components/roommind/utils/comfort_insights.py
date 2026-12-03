@@ -2,9 +2,19 @@
 
 from __future__ import annotations
 
-from typing import Any
+import math
+from collections import deque
+from typing import Any, NamedTuple
 
-from ..const import MOLD_SURFACE_RH_EARLY
+from ..const import (
+    COMFORT_BAND_K,
+    COMFORT_GAP_CAP_MINUTES,
+    COMFORT_HISTORY_MINUTES,
+    COMFORT_MIN_HISTORY_MINUTES,
+    COMFORT_STABLE_STD_K,
+    COMFORT_TARGET_STEP_K,
+    MOLD_SURFACE_RH_EARLY,
+)
 
 HUMIDITY_FALLBACK_LIMIT = 60.0  # RH % above which air counts as damp when no humidity target is set
 
@@ -46,6 +56,109 @@ def profile_targets(room: dict) -> dict[str, dict[str, float]]:
 
 # Penalty while CO2/VOC is over the room's threshold (#267)
 STALE_AIR_PENALTY = 10
+BELOW_TARGET_MAX_PENALTY = 20  # a room outside its comfort band the whole window
+STABILITY_MAX_PENALTY = 10
+OFTEN_OUTSIDE_SHARE = 0.1
+
+
+class ComfortHistorySummary(NamedTuple):
+    """The last hours of a room, as the score sees them."""
+
+    minutes: float  # time the history covers (gaps excluded)
+    outside_share: float  # share of that time outside the comfort band
+    stability_minutes: float  # time since the last target change
+    stability_std: float  # temperature spread (K) over that time
+
+
+class ComfortHistory:
+    """Samples of a room while it is meant to be at its target; time is passed in (seconds)."""
+
+    def __init__(self) -> None:
+        self._samples: deque[tuple[float, float, float | None, float | None]] = deque()
+
+    def add(self, now: float, temp: float, heat: float | None, cool: float | None) -> None:
+        self._samples.append((now, temp, heat, cool))
+        horizon = now - COMFORT_HISTORY_MINUTES * 60
+        while self._samples and self._samples[0][0] < horizon:
+            self._samples.popleft()
+
+    def summary(self, now: float) -> ComfortHistorySummary:
+        horizon = now - COMFORT_HISTORY_MINUTES * 60
+        samples = [s for s in self._samples if s[0] >= horizon]
+        cap = COMFORT_GAP_CAP_MINUTES * 60
+        total = outside = 0.0
+        # Stability: only since the last target step, so a schedule's warm-up is not "unstable"
+        window: list[tuple[float, float]] = []  # (weight, temp)
+        for i, (t, temp, heat, cool) in enumerate(samples):
+            end = samples[i + 1][0] if i + 1 < len(samples) else now
+            weight = max(0.0, min(end - t, cap))
+            if i and _target_moved(samples[i - 1], heat, cool):
+                window = []
+            window.append((weight, temp))
+            total += weight
+            if (heat is not None and temp < heat - COMFORT_BAND_K) or (
+                cool is not None and temp > cool + COMFORT_BAND_K
+            ):
+                outside += weight
+        weight_sum = sum(w for w, _ in window)
+        std = 0.0
+        if weight_sum > 0:
+            mean = sum(w * temp for w, temp in window) / weight_sum
+            std = math.sqrt(sum(w * (temp - mean) ** 2 for w, temp in window) / weight_sum)
+        return ComfortHistorySummary(total / 60, outside / total if total else 0.0, weight_sum / 60, std)
+
+
+def _target_moved(
+    previous: tuple[float, float, float | None, float | None], heat: float | None, cool: float | None
+) -> bool:
+    return any(
+        (old is None) != (new is None)
+        or (old is not None and new is not None and abs(old - new) > COMFORT_TARGET_STEP_K)
+        for old, new in ((previous[2], heat), (previous[3], cool))
+    )
+
+
+def _history_factors(history: ComfortHistorySummary) -> dict[str, dict[str, int | str]]:
+    """The two factors a room's recent hours add to its score."""
+    if history.minutes < COMFORT_MIN_HISTORY_MINUTES:
+        below: dict[str, int | str] = {"penalty": 0, "status": "unknown"}
+    else:
+        below = {
+            "penalty": round(BELOW_TARGET_MAX_PENALTY * history.outside_share),
+            "status": "often" if history.outside_share >= OFTEN_OUTSIDE_SHARE else "ok",
+        }
+    if history.stability_minutes < COMFORT_MIN_HISTORY_MINUTES:
+        stability: dict[str, int | str] = {"penalty": 0, "status": "unknown"}
+    else:
+        penalty = min(STABILITY_MAX_PENALTY, round(max(0.0, history.stability_std - COMFORT_STABLE_STD_K) * 20))
+        stability = {"penalty": penalty, "status": "unstable" if penalty else "stable"}
+    return {"below_target": below, "stability": stability}
+
+
+def comfort_data_quality(
+    *,
+    current_temp: float | None,
+    has_external_sensor: bool,
+    stale: bool,
+    counted: bool,
+    history_minutes: float,
+    humidity: float | None,
+) -> dict[str, Any]:
+    """How far the score can be trusted: good, limited or poor, and why."""
+    reasons: list[str] = []
+    if current_temp is None:
+        reasons.append("no_temperature")
+    else:
+        if not has_external_sensor:
+            reasons.append("device_sensor")  # the thermostat's or AC's own reading
+        if stale:
+            reasons.append("stale_sensor")
+        if counted and history_minutes < COMFORT_MIN_HISTORY_MINUTES:
+            reasons.append("short_history")
+    level = "poor" if "no_temperature" in reasons else "limited" if reasons else "good"
+    if humidity is None:
+        reasons.append("no_humidity")  # named, but the temperature data still decides the level
+    return {"level": level, "reasons": reasons}
 
 
 def calculate_comfort_score(
@@ -60,11 +173,18 @@ def calculate_comfort_score(
     anomalies: list[dict[str, str]] | None = None,
     mold_surface_rh: float | None = None,
     air_bad_reason: str | None = None,
+    history: ComfortHistorySummary | None = None,
+    data_quality: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Score a room from 0 to 100 using only available measurements."""
+    """Score a room from 0 to 100 using only available measurements.
+
+    ``target`` says whether the setpoint is reached, apart from the comfort estimate;
+    ``history`` adds how the last hours went; ``data_quality`` says how far to trust it all.
+    """
     score = 100.0
     factors: dict[str, int] = {}
     breakdown: dict[str, dict[str, int | str]] = {}
+    target: dict[str, Any] = {"status": "unknown", "distance": None}
     if current_temp is None:
         penalty = 25
         score -= penalty
@@ -80,6 +200,10 @@ def calculate_comfort_score(
             distance = current_temp - cool_target
             status = "above_target"
         penalty = min(45, round(distance * 18))
+        target = {
+            "status": {"below_target": "below", "above_target": "above"}.get(status, "reached"),
+            "distance": round(distance, 1),
+        }
         score -= penalty
         factors["temperature"] = 100 - penalty
         breakdown["temperature"] = {"penalty": penalty, "status": status}
@@ -123,12 +247,22 @@ def calculate_comfort_score(
     anomaly_penalty = min(20, 5 * len(anomalies or []))
     score -= anomaly_penalty
     breakdown["anomalies"] = {"penalty": anomaly_penalty, "status": "active" if anomaly_penalty else "none"}
-    return {
+    if history is not None:
+        for factor, detail in _history_factors(history).items():
+            breakdown[factor] = detail
+            if detail["penalty"]:
+                score -= int(detail["penalty"])
+                factors[factor] = 100 - int(detail["penalty"])
+    result: dict[str, Any] = {
         "score": max(0, min(100, round(score))),
         "label": "excellent" if score >= 85 else "good" if score >= 70 else "fair" if score >= 50 else "poor",
         "factors": factors,
         "breakdown": breakdown,
+        "target": target,
     }
+    if data_quality is not None:
+        result["data_quality"] = data_quality
+    return result
 
 
 def energy_suggestions(

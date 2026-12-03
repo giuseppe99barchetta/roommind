@@ -3,6 +3,8 @@ import { LitElement, html, css, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
 import type { HomeAssistant, RoomLiveData, RoomReadiness } from "../types";
 import { localize, type TranslationKey } from "../utils/localize";
+import { formatNumber } from "../utils/format";
+import { tempUnit, toDisplayDelta } from "../utils/temperature";
 import "./shared/rs-list-card";
 import "./shared/rs-list-row";
 
@@ -36,6 +38,8 @@ const FACTOR_ICONS: Record<string, string> = {
   window: "mdi:window-closed-variant",
   air_quality: "mdi:air-filter",
   anomalies: "mdi:alert-circle-outline",
+  below_target: "mdi:history",
+  stability: "mdi:chart-bell-curve",
 };
 
 @customElement("rs-room-insights")
@@ -57,6 +61,46 @@ export class RsRoomInsights extends LitElement {
     if (label === "fair") return "var(--warning-color, #ff9800)";
     if (label === "poor") return "var(--error-color, #db4437)";
     return "var(--success-color, #4caf50)";
+  }
+
+  private _renderTarget(target: NonNullable<RoomLiveData["comfort_score"]>["target"]) {
+    if (!target) return nothing;
+    const distance =
+      target.distance === null
+        ? ""
+        : `${formatNumber(toDisplayDelta(target.distance, this.hass), { language: this.hass.language })} ${tempUnit(this.hass)}`;
+    return html`<rs-list-row
+      icon="mdi:target"
+      .iconColor=${target.status === "reached" ? "var(--success-color, #4caf50)" : ""}
+      .heading=${localize(
+        `insights.comfort.target.${target.status}` as TranslationKey,
+        this.hass.language,
+        {
+          distance,
+        },
+      )}
+    ></rs-list-row>`;
+  }
+
+  /** A high score on thin data must not read as certainty. */
+  private _renderQuality(quality: NonNullable<RoomLiveData["comfort_score"]>["data_quality"]) {
+    if (!quality) return nothing;
+    const language = this.hass.language;
+    return html`<rs-list-row
+      wrap
+      icon=${quality.level === "good" ? "mdi:database-check" : "mdi:database-alert"}
+      .iconColor=${quality.level === "poor"
+        ? "var(--error-color, #db4437)"
+        : quality.level === "limited"
+          ? "var(--warning-color, #ff9800)"
+          : ""}
+      .heading=${localize(`insights.comfort.quality.${quality.level}` as TranslationKey, language)}
+      .secondary=${quality.reasons
+        .map((reason) =>
+          localize(`insights.comfort.quality.reason.${reason}` as TranslationKey, language),
+        )
+        .join(" · ")}
+    ></rs-list-row>`;
   }
 
   render() {
@@ -153,6 +197,7 @@ export class RsRoomInsights extends LitElement {
               .heading=${localize("insights.comfort.total", language)}
               .value=${`${score.score}/100`}
             ></rs-list-row>
+            ${this._renderTarget(score.target)} ${this._renderQuality(score.data_quality)}
           </rs-list-card>`
         : nothing}
     `;

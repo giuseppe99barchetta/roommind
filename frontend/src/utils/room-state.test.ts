@@ -158,6 +158,26 @@ describe("roomHints fork extras (comfort score, insights)", () => {
     }
   });
 
+  test("a score on limited data says so, a reliable one does not", () => {
+    const hint = (level: "good" | "limited" | "poor") =>
+      roomHints(
+        room({
+          comfort_score: {
+            score: 95,
+            label: "excellent",
+            factors: {},
+            breakdown: {},
+            data_quality: { level, reasons: [] },
+          },
+        }),
+        "controlled",
+        ctx,
+      ).find((h) => h.id === "comfort")?.key;
+    expect(hint("good")).toBe("card.comfort_score");
+    expect(hint("limited")).toBe("card.comfort_score_limited");
+    expect(hint("poor")).toBe("card.comfort_score_limited");
+  });
+
   test("air quality uses the fork's ventilation flag", () => {
     const hints = roomHints(
       room({ air_quality_bad: true, air_quality_reason: "voc", air_ventilation_active: true }),

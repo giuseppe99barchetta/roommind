@@ -497,3 +497,29 @@ If a suspension cannot be saved, the action fails. RoomMind still tries to turn 
 - Without the power budget, RoomMind has no power limit when a suspension ends.
 - Starting one AC at a time after a suspension needs the power budget. Without it, release the ACs one at a time, a few minutes apart.
 - Versions before 1.16.0 ignore saved suspensions. Resume every AC before you downgrade.
+
+
+## Comfort Score
+
+The comfort score starts at 100 and loses points for each condition that makes a room less comfortable: temperature away from the target, humidity away from its target, an open window, mold risk or stale air, and active anomalies.
+
+It also looks at the last 3 hours, but only the time when the room is meant to be at its target. Time with a window open or the room turned off does not count.
+
+- **Time outside the comfort range:** the share of those hours spent more than 0.5 °C below the heating target or above the cooling target. This costs up to 20 points. A room that sat cold for two hours and has just warmed up is no longer shown as perfect.
+- **Steadiness:** how much the temperature swings since the target last changed. A warm-up after a schedule change does not count as a swing. This costs up to 10 points.
+
+Both need at least an hour of history. Until then they show as not known and cost nothing. The history is kept in memory, so it starts over after a restart.
+
+Apart from the score, RoomMind shows:
+
+- **Target:** whether the temperature reached the target, and by how much it is off.
+- **Data quality:** how far the score can be trusted.
+  - **Reliable:** the room has its own temperature sensor, it reports regularly, and there is enough history.
+  - **Limited:** the temperature comes from the thermostat or AC itself, the room sensor has not reported for 2 hours or dropped out, or there is less than an hour of history.
+  - **Insufficient:** there is no room temperature at all.
+
+  A missing humidity sensor is named, but does not lower the data quality.
+
+The room card adds "limited data" to the score when the data quality is not reliable. The comfort score sensor has the `data_quality`, `data_quality_reasons` and `target_status` attributes.
+
+RoomMind does not compute an operative temperature, and does not use surface temperatures, because it does not measure them.

@@ -103,6 +103,10 @@ export interface RoomLiveData {
     label: "excellent" | "good" | "fair" | "poor";
     factors: Record<string, number>;
     breakdown: Record<string, { penalty: number; status: string }>;
+    /** Whether the setpoint is reached, apart from the comfort estimate */
+    target?: { status: "reached" | "below" | "above" | "unknown"; distance: number | null };
+    /** How far the score can be trusted */
+    data_quality?: { level: "good" | "limited" | "poor"; reasons: string[] };
   };
   anomalies?: Array<{ type: string; message: string }>;
   ac_efficiency_status?: "normal" | "possible_issue" | null;

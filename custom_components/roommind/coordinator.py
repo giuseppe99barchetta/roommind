@@ -31,6 +31,7 @@ from .const import (
     CLAIM_SETTLE_SECONDS,
     CLIMATE_MODE_COOL_ONLY,
     CLIMATE_MODE_HEAT_ONLY,
+    COMFORT_SENSOR_STALE_MINUTES,
     COMPRESSOR_STATE_SETTLE_SECONDS,
     DEFAULT_CO2_THRESHOLD,
     DEFAULT_COLD_ALERT_MINUTES,
@@ -164,7 +165,13 @@ from .managers.window_impact_manager import WindowImpactManager
 from .managers.window_manager import WindowManager
 from .utils.area_utils import REST_SHUTDOWN_EXPIRED, REST_SWITCHED_OFF, has_area, rooms_with_area
 from .utils.climate_commands import START_GATE, activated_since, async_climate_call, is_held
-from .utils.comfort_insights import active_profile, calculate_comfort_score
+from .utils.comfort_insights import (
+    ComfortHistory,
+    ComfortHistorySummary,
+    active_profile,
+    calculate_comfort_score,
+    comfort_data_quality,
+)
 from .utils.device_utils import (
     DEVICE_TYPE_TRV,
     ac_is_in_mode,
@@ -530,6 +537,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._strategy_unusable_since: dict[str, tuple[str, float]] = {}
         # When a strategy's preferred source was last found unable to reach the target (P1)
         self._insufficient_since: dict[str, float] = {}
+        # area -> the room's last hours while it is meant to be at its target (P2 comfort)
+        self._comfort_history: dict[str, ComfortHistory] = {}
         # area -> strategy whose fallback to radiators is running (its return waits for the boiler)
         self._strategy_fallback: dict[str, str] = {}
         # Heads that really run as the boiler's stand-in this cycle: only they wake an AC group master
@@ -3876,6 +3885,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         if any(d["action"] == "drying" and d["state"] == "on" for d in room_state["dehumidifier"]["devices"]):
             room_state["humidity_action"] = "dehumidifying"
         room_state["active_profile"] = room.get("active_profile", "")
+        history, data_quality = self._comfort_history_now(area_id, room, room_state, current_temp_raw)
         room_state["comfort_score"] = calculate_comfort_score(
             current_temp=current_temp,
             heat_target=targets.heat,
@@ -3887,8 +3897,49 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             anomalies=anomalies,
             mold_surface_rh=mold_surface_rh,
             air_bad_reason=air_bad_reason,
+            history=history,
+            data_quality=data_quality,
         )
         return room_state
+
+    def _comfort_history_now(
+        self, area_id: str, room: dict, state: dict, current_temp_raw: float | None
+    ) -> tuple[ComfortHistorySummary, dict]:
+        """Record this cycle into the room's comfort history; its summary and data quality."""
+        now = time.time()
+        history = self._comfort_history.setdefault(area_id, ComfortHistory())
+        temp = state.get("current_temp")
+        counted = not (
+            temp is None
+            or state.get("window_open")
+            or state.get("force_off")
+            or room.get("is_outdoor")
+            or not room.get("climate_control_enabled", True)
+        )
+        if counted and temp is not None:
+            climate_mode = room.get("climate_mode")  # a heat-only room is not uncomfortable above cool
+            history.add(
+                now,
+                float(temp),
+                state.get("heat_target") if climate_mode != CLIMATE_MODE_COOL_ONLY else None,
+                state.get("cool_target") if climate_mode != CLIMATE_MODE_HEAT_ONLY else None,
+            )
+        summary = history.summary(now)
+        sensor_id = room.get("temperature_sensor")
+        stale = temp is not None and current_temp_raw is None  # the dropout cache stands in
+        sensor = self.hass.states.get(sensor_id) if sensor_id else None
+        reported = getattr(sensor, "last_reported", None) or getattr(sensor, "last_updated", None)
+        if isinstance(reported, datetime) and not stale:
+            stale = (dt_util.utcnow() - reported).total_seconds() > COMFORT_SENSOR_STALE_MINUTES * 60
+        quality = comfort_data_quality(
+            current_temp=temp,
+            has_external_sensor=bool(sensor_id),
+            stale=stale,
+            counted=counted,
+            history_minutes=summary.minutes,
+            humidity=state.get("current_humidity"),
+        )
+        return summary, quality
 
     async def _observe_and_train(
         self,
@@ -6102,6 +6153,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._insufficient_since.pop(area_id, None)
         self._strategy_fallback.pop(area_id, None)
         self._boiler_standin_acs.pop(area_id, None)
+        self._comfort_history.pop(area_id, None)
 
     def cleanup_orphaned_entities(self) -> None:
         """Remove entities that no longer match any registered entity type.

@@ -344,7 +344,11 @@ export function roomHints(
           ? "mdi:emoticon-happy-outline"
           : "mdi:emoticon-neutral-outline",
       severity: comfort.label === "poor" ? "warn" : "info",
-      key: "card.comfort_score",
+      // A score on thin data says so (P2)
+      key:
+        comfort.data_quality && comfort.data_quality.level !== "good"
+          ? "card.comfort_score_limited"
+          : "card.comfort_score",
       params: { score: comfort.score },
     });
   }

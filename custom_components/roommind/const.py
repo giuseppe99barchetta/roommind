@@ -268,6 +268,15 @@ SOURCE_RESPONSE_EXCLUSIVE_MAX = 0.1  # ... and the other at most this
 SOURCE_RESPONSE_MIN_CONFIDENCE = 0.5  # the room's model must be this good before a rate is used
 SOURCE_RESPONSE_TARGET_MARGIN_K = 0.3  # insufficient: even the optimistic hold stays this far below target
 SOURCE_RESPONSE_HOLD_MINUTES = 30.0  # an insufficient verdict holds at least this long
+
+# Comfort history (P2): what the last hours felt like, beside the instantaneous score
+COMFORT_HISTORY_MINUTES = 180.0  # window the history factors look at
+COMFORT_BAND_K = 0.5  # below heat - this or above cool + this counts as outside comfort
+COMFORT_MIN_HISTORY_MINUTES = 60.0  # less history than this: the history factors are unknown
+COMFORT_GAP_CAP_MINUTES = 10.0  # one sample stands for at most this long (gaps count nowhere)
+COMFORT_SENSOR_STALE_MINUTES = 120.0  # a sensor silent this long makes the data limited
+COMFORT_STABLE_STD_K = 0.3  # temperature spread (std) still counted as stable
+COMFORT_TARGET_STEP_K = 0.3  # a target change larger than this starts the stability window over
 # Afterglow in control (room switch `residual_control_enabled`, off by default)
 RADIATOR_SHORT_RUN_AFTERGLOW_K = 0.5  # one min run's stored heat lifting the room more: single-block runs
 AFTERGLOW_READING_MAX_STEP_K = 0.5  # a sensor reporting step larger than this is not a step

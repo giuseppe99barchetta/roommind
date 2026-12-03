@@ -356,6 +356,30 @@ def test_comfort_score_sensor_preserves_dashboard_score_and_reasons():
     assert attrs["mode"] == "heating"
     assert attrs["compressor_protection_active"] is False
     assert len(attrs["reasons"]) == 2
+    assert attrs["data_quality"] is None  # an assessment without it says nothing about it
+    assert attrs["data_quality_reasons"] == []
+    assert attrs["target_status"] is None
+
+
+def test_comfort_score_sensor_says_how_far_the_score_can_be_trusted():
+    assessment = {
+        "score": 92,
+        "label": "excellent",
+        "factors": {"below_target": 92},
+        "breakdown": {
+            "temperature": {"penalty": 0, "status": "on_target"},
+            "below_target": {"penalty": 8, "status": "often"},
+            "stability": {"penalty": 0, "status": "unknown"},
+        },
+        "target": {"status": "reached", "distance": 0.0},
+        "data_quality": {"level": "limited", "reasons": ["device_sensor", "no_humidity"]},
+    }
+    sensor = RoomMindComfortScoreSensor(_make_coordinator({"room_a": {"comfort_score": assessment}}), "room_a")
+    attrs = sensor.extra_state_attributes
+    assert attrs["data_quality"] == "limited"
+    assert attrs["data_quality_reasons"] == ["device_sensor", "no_humidity"]
+    assert attrs["target_status"] == "reached"
+    assert attrs["advice_topics"] == ["thermal"]
 
 
 @pytest.mark.parametrize("room", [{}, {"comfort_score": None}, {"comfort_score": {"score": None}}])
