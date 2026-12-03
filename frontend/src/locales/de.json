@@ -571,6 +571,8 @@
   "card.mold_warning": "Schimmelrisiko",
   "card.mold_critical": "Schimmelgefahr!",
   "card.mold_prevention": "Schimmelschutz",
+  "card.mold_estimate_unreliable": "Der Schimmelschutz wartet auf eine Außentemperatur oder einen feuchten Raum: Die Wand ist nur geschätzt",
+  "card.humidity_problem": "Die Wand war diese Woche {hours} h sehr feucht. Lüftung, Wäschetrocknen in der Wohnung oder eine kalte Wand können die Ursache sein; automatisches Entfeuchten allein hilft womöglich nicht.",
   "room.mold_surface_rh": "Geschätzte Oberflächenfeuchte: {value}",
   "settings.intro.general": "Grundlegende Anzeige- und Steuerungseinstellungen.",
   "settings.intro.sensors": "Außensensoren und Wetterdaten für eine präzise Klimasteuerung konfigurieren.",

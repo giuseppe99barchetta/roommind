@@ -82,7 +82,6 @@ describe("roomHints setback (#509)", () => {
       compressor_protection_reason: "min_off",
       occupancy_vacant: true,
       mold_prevention_active: true,
-      mold_prevention_delta: 1,
     });
     expect(ids(r)).toEqual(["compressor", "room_vacant", "mold_prevention", "setback"]);
   });
@@ -185,5 +184,26 @@ describe("roomHints fork extras (comfort score, insights)", () => {
       ctx,
     );
     expect(hints.find((h) => h.id === "air_quality")?.key).toBe("card.hint.air_venting");
+  });
+});
+
+describe("roomHints mold without a reliable estimate", () => {
+  const hints = (r: RoomConfig) => roomHints(r, "controlled", ctx);
+
+  test("says why prevention waits, but not while it runs", () => {
+    const waiting = hints(room({ mold_prevention_reason: "estimate_unreliable" }));
+    expect(waiting.map((h) => h.id)).toContain("mold_estimate_unreliable");
+    const running = hints(
+      room({ mold_prevention_active: true, mold_prevention_reason: "estimate_unreliable" }),
+    );
+    expect(running.map((h) => h.id)).not.toContain("mold_estimate_unreliable");
+  });
+
+  test("a persistent humidity problem names the hours", () => {
+    const hint = hints(room({ humidity_problem: "persistent", mold_exposure_hours_7d: 31.4 })).find(
+      (h) => h.id === "humidity_problem",
+    );
+    expect(hint?.params).toEqual({ hours: "31" });
+    expect(hints(room({})).map((h) => h.id)).not.toContain("humidity_problem");
   });
 });

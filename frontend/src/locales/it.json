@@ -571,6 +571,8 @@
   "card.mold_warning": "Rischio muffa",
   "card.mold_critical": "Rischio muffa elevato",
   "card.mold_prevention": "Prevenzione muffa",
+  "card.mold_estimate_unreliable": "La prevenzione muffa aspetta una temperatura esterna o una stanza umida: la parete è solo stimata",
+  "card.humidity_problem": "Questa settimana la parete è rimasta molto umida per {hours} h. Possono esserne causa la ventilazione, il bucato steso in casa o una parete fredda; la deumidificazione automatica da sola potrebbe non bastare.",
   "room.mold_surface_rh": "Umidità superficiale stim.: {value}",
   "settings.intro.general": "Preferenze principali di visualizzazione e controllo.",
   "settings.intro.sensors": "Sensori e sorgenti meteo per la regolazione climatica.",

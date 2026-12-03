@@ -793,16 +793,11 @@ export class RsRoomHero extends LitElement {
         });
     const adjustments: string[] = [];
     if (live.mold_prevention_active && !inactive) {
-      // The fork sends no delta: its string names the prevention (and the strategy) only
-      const delta = live.mold_prevention_delta;
+      // Its string names the prevention (and the strategy) only
       adjustments.push(
         live.mold_prevention_strategy === "dehumidifier"
           ? localize("dehumidifier.request_mold", l)
-          : delta != null
-            ? localize("card.mold_prevention", l, {
-                delta: `${formatNumber(toDisplayDelta(delta, this.hass), this.hass)} ${unit}`,
-              })
-            : localize("card.mold_prevention", l),
+          : localize("card.mold_prevention", l),
       );
     }
     return html`<div class="target">

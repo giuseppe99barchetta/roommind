@@ -40,7 +40,6 @@ export interface RoomLiveData {
   recent_temps?: [number, number | null, number | null][];
   compressor_protection_until?: number | null;
   occupancy_vacant?: boolean;
-  mold_prevention_delta?: number | null;
   mold_surface_temp?: number | null;
   boost_applied_at?: number | null;
   dehumidifier?: DehumidifierStatus;
@@ -73,6 +72,11 @@ export interface RoomLiveData {
   air_ventilation_active?: boolean;
   mold_surface_rh: number | null;
   mold_prevention_active: boolean;
+  /** "estimate_unreliable": the guessed wall would start prevention, the measured air does not. */
+  mold_prevention_reason?: "estimate_unreliable" | null;
+  /** "persistent": the wall was very humid for a day or more this week although it could be dried. */
+  humidity_problem?: "persistent" | null;
+  mold_exposure_hours_7d?: number | null;
   mold_prevention_strategy?: "dry" | "dehumidifier" | null;
   ac_power_w?: number | null;
   ac_device_power_w?: Record<string, number>;

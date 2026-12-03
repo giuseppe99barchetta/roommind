@@ -170,6 +170,8 @@ export type RoomHintId =
   | "presence_away"
   | "room_vacant"
   | "mold_prevention"
+  | "mold_estimate_unreliable"
+  | "humidity_problem"
   | "comfort"
   | "issues"
   | "preheat"
@@ -323,14 +325,22 @@ export function roomHints(
       icon: "mdi:shield-check",
       severity: "info",
       key: "card.mold_prevention",
-      // The fork sends no delta: its string names the prevention only
-      ...(live.mold_prevention_delta != null
-        ? {
-            params: {
-              delta: `${formatNumber(ctx.displayDelta(live.mold_prevention_delta), { language: ctx.language })} ${ctx.unit}`,
-            },
-          }
-        : {}),
+    });
+  } else if (live.mold_prevention_reason === "estimate_unreliable") {
+    hints.push({
+      id: "mold_estimate_unreliable",
+      icon: "mdi:wall",
+      severity: "info",
+      key: "card.mold_estimate_unreliable",
+    });
+  }
+  if (live.humidity_problem === "persistent") {
+    hints.push({
+      id: "humidity_problem",
+      icon: "mdi:water-alert-outline",
+      severity: "warn",
+      key: "card.humidity_problem",
+      params: { hours: String(Math.round(live.mold_exposure_hours_7d ?? 0)) },
     });
   }
   // Fork: comfort score and comfort insights, as the fork's room cards showed them
