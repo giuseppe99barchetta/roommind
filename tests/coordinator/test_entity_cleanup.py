@@ -506,3 +506,52 @@ async def test_room_removed_ignores_foreign_platform_with_owned_unique_id(hass, 
 
     removed = [c.args[0] for c in mock_registry.async_remove.call_args_list]
     assert removed == [own.entity_id]
+
+
+def _registry_entry(domain: str, unique_id: str, entity_id: str) -> MagicMock:
+    entry = MagicMock()
+    entry.domain = domain
+    entry.platform = "roommind"
+    entry.unique_id = unique_id
+    entry.entity_id = entity_id
+    return entry
+
+
+def test_cleanup_keeps_house_heat_source_select(hass, mock_config_entry):
+    """The house-wide heat source select was removed at every start (audit item 1)."""
+    from custom_components.roommind.const import DOMAIN
+
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    store = MagicMock()
+    store.get_rooms.return_value = {"studio": {"devices": [{"entity_id": "climate.ac", "type": "ac"}]}}
+    hass.data = {DOMAIN: {"store": store}}
+
+    mock_registry = MagicMock()
+    mock_registry.entities.values.return_value = [
+        _registry_entry("select", f"{DOMAIN}_heat_source_choice", "select.roommind_heat_source_choice"),
+        _registry_entry("select", f"{DOMAIN}_studio_heat_source_choice", "select.roommind_studio_heat_source_choice"),
+    ]
+    with patch("homeassistant.helpers.entity_registry.async_get", return_value=mock_registry):
+        coordinator.cleanup_orphaned_entities()
+
+    mock_registry.async_remove.assert_not_called()
+
+
+def test_cleanup_house_select_exemption_is_scoped_to_selects(hass, mock_config_entry):
+    """An orphaned climate of a room called heat_source_choice shares the uid but is still removed."""
+    from custom_components.roommind.const import DOMAIN
+
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    store = MagicMock()
+    store.get_rooms.return_value = {"studio": {}}
+    hass.data = {DOMAIN: {"store": store}}
+
+    mock_registry = MagicMock()
+    mock_registry.entities.values.return_value = [
+        _registry_entry("select", f"{DOMAIN}_heat_source_choice", "select.roommind_heat_source_choice"),
+        _registry_entry("climate", f"{DOMAIN}_heat_source_choice", "climate.roommind_heat_source_choice"),
+    ]
+    with patch("homeassistant.helpers.entity_registry.async_get", return_value=mock_registry):
+        coordinator.cleanup_orphaned_entities()
+
+    mock_registry.async_remove.assert_called_once_with("climate.roommind_heat_source_choice")

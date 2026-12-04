@@ -309,6 +309,7 @@ class RoomMindStore:
             "window_sensors": config.get("window_sensors", []),
             "window_open_delay": config.get("window_open_delay", 0),
             "window_close_delay": config.get("window_close_delay", 0),
+            "keep_fan_only_on_window_open": config.get("keep_fan_only_on_window_open", True),
             "comfort_heat": comfort_heat,
             "comfort_cool": config.get("comfort_cool", DEFAULT_COMFORT_COOL),
             "eco_heat": eco_heat,

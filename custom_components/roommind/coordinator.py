@@ -399,6 +399,7 @@ GLOBAL_ENTITY_UNIQUE_IDS = frozenset(
         f"{DOMAIN}_airing_recommended",
     }
 )
+GLOBAL_SELECT_UNIQUE_IDS = frozenset({f"{DOMAIN}_heat_source_choice"})
 
 
 def _room_entity_unique_ids(area_id: str) -> frozenset[str]:
@@ -6440,6 +6441,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             if not isinstance(uid, str) or not uid.startswith(f"{DOMAIN}_"):
                 continue
             if uid in GLOBAL_ENTITY_UNIQUE_IDS:
+                continue
+            # By domain too: a room whose id is "heat_source_choice" has the same uid for its climate
+            if entity_entry.domain == "select" and uid in GLOBAL_SELECT_UNIQUE_IDS:
                 continue
 
             # Match uid to an owning room via exact suffix matching (#340).

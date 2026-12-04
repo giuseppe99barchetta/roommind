@@ -833,3 +833,16 @@ async def test_a_room_stored_before_the_source_strategy_loads_as_automatic(store
     assert configured(room) == "auto"
     assert policy(room) is AUTO
     assert room.get("capacity_priority", "normal") == "normal"
+
+
+@pytest.mark.asyncio
+async def test_create_room_keeps_fan_only_window_choice(store):
+    """A new room kept its fan on with the window open even when created with False (audit item 16)."""
+    await store.async_load()
+
+    off = await store.async_save_room("studio", {"keep_fan_only_on_window_open": False})
+    assert off["keep_fan_only_on_window_open"] is False
+    default = await store.async_save_room("sala", {})
+    assert default["keep_fan_only_on_window_open"] is True
+    updated = await store.async_save_room("sala", {"keep_fan_only_on_window_open": False})
+    assert updated["keep_fan_only_on_window_open"] is False
