@@ -1020,3 +1020,23 @@ def test_analytics_simulator_ufh_shows_preheat():
     assert avg_ufh > avg_empty, (
         f"UFH avg temp {avg_ufh:.3f} should exceed empty-type avg {avg_empty:.3f} — UFH pre-heats, empty type waits"
     )
+
+
+def test_outdoor_series_falls_back_for_an_hour_without_temperature():
+    """Both series builders use the fallback for a null hour and keep a real 0.0 (audit item 8)."""
+    from types import SimpleNamespace
+
+    from custom_components.roommind.control.mpc_controller import PLAN_DT_MINUTES, MPCController
+
+    per_hour = 60 // PLAN_DT_MINUTES
+    forecast = [{"temperature": 5.0}, {"temperature": None}, {"cloud_coverage": 10}, {"temperature": 0.0}]
+    expected_tail = [7.0] * (2 * per_hour) + [0.0] * per_hour
+
+    analytics = build_forecast_outdoor_series(forecast, 7.0, 4 * per_hour)
+    planner = MPCController._build_outdoor_series(
+        SimpleNamespace(outdoor_forecast=forecast, outdoor_temp=7.0), 4 * per_hour
+    )
+
+    for series in (analytics, planner):
+        assert series[per_hour:] == expected_tail
+        assert None not in series

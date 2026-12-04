@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 
 from homeassistant.core import HomeAssistant
 
@@ -80,10 +81,12 @@ class WeatherManager:
         """Convert forecast temperatures from HA units to Celsius."""
         result = []
         for f in forecasts:
-            if "temperature" in f:
-                result.append({**f, "temperature": ha_temp_to_celsius(self.hass, f["temperature"])})
+            temp = f.get("temperature")
+            if isinstance(temp, (int, float)) and not isinstance(temp, bool) and math.isfinite(temp):
+                result.append({**f, "temperature": ha_temp_to_celsius(self.hass, temp)})
             else:
-                result.append(f)
+                # Keep the hour (alignment, clouds); the planner falls back for its temperature
+                result.append({k: v for k, v in f.items() if k != "temperature"})
         return result
 
     @staticmethod

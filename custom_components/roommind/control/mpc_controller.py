@@ -1677,7 +1677,9 @@ class MPCController:
 
         series: list[float] = []
         for f in self.outdoor_forecast:
-            temp = f.get("temperature", fallback)
+            temp = f.get("temperature")
+            if temp is None:
+                temp = fallback
             series.extend([temp] * blocks_per_hour)
             if len(series) >= n_blocks:
                 break

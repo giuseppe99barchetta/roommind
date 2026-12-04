@@ -42,7 +42,9 @@ def build_forecast_outdoor_series(
 
     series: list[float] = []
     for f in forecast:
-        temp = f.get("temperature", current_outdoor)
+        temp = f.get("temperature")
+        if temp is None:
+            temp = current_outdoor
         series.extend([temp] * blocks_per_hour)
         if len(series) >= n_blocks:
             break

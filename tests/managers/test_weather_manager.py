@@ -207,3 +207,33 @@ async def test_entity_unknown_skips_service_call():
 
     assert result == []
     hass.services.async_call.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("fahrenheit", "zero_converted"),
+    [(False, 0.0), (True, (0.0 - 32) * 5 / 9)],
+)
+@pytest.mark.asyncio
+async def test_null_and_non_finite_forecast_temperatures_are_dropped(fahrenheit, zero_converted):
+    """A null or NaN hour broke planning in every room (audit item 8); 0.0 is a real value."""
+    hass = _make_hass(fahrenheit=fahrenheit)
+    state = _make_available_state()
+    state.attributes = {
+        "forecast": [
+            {"temperature": None, "cloud_coverage": 50},
+            {"temperature": 0.0},
+            {"temperature": float("nan")},
+            {"temperature": True},
+        ]
+    }
+    hass.states.get = MagicMock(return_value=state)
+    hass.services.async_call = AsyncMock(side_effect=Exception("no service"))  # legacy attribute path
+
+    result = await WeatherManager(hass).async_read_forecast({"weather_entity": "weather.home"})
+
+    assert len(result) == 4
+    assert "temperature" not in result[0]
+    assert result[0]["cloud_coverage"] == 50
+    assert result[1]["temperature"] == pytest.approx(zero_converted)
+    assert "temperature" not in result[2]
+    assert "temperature" not in result[3]
