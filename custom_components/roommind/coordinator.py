@@ -1205,6 +1205,23 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         except Exception:
             _LOGGER.exception("The heating statistics could not be read, new ones are not saved until a restart")
 
+    async def async_save_model(self, settings_changes: dict | None = None) -> None:
+        """Write the learned models now, with *settings_changes* in the same write.
+
+        Leaves the periodic save schedule and the dehumidifier's dirty flag alone.
+        """
+        store = self.hass.data[DOMAIN]["store"]
+        store.set_dehumidifier_data(self._dehumidifier_manager.learned)
+        await store.async_save_thermal_data(self._model_manager.to_dict(), settings_changes)
+
+    async def async_save_on_stop(self, _event: Event | None = None) -> None:
+        """Save statistics and learned models on shutdown and unload."""
+        await self.async_save_statistics()
+        try:
+            await self.async_save_model()
+        except Exception:
+            _LOGGER.exception("Saving the learned models failed")
+
     async def async_save_statistics(self, _event: Event | None = None) -> None:
         """Save the heating statistics now (also on shutdown)."""
         if self._stats_store is None:

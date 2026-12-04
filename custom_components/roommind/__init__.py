@@ -70,7 +70,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data[DOMAIN][entry.entry_id] = coordinator
     hass.data[DOMAIN]["coordinator"] = coordinator
     # A restart does not unload the entry
-    entry.async_on_unload(hass.bus.async_listen(EVENT_HOMEASSISTANT_FINAL_WRITE, coordinator.async_save_statistics))
+    entry.async_on_unload(hass.bus.async_listen(EVENT_HOMEASSISTANT_FINAL_WRITE, coordinator.async_save_on_stop))
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
@@ -174,7 +174,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if unload_ok:
         await _async_release_all_valves(hass)
         coordinator = hass.data[DOMAIN].pop(entry.entry_id)
-        await coordinator.async_save_statistics()
+        await coordinator.async_save_on_stop()
         hass.data[DOMAIN].pop("coordinator", None)
         clear_sent()
 

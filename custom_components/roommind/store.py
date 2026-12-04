@@ -229,9 +229,11 @@ class RoomMindStore:
         """Return a deep copy of thermal learning data."""
         return copy.deepcopy(dict(self._thermal_data))
 
-    async def async_save_thermal_data(self, data: dict) -> None:
-        """Replace thermal learning data and persist."""
+    async def async_save_thermal_data(self, data: dict, settings_changes: dict | None = None) -> None:
+        """Replace thermal learning data (and merge settings changes) and persist both in one write."""
         self._thermal_data = data
+        if settings_changes:
+            self._settings.update(settings_changes)
         await self._async_save()
 
     def get_dehumidifier_data(self) -> dict:

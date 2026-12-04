@@ -2321,13 +2321,24 @@ async def test_boost_learning_success(ws_hass, store, connection):
 
     mock_coordinator = MagicMock()
     mock_coordinator.boost_learning = MagicMock(return_value=42)
+
+    async def save_model(settings_changes=None):
+        await store.async_save_thermal_data({"living_room": {"boosted": True}}, settings_changes)
+
+    mock_coordinator.async_save_model = AsyncMock(side_effect=save_model)
     ws_hass.data[DOMAIN]["coordinator"] = mock_coordinator
+    store._store.async_save.reset_mock()
 
     msg = {"id": 1, "type": "roommind/model/boost_learning", "area_id": "living_room"}
     await _boost_learning(ws_hass, connection, msg)
 
     mock_coordinator.boost_learning.assert_called_once_with("living_room")
     connection.send_result.assert_called_once_with(1, {"success": True, "n_observations": 42})
+    # One write carries both the boosted model and its cooldown anchor (audit item 3)
+    store._store.async_save.assert_awaited_once()
+    record = store._store.async_save.await_args.args[0]
+    assert record["thermal_data"] == {"living_room": {"boosted": True}}
+    assert record["settings"]["boost_applied_at"] == {"living_room": 42}
 
 
 # ── Cover schedule WS validation ───────────────────────────────────────
@@ -3490,14 +3501,19 @@ _reset_source = inspect.unwrap(websocket_reset_source)
 async def test_relearning_one_source(ws_hass, connection, known, sent):
     coordinator = MagicMock()
     coordinator.reset_heat_source_response = MagicMock(return_value=known)
+    order: list[str] = []
+    coordinator.async_save_model = AsyncMock(side_effect=lambda *a: order.append("save"))
+    connection.send_result.side_effect = lambda *a: order.append("reply")
     ws_hass.data[DOMAIN]["coordinator"] = coordinator
     msg = {"id": 7, "type": "roommind/model/reset_source", "area_id": "bed", "source": "radiators"}
     await _reset_source(ws_hass, connection, msg)
     coordinator.reset_heat_source_response.assert_called_once_with("bed", "radiators")
     if sent == "result":
         connection.send_result.assert_called_once_with(7, {"success": True})
+        assert order == ["save", "reply"]  # a restart must not bring the old rate back (audit item 3)
     else:
         connection.send_error.assert_called_once_with(7, "not_found", ANY)
+        coordinator.async_save_model.assert_not_awaited()
 
 
 def test_relearning_needs_a_known_source():

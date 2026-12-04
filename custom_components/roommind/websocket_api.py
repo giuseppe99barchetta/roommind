@@ -1537,11 +1537,10 @@ async def websocket_boost_learning(
 
     n_obs = coordinator.boost_learning(area_id)
 
-    # Persist cooldown anchor in settings
-    settings = store.get_settings()
-    boost_applied = dict(settings.get("boost_applied_at", {}))
+    # The boosted model and its cooldown anchor reach disk in one write
+    boost_applied = dict(store.get_settings().get("boost_applied_at", {}))
     boost_applied[area_id] = n_obs
-    await store.async_save_settings({"boost_applied_at": boost_applied})
+    await coordinator.async_save_model({"boost_applied_at": boost_applied})
 
     connection.send_result(msg["id"], {"success": True, "n_observations": n_obs})
 
@@ -1568,6 +1567,7 @@ async def websocket_reset_source(
     if not coordinator.reset_heat_source_response(msg["area_id"], msg["source"]):
         connection.send_error(msg["id"], "not_found", "The room has no learned model yet")
         return
+    await coordinator.async_save_model()  # a restart must not bring the old rate back
     connection.send_result(msg["id"], {"success": True})
 
 
