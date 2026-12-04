@@ -41,6 +41,7 @@ class Cycle(Home):
                 "boiler_entity": BOILER,
                 "boiler_control_type": "climate",
                 "hydraulic_bypass_entities": ["climate.bypass"],
+                "boiler_min_off_minutes": 0,  # immediate start; the minimum off time has its own tests
                 **settings,
             }
         super().__init__(hass, entry, settings=settings, room=room)
