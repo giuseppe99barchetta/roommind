@@ -30,7 +30,9 @@ async def test_save_model_writes_models_and_settings_in_one_write_and_keeps_the_
     await RoomMindCoordinator.async_save_model(owner, {"boost_applied_at": {"studio": 3}})
 
     store.set_dehumidifier_data.assert_called_once_with({"humidifier.dry": 1.5})
-    store.async_save_thermal_data.assert_awaited_once_with({"studio": {"x": [20.0]}}, {"boost_applied_at": {"studio": 3}})
+    store.async_save_thermal_data.assert_awaited_once_with(
+        {"studio": {"x": [20.0]}}, {"boost_applied_at": {"studio": 3}}
+    )
     # The periodic flushes gated on this counter, and a newer dehumidifier change, stay pending
     assert owner._thermal_save_count == 7
     assert owner._dehumidifier_manager.dirty is True

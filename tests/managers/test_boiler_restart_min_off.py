@@ -18,7 +18,8 @@ def _restart(min_off=MIN_OFF):
 
 def _opened_bypass(hass) -> bool:
     return any(
-        c.args[2].get("entity_id") == "climate.bypass" and (c.args[2].get("hvac_mode") == "heat" or "temperature" in c.args[2])
+        c.args[2].get("entity_id") == "climate.bypass"
+        and (c.args[2].get("hvac_mode") == "heat" or "temperature" in c.args[2])
         for c in hass.services.async_call.call_args_list
     )
 
