@@ -44,3 +44,14 @@ def test_weather_outdoor_fallback_skips_non_finite(bad):
 def test_weather_outdoor_fallback_keeps_a_real_value():
     owner = SimpleNamespace(hass=_hass({"temperature": 4.5}), outdoor_temp=None)
     assert RoomMindCoordinator._resolve_outdoor_temp(owner, {"weather_entity": "weather.home"}) == (4.5, "weather")
+
+
+def test_an_int_beyond_the_float_range_is_no_reading():
+    huge = 10**400
+    device = SimpleNamespace(hass=_hass({"current_temperature": huge}))
+    assert (
+        RoomMindCoordinator._read_device_temp(device, {"devices": [{"entity_id": "climate.trv", "type": "trv"}]})
+        is None
+    )
+    weather = SimpleNamespace(hass=_hass({"temperature": huge}), outdoor_temp=None)
+    assert RoomMindCoordinator._resolve_outdoor_temp(weather, {"weather_entity": "weather.home"}) == (None, "none")

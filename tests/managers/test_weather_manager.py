@@ -237,3 +237,16 @@ async def test_null_and_non_finite_forecast_temperatures_are_dropped(fahrenheit,
     assert result[1]["temperature"] == pytest.approx(zero_converted)
     assert "temperature" not in result[2]
     assert "temperature" not in result[3]
+
+
+@pytest.mark.asyncio
+async def test_an_int_beyond_the_float_range_is_a_missing_hour():
+    hass = _make_hass()
+    state = _make_available_state()
+    state.attributes = {"forecast": [{"temperature": 10**400, "cloud_coverage": 20}, {"temperature": 10}]}
+    hass.states.get = MagicMock(return_value=state)
+    hass.services.async_call = AsyncMock(side_effect=Exception("no service"))
+
+    result = await WeatherManager(hass).async_read_forecast({"weather_entity": "weather.home"})
+
+    assert result == [{"cloud_coverage": 20}, {"temperature": 10.0}]

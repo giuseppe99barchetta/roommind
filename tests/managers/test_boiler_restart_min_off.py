@@ -172,3 +172,39 @@ async def test_clearing_the_boiler_forgets_its_off_time():
     await _tick(mgr, {**settings, "boiler_entity": ""}, set(), 100.0)
     await _tick(mgr, settings, {"studio"}, MIN_OFF * 60)  # reconfigured: counting starts again here
     assert mgr.state == BoilerState.OFF
+
+
+@pytest.mark.asyncio
+async def test_a_stop_during_the_valve_work_counts_from_when_it_was_seen():
+    """The final check uses the clock after the awaited valve calls, not the cycle's start time."""
+    from unittest.mock import patch
+
+    hass, states, mgr, settings = _restart()
+    states["climate.boiler"] = SimpleNamespace(state="off", attributes={}, last_changed="t0")
+    clock = [0.0]
+    with patch("custom_components.roommind.managers.boiler_manager.monotonic", side_effect=lambda: clock[0]):
+        await mgr.async_reconcile(settings, {"studio"})
+        clock[0] = MIN_OFF * 60
+        await mgr.async_reconcile(settings, {"studio"})
+        assert mgr.state == BoilerState.PREOPENING
+
+        original = mgr._open_path
+
+        async def slow_valves(s):
+            clock[0] += 120.0  # the valve work takes two minutes; the boiler ran and stopped meanwhile
+            states["climate.boiler"] = SimpleNamespace(state="off", attributes={}, last_changed="t1")
+            return await original(s)
+
+        mgr._open_path = slow_valves
+        clock[0] = MIN_OFF * 60 + 31
+        await mgr.async_reconcile(settings, {"studio"})
+        assert not _boiler_calls(hass, "heat")
+        seen_off = MIN_OFF * 60 + 31 + 120.0  # when the new stop was actually seen
+
+        mgr._open_path = original
+        clock[0] = seen_off + MIN_OFF * 60 - 1
+        await mgr.async_reconcile(settings, {"studio"})
+        assert mgr.state == BoilerState.OFF
+        clock[0] = seen_off + MIN_OFF * 60
+        await mgr.async_reconcile(settings, {"studio"})
+        assert mgr.state == BoilerState.PREOPENING

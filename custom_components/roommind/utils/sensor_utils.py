@@ -38,7 +38,7 @@ def _read_climate_attribute(state: Any, value_name: str) -> float | None:
         return None
     try:
         value = float(raw)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         return None
     return value if math.isfinite(value) else None
 

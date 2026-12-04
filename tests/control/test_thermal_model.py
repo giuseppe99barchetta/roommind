@@ -2284,3 +2284,17 @@ def test_sync_temperature_ignores_a_non_finite_value():
     ekf.update(20.0, 5.0, "idle", 5.0)
     ekf.sync_temperature(math.inf)
     assert ekf.to_dict()["x"][0] == pytest.approx(20.0)
+
+
+def test_a_huge_outdoor_reading_never_reaches_the_state():
+    ekf = ThermalEKF()
+    for i in range(10):
+        ekf.update(20.0 + 0.01 * i, 5.0, "heating", 5.0)
+    before = ekf.to_dict()
+    ekf.update(20.2, 5.555555555555556e307, "heating", 5.0)
+    ekf.sync_temperature(1e308)
+    assert ekf.to_dict() == before
+    ekf.update(20.3, 5.0, "heating", 5.0)
+    state = ekf.to_dict()
+    assert all(math.isfinite(v) for v in state["x"])
+    assert all(math.isfinite(v) for row in state["P"] for v in row)

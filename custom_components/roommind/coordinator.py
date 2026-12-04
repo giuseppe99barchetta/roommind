@@ -1374,7 +1374,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             if ws is not None and ws.state not in ("unavailable", "unknown"):
                 temp_attr = ws.attributes.get("temperature")
                 if isinstance(temp_attr, (int, float)) and not isinstance(temp_attr, bool):
-                    converted = ha_temp_to_celsius(self.hass, float(temp_attr), entity_id=weather_eid)
+                    try:
+                        converted = ha_temp_to_celsius(self.hass, float(temp_attr), entity_id=weather_eid)
+                    except OverflowError:  # an int beyond the float range
+                        converted = None
                     if converted is not None and math.isfinite(converted):
                         return converted, "weather"
 
@@ -5104,7 +5107,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             if state and state.attributes.get("current_temperature") is not None:
                 try:
                     value = float(state.attributes["current_temperature"])
-                except (ValueError, TypeError):
+                except (ValueError, TypeError, OverflowError):
                     continue
                 if math.isfinite(value):
                     return value

@@ -44,6 +44,11 @@ def _all_finite(*values: object) -> bool:
     return all(_is_real(v) for v in values)
 
 
+def _usable_temps(*values: object) -> bool:
+    """Finite and physically possible: a huge finite reading would still overflow the covariance."""
+    return all(isinstance(v, (int, float)) and _is_real(v) and abs(v) <= 1000.0 for v in values)
+
+
 def _is_count(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
@@ -534,7 +539,7 @@ class ThermalEKF:
         When *learn_k_window* is True, also computes the observed heat loss
         rate and updates the k_window multiplier.
         """
-        if not _all_finite(T_measured, T_outdoor, dt_minutes) or dt_minutes < self._K_WINDOW_MIN_DT:
+        if not (_usable_temps(T_measured, T_outdoor) and _all_finite(dt_minutes)) or dt_minutes < self._K_WINDOW_MIN_DT:
             return
         # No source learns across an open window
         self._last_T_meas = T_measured
@@ -618,7 +623,7 @@ class ThermalEKF:
                 elsewhere. Teaches the per-source rates only, never the EKF.
         """
         # One NaN would poison the state for good: later readings cannot bring it back
-        if not _all_finite(T_measured, T_outdoor, dt_minutes) or dt_minutes <= 0:
+        if not (_usable_temps(T_measured, T_outdoor) and _all_finite(dt_minutes)) or dt_minutes <= 0:
             return
 
         # On first call, initialize temperature state from measurement
@@ -671,7 +676,7 @@ class ThermalEKF:
 
     def sync_temperature(self, T_measured: float) -> None:
         """Set the temperature state to a measurement without learning from the jump."""
-        if not _all_finite(T_measured):
+        if not _usable_temps(T_measured):
             return
         self._x[0] = T_measured
         self._initialized = True

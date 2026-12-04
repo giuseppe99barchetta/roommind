@@ -82,7 +82,11 @@ class WeatherManager:
         result = []
         for f in forecasts:
             temp = f.get("temperature")
-            if isinstance(temp, (int, float)) and not isinstance(temp, bool) and math.isfinite(temp):
+            try:
+                temp = float(temp) if isinstance(temp, (int, float)) and not isinstance(temp, bool) else None
+            except OverflowError:  # an int beyond the float range
+                temp = None
+            if temp is not None and math.isfinite(temp):
                 result.append({**f, "temperature": ha_temp_to_celsius(self.hass, temp)})
             else:
                 # Keep the hour (alignment, clouds); the planner falls back for its temperature

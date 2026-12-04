@@ -652,9 +652,10 @@ class BoilerManager:
                     _LOGGER.error("Refusing to start boiler: %s (%s)", reason, self.valve_status)
                     await self._enter_fault(settings, reason, now)
             elif now - self._state_since >= pre_delay:
-                # Read again after the awaited valve work, right before firing
-                self._track_off(now)
-                if not self._off_long_enough(now, min_off):
+                # Read again after the awaited valve work, right before firing, at the time it is now
+                fired_at = monotonic()
+                self._track_off(fired_at)
+                if not self._off_long_enough(fired_at, min_off):
                     await self._idle_bypass(settings, now, post_delay)
                     self.state, self._state_since = BoilerState.OFF, now
                 elif await self._set_boiler(settings, True):
