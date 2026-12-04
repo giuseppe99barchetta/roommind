@@ -81,6 +81,7 @@ class BoilerManager:
         # Reported off without interruption since: the minimum off time after a restart,
         # when the real stop time is unknown. Never drives post-circulation.
         self._off_seen_since: float | None = None
+        self._off_seen_key: object = None
         self.demand_rooms: set[str] = set()
         self.demand_count = 0
         self.path_safe = False
@@ -492,14 +493,22 @@ class BoilerManager:
         # Stop time unknown (restart, reload): count from an uninterrupted "off"
         return self._off_seen_since is not None and now - self._off_seen_since >= min_off
 
-    async def _async_sync_with_boiler(self, settings: dict, now: float) -> bool:
-        """Follow what the boiler entity reports. True when this cycle is done."""
+    def _track_off(self, now: float) -> bool | None:
+        """Read the boiler and keep the start of its current, uninterrupted off report."""
         running = self._boiler_running()
         if running is False:
-            if self._off_seen_since is None:
-                self._off_seen_since = now
+            # last_changed tells a new off report from the same one: off, on and off again
+            # between two cycles also restarts the count
+            key = getattr(self.hass.states.get(self._boiler_entity), "last_changed", None)
+            if self._off_seen_since is None or key != self._off_seen_key:
+                self._off_seen_since, self._off_seen_key = now, key
         else:
             self._off_seen_since = None  # on, unknown or unavailable: off is not confirmed
+        return running
+
+    async def _async_sync_with_boiler(self, settings: dict, now: float) -> bool:
+        """Follow what the boiler entity reports. True when this cycle is done."""
+        running = self._track_off(now)
         if running is False:
             self._off_pending = False
         if self.state == BoilerState.ON:
@@ -563,7 +572,11 @@ class BoilerManager:
             self.demand_count = len(self.demand_rooms)
         else:
             self.demand_count = sum(max(1, int(valves_per_room.get(room, 1))) for room in self.demand_rooms)
-        self._boiler_entity = settings.get("boiler_entity") or ""
+        boiler_entity = settings.get("boiler_entity") or ""
+        if boiler_entity != self._boiler_entity:
+            # Another boiler, or none: the previous one's stop times say nothing about it
+            self._off_since = self._off_seen_since = None
+        self._boiler_entity = boiler_entity
         self._room_valves = room_valves or {}
         self._valve_entities = valve_entities or {}
         self._radiator_watts = radiator_watts or {}
@@ -639,7 +652,12 @@ class BoilerManager:
                     _LOGGER.error("Refusing to start boiler: %s (%s)", reason, self.valve_status)
                     await self._enter_fault(settings, reason, now)
             elif now - self._state_since >= pre_delay:
-                if await self._set_boiler(settings, True):
+                # Read again after the awaited valve work, right before firing
+                self._track_off(now)
+                if not self._off_long_enough(now, min_off):
+                    await self._idle_bypass(settings, now, post_delay)
+                    self.state, self._state_since = BoilerState.OFF, now
+                elif await self._set_boiler(settings, True):
                     self.state, self._state_since = BoilerState.ON, now
                     self._on_since = now
                     self._seen_on = False

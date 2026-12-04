@@ -63,6 +63,9 @@ def valid_estimator_data(data: object) -> bool:
             return False
     if "k_window" in data and not _is_real(data["k_window"]):
         return False
+    modes = data.get("applicable_modes")
+    if "applicable_modes" in data and not (isinstance(modes, list) and all(isinstance(m, str) for m in modes)):
+        return False  # to_dict() sorts them: a mixed list would break every later save
     if data.get("residual_scale") is not None and not _is_real(data["residual_scale"]):
         return False
     tau = data.get("residual_tau")
@@ -668,6 +671,8 @@ class ThermalEKF:
 
     def sync_temperature(self, T_measured: float) -> None:
         """Set the temperature state to a measurement without learning from the jump."""
+        if not _all_finite(T_measured):
+            return
         self._x[0] = T_measured
         self._initialized = True
         self._last_T_meas = T_measured

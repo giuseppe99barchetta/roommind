@@ -35,7 +35,9 @@ def ha_temp_to_celsius(
     conditions during unit-system changes.
     """
     if _is_fahrenheit(hass, entity_id):
-        return (value - 32) * 5 / 9
+        if abs(value) < 1e300:
+            return (value - 32) * 5 / 9
+        return (value - 32) / 9 * 5  # a huge reading: dividing first never overflows to inf
     return value
 
 

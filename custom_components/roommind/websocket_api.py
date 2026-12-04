@@ -1500,7 +1500,8 @@ async def websocket_thermal_reset_all(
     # Clear all learned models — replace entire manager for clean state
     room_ids: list[str] = []
     if coordinator:
-        room_ids = coordinator.reset_thermal_all()
+        # Configured rooms too: a room whose stored model was discarded at load still has history
+        room_ids = list(dict.fromkeys([*coordinator.reset_thermal_all(), *store.get_rooms()]))
 
     # Clear persisted thermal data
     await store.async_clear_all_thermal_data()

@@ -57,3 +57,33 @@ async def test_unload_saves_the_statistics_and_the_models():
         assert await async_unload_entry(hass, entry)
 
     coordinator.async_save_on_stop.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_final_write_registers_the_save_of_statistics_and_models():
+    """Setup listens for FINAL_WRITE with the save that also writes the learned models (audit item 3)."""
+    from homeassistant.const import EVENT_HOMEASSISTANT_FINAL_WRITE
+
+    from custom_components.roommind import async_setup_entry
+
+    hass = MagicMock()
+    hass.data = {DOMAIN: {"store": MagicMock()}}
+    hass.config_entries.async_forward_entry_setups = AsyncMock()
+    coordinator = MagicMock(async_config_entry_first_refresh=AsyncMock(), async_save_on_stop=AsyncMock())
+    entry = MagicMock(entry_id="e1")
+    with (
+        patch("custom_components.roommind.RoomMindCoordinator", return_value=coordinator),
+        patch("custom_components.roommind.async_track_area_changes"),
+        patch("custom_components.roommind.async_track_homekit_calls"),
+        patch("custom_components.roommind._async_register_panel", AsyncMock()),
+        patch("custom_components.roommind._async_register_card", AsyncMock()),
+        patch("custom_components.roommind._async_check_version_mismatch", AsyncMock()),
+    ):
+        assert await async_setup_entry(hass, entry)
+
+    callbacks = [
+        c.args[1] for c in hass.bus.async_listen.call_args_list if c.args[0] == EVENT_HOMEASSISTANT_FINAL_WRITE
+    ]
+    assert len(callbacks) == 1
+    await callbacks[0](None)
+    coordinator.async_save_on_stop.assert_awaited_once()

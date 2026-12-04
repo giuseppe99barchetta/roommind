@@ -2322,10 +2322,14 @@ async def test_boost_learning_success(ws_hass, store, connection):
     mock_coordinator = MagicMock()
     mock_coordinator.boost_learning = MagicMock(return_value=42)
 
+    order: list[str] = []
+
     async def save_model(settings_changes=None):
         await store.async_save_thermal_data({"living_room": {"boosted": True}}, settings_changes)
+        order.append("saved")
 
     mock_coordinator.async_save_model = AsyncMock(side_effect=save_model)
+    connection.send_result.side_effect = lambda *a: order.append("reply")
     ws_hass.data[DOMAIN]["coordinator"] = mock_coordinator
     store._store.async_save.reset_mock()
 
@@ -2334,6 +2338,7 @@ async def test_boost_learning_success(ws_hass, store, connection):
 
     mock_coordinator.boost_learning.assert_called_once_with("living_room")
     connection.send_result.assert_called_once_with(1, {"success": True, "n_observations": 42})
+    assert order == ["saved", "reply"]
     # One write carries both the boosted model and its cooldown anchor (audit item 3)
     store._store.async_save.assert_awaited_once()
     record = store._store.async_save.await_args.args[0]
@@ -3565,3 +3570,17 @@ async def test_rooms_list_sends_the_capacity_priority_and_cap_detail(ws_hass, st
     await _list_rooms(ws_hass, connection, {"id": 1, "type": "roommind/rooms/list"})
     live = connection.send_result.call_args[0][1]["rooms"]["sala"]["live"]
     assert (live["capacity_priority"], live["compressor_protection_detail"]) == (tier, "cap_only")
+
+
+@pytest.mark.asyncio
+async def test_thermal_reset_all_also_clears_configured_rooms_without_a_model(ws_hass, store, connection):
+    """A room whose stored model was discarded at load keeps no history after reset-all (audit item 7)."""
+    await store.async_load()
+    await store.async_save_room("room_a", {})
+    await store.async_save_room("resting", {})
+    coordinator = _make_coordinator_with_model(ws_hass)
+
+    await _thermal_reset_all(ws_hass, connection, {"id": 25, "type": "roommind/thermal/reset_all"})
+
+    removed = [c.args[0] for c in coordinator.history_store.remove_room.call_args_list]
+    assert sorted(removed) == ["resting", "room_a", "room_b"]  # each room once

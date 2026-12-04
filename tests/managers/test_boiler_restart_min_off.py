@@ -120,3 +120,55 @@ async def test_repeated_off_reports_do_not_move_the_count():
         await _tick(mgr, settings, set(), float(t))
     await _tick(mgr, settings, {"studio"}, MIN_OFF * 60)
     assert mgr.state == BoilerState.PREOPENING
+
+
+@pytest.mark.asyncio
+async def test_off_on_off_between_two_cycles_restarts_the_count():
+    """The boiler ran and stopped between two reconciliations: a new off report (audit inspection)."""
+    hass, states, mgr, settings = _restart()
+    states["climate.boiler"] = SimpleNamespace(state="off", attributes={}, last_changed="t0")
+    await _tick(mgr, settings, {"studio"}, 0.0)
+    states["climate.boiler"] = SimpleNamespace(state="off", attributes={}, last_changed="t1")  # off again, later
+    await _tick(mgr, settings, {"studio"}, 300.0)
+
+    await _tick(mgr, settings, {"studio"}, MIN_OFF * 60)
+    assert mgr.state == BoilerState.OFF  # 10 minutes from the first report, but only 5 from the last stop
+    await _tick(mgr, settings, {"studio"}, 300.0 + MIN_OFF * 60)
+    assert mgr.state == BoilerState.PREOPENING
+    assert not _boiler_calls(hass, "heat")
+
+
+@pytest.mark.asyncio
+async def test_a_new_off_report_during_preopening_stops_the_start():
+    hass, states, mgr, settings = _restart()
+    states["climate.boiler"] = SimpleNamespace(state="off", attributes={}, last_changed="t0")
+    await _tick(mgr, settings, {"studio"}, 0.0)
+    await _tick(mgr, settings, {"studio"}, MIN_OFF * 60)
+    assert mgr.state == BoilerState.PREOPENING
+    states["climate.boiler"] = SimpleNamespace(state="off", attributes={}, last_changed="t1")
+    await _tick(mgr, settings, {"studio"}, MIN_OFF * 60 + 31)
+    assert mgr.state == BoilerState.OFF
+    assert not _boiler_calls(hass, "heat")
+
+
+@pytest.mark.asyncio
+async def test_another_boiler_entity_does_not_inherit_the_off_time():
+    hass, states, mgr, settings = _restart()
+    await _tick(mgr, settings, set(), 0.0)  # boiler A seen off for 10 minutes
+    await _tick(mgr, settings, set(), MIN_OFF * 60)
+
+    states["climate.boiler_b"] = SimpleNamespace(state="off", attributes={})
+    other = {**settings, "boiler_entity": "climate.boiler_b"}
+    await _tick(mgr, other, {"studio"}, MIN_OFF * 60 + 1)
+    assert mgr.state == BoilerState.OFF
+    await _tick(mgr, other, {"studio"}, MIN_OFF * 60 + 1 + MIN_OFF * 60)
+    assert mgr.state == BoilerState.PREOPENING
+
+
+@pytest.mark.asyncio
+async def test_clearing_the_boiler_forgets_its_off_time():
+    _, _, mgr, settings = _restart()
+    await _tick(mgr, settings, set(), 0.0)
+    await _tick(mgr, {**settings, "boiler_entity": ""}, set(), 100.0)
+    await _tick(mgr, settings, {"studio"}, MIN_OFF * 60)  # reconfigured: counting starts again here
+    assert mgr.state == BoilerState.OFF

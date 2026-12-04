@@ -2270,3 +2270,17 @@ def test_corrupt_stored_rooms_are_dropped_and_the_others_load():
         est.update(20.5, 5.0, "heating", 5.0)
         mgr.update_residual_tau(area_id, 30.0, 40.0)
         assert all(math.isfinite(v) for v in est.to_dict()["x"])
+
+
+def test_mixed_applicable_modes_are_dropped_so_the_whole_manager_still_saves():
+    stored = {"good": _trained(), "mixed": _trained()}
+    stored["mixed"]["applicable_modes"] = ["heating", 3]
+    mgr = RoomModelManager.from_dict(stored)
+    assert set(mgr.to_dict()) == {"good"}  # serialising every room works
+
+
+def test_sync_temperature_ignores_a_non_finite_value():
+    ekf = ThermalEKF()
+    ekf.update(20.0, 5.0, "idle", 5.0)
+    ekf.sync_temperature(math.inf)
+    assert ekf.to_dict()["x"][0] == pytest.approx(20.0)

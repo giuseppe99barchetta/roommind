@@ -232,3 +232,18 @@ def test_quantize_temperature_rounding_modes():
     assert quantize_temperature_to_step(26.5, 1.0, "up") == 27.0
     assert quantize_temperature_to_step(26.5, 0.5, "down") == 26.5
     assert quantize_temperature_to_step(26.25, 0.5, "nearest") == 26.5
+
+
+def test_huge_fahrenheit_reading_does_not_overflow():
+    """A finite but huge value must stay finite after conversion (audit item 7)."""
+    import math
+    from unittest.mock import MagicMock
+
+    from homeassistant.const import UnitOfTemperature
+
+    from custom_components.roommind.utils.temp_utils import ha_temp_to_celsius
+
+    hass = MagicMock()
+    hass.config.units.temperature_unit = UnitOfTemperature.FAHRENHEIT
+    assert math.isfinite(ha_temp_to_celsius(hass, 1e308))
+    assert ha_temp_to_celsius(hass, 68.0) == 20.0  # ordinary values: same arithmetic as before

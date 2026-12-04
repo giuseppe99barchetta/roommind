@@ -47,12 +47,3 @@ async def test_save_on_stop_saves_statistics_and_models_and_never_raises():
 
     owner.async_save_model = AsyncMock(side_effect=OSError("disk"))
     await RoomMindCoordinator.async_save_on_stop(owner)  # shutdown must go on
-
-
-def test_final_write_listener_saves_the_models():
-    import inspect
-
-    from custom_components import roommind
-
-    source = inspect.getsource(roommind.async_setup_entry)
-    assert "EVENT_HOMEASSISTANT_FINAL_WRITE, coordinator.async_save_on_stop" in source
