@@ -19,7 +19,7 @@ def _settings(**overrides):
         "boiler_startup_delay_seconds": 30,
         "boiler_shutdown_delay_seconds": 60,
         "boiler_min_run_minutes": 5,
-        "boiler_min_off_minutes": 3,
+        "boiler_min_off_minutes": 0,  # immediate start; the minimum off time has its own tests
         "boiler_fault_retry_minutes": 5,
         "hydraulic_bypass_child_lock": False,
         "boiler_min_open_valves": 1,  # open valves: test_boiler_open_valves.py
@@ -131,8 +131,9 @@ async def test_minimum_run_time_holds_boiler_on_after_demand_drops():
 async def test_minimum_off_time_delays_restart():
     hass, _ = _hass()
     mgr = BoilerManager(hass)
-    settings = _settings(boiler_min_run_minutes=0)
+    settings = _settings(boiler_min_run_minutes=0, boiler_min_off_minutes=3)
 
+    await _tick(mgr, settings, set(), -100.0)  # seen off long enough before the first start
     await _tick(mgr, settings, {"studio"}, 100.0)
     await _tick(mgr, settings, {"studio"}, 131.0)
     await _tick(mgr, settings, set(), 140.0)

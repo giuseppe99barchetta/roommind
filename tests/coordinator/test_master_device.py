@@ -60,6 +60,7 @@ class TestMasterDeviceControl:
             "climate_control_active": True,
             "boiler_entity": "climate.boiler",
             "boiler_control_type": "climate",
+            "boiler_min_off_minutes": 0,  # immediate start: the missing bypass is what is tested
             "compressor_groups": [
                 {"id": "g1", "name": "Radiators", "members": ["climate.living_trv"], "master_entity": "climate.boiler"}
             ],

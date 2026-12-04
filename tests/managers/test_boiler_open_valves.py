@@ -36,7 +36,7 @@ class Plant:
             "boiler_startup_delay_seconds": 30,
             "boiler_shutdown_delay_seconds": 60,
             "boiler_min_run_minutes": 5,
-            "boiler_min_off_minutes": 3,
+            "boiler_min_off_minutes": 0,  # immediate start; the minimum off time has its own tests
             "boiler_min_demand_rooms": 2,
             "boiler_max_wait_minutes": 0,
             **settings,

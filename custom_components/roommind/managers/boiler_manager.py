@@ -78,6 +78,9 @@ class BoilerManager:
         self._state_since = monotonic()
         self._on_since: float | None = None
         self._off_since: float | None = None
+        # Reported off without interruption since: the minimum off time after a restart,
+        # when the real stop time is unknown. Never drives post-circulation.
+        self._off_seen_since: float | None = None
         self.demand_rooms: set[str] = set()
         self.demand_count = 0
         self.path_safe = False
@@ -482,11 +485,21 @@ class BoilerManager:
         )
 
     def _off_long_enough(self, now: float, min_off: float) -> bool:
-        return self._off_since is None or now - self._off_since >= min_off
+        if self._off_since is not None:
+            return now - self._off_since >= min_off
+        if min_off <= 0:
+            return True
+        # Stop time unknown (restart, reload): count from an uninterrupted "off"
+        return self._off_seen_since is not None and now - self._off_seen_since >= min_off
 
     async def _async_sync_with_boiler(self, settings: dict, now: float) -> bool:
         """Follow what the boiler entity reports. True when this cycle is done."""
         running = self._boiler_running()
+        if running is False:
+            if self._off_seen_since is None:
+                self._off_seen_since = now
+        else:
+            self._off_seen_since = None  # on, unknown or unavailable: off is not confirmed
         if running is False:
             self._off_pending = False
         if self.state == BoilerState.ON:
@@ -610,7 +623,9 @@ class BoilerManager:
             elif not self._bypass_released:
                 await self._idle_bypass(settings, now, post_delay)
         elif self.state == BoilerState.PREOPENING:
-            if not quorum:
+            # Lost the off confirmation meanwhile (unknown stop time): back to OFF, so the
+            # AC fallback works while the minimum off time runs again
+            if not quorum or not self._off_long_enough(now, min_off):
                 # Demand fell below the start quorum before the burner fired.
                 await self._idle_bypass(settings, now, post_delay)
                 self.state, self._state_since = BoilerState.OFF, now
