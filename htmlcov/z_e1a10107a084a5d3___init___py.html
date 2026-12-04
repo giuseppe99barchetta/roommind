@@ -65,7 +65,7 @@
             <a id="nextFileLink" class="nav" href="z_e1a10107a084a5d3_binary_sensor_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.17.5">coverage.py v7.17.5</a>,
-            created at 2026-12-03 18:19 +0000
+            created at 2026-12-04 10:49 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -152,7 +152,7 @@
     <p class="run"><span class="n"><a id="t70" href="#t70">70</a></span><span class="t">    <span class="nam">hass</span><span class="op">.</span><span class="nam">data</span><span class="op">[</span><span class="nam">DOMAIN</span><span class="op">]</span><span class="op">[</span><span class="nam">entry</span><span class="op">.</span><span class="nam">entry_id</span><span class="op">]</span> <span class="op">=</span> <span class="nam">coordinator</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t71" href="#t71">71</a></span><span class="t">    <span class="nam">hass</span><span class="op">.</span><span class="nam">data</span><span class="op">[</span><span class="nam">DOMAIN</span><span class="op">]</span><span class="op">[</span><span class="str">&quot;coordinator&quot;</span><span class="op">]</span> <span class="op">=</span> <span class="nam">coordinator</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t72" href="#t72">72</a></span><span class="t">    <span class="com"># A restart does not unload the entry</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t73" href="#t73">73</a></span><span class="t">    <span class="nam">entry</span><span class="op">.</span><span class="nam">async_on_unload</span><span class="op">(</span><span class="nam">hass</span><span class="op">.</span><span class="nam">bus</span><span class="op">.</span><span class="nam">async_listen</span><span class="op">(</span><span class="nam">EVENT_HOMEASSISTANT_FINAL_WRITE</span><span class="op">,</span> <span class="nam">coordinator</span><span class="op">.</span><span class="nam">async_save_statistics</span><span class="op">)</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t73" href="#t73">73</a></span><span class="t">    <span class="nam">entry</span><span class="op">.</span><span class="nam">async_on_unload</span><span class="op">(</span><span class="nam">hass</span><span class="op">.</span><span class="nam">bus</span><span class="op">.</span><span class="nam">async_listen</span><span class="op">(</span><span class="nam">EVENT_HOMEASSISTANT_FINAL_WRITE</span><span class="op">,</span> <span class="nam">coordinator</span><span class="op">.</span><span class="nam">async_save_on_stop</span><span class="op">)</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t74" href="#t74">74</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t75" href="#t75">75</a></span><span class="t">    <span class="key">await</span> <span class="nam">hass</span><span class="op">.</span><span class="nam">config_entries</span><span class="op">.</span><span class="nam">async_forward_entry_setups</span><span class="op">(</span><span class="nam">entry</span><span class="op">,</span> <span class="nam">PLATFORMS</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t76" href="#t76">76</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
@@ -256,7 +256,7 @@
     <p class="run"><span class="n"><a id="t174" href="#t174">174</a></span><span class="t">    <span class="key">if</span> <span class="nam">unload_ok</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t175" href="#t175">175</a></span><span class="t">        <span class="key">await</span> <span class="nam">_async_release_all_valves</span><span class="op">(</span><span class="nam">hass</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t176" href="#t176">176</a></span><span class="t">        <span class="nam">coordinator</span> <span class="op">=</span> <span class="nam">hass</span><span class="op">.</span><span class="nam">data</span><span class="op">[</span><span class="nam">DOMAIN</span><span class="op">]</span><span class="op">.</span><span class="nam">pop</span><span class="op">(</span><span class="nam">entry</span><span class="op">.</span><span class="nam">entry_id</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t177" href="#t177">177</a></span><span class="t">        <span class="key">await</span> <span class="nam">coordinator</span><span class="op">.</span><span class="nam">async_save_statistics</span><span class="op">(</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t177" href="#t177">177</a></span><span class="t">        <span class="key">await</span> <span class="nam">coordinator</span><span class="op">.</span><span class="nam">async_save_on_stop</span><span class="op">(</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t178" href="#t178">178</a></span><span class="t">        <span class="nam">hass</span><span class="op">.</span><span class="nam">data</span><span class="op">[</span><span class="nam">DOMAIN</span><span class="op">]</span><span class="op">.</span><span class="nam">pop</span><span class="op">(</span><span class="str">&quot;coordinator&quot;</span><span class="op">,</span> <span class="key">None</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t179" href="#t179">179</a></span><span class="t">        <span class="nam">clear_sent</span><span class="op">(</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t180" href="#t180">180</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
@@ -395,7 +395,7 @@
             <a class="nav" href="z_e1a10107a084a5d3_binary_sensor_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.17.5">coverage.py v7.17.5</a>,
-            created at 2026-12-03 18:19 +0000
+            created at 2026-12-04 10:49 +0000
         </p>
     </div>
 </footer>
