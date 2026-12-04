@@ -1358,7 +1358,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 temp_attr = ws.attributes.get("temperature")
                 if isinstance(temp_attr, (int, float)) and not isinstance(temp_attr, bool):
                     converted = ha_temp_to_celsius(self.hass, float(temp_attr), entity_id=weather_eid)
-                    if converted is not None:
+                    if converted is not None and math.isfinite(converted):
                         return converted, "weather"
 
         return None, "none"
@@ -5086,9 +5086,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             state = self.hass.states.get(entity_id)
             if state and state.attributes.get("current_temperature") is not None:
                 try:
-                    return float(state.attributes["current_temperature"])
+                    value = float(state.attributes["current_temperature"])
                 except (ValueError, TypeError):
                     continue
+                if math.isfinite(value):
+                    return value
         return None
 
     def _observe_device_action(self, room: dict) -> tuple[str | None, float]:

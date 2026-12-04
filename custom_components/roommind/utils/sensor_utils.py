@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -36,9 +37,10 @@ def _read_climate_attribute(state: Any, value_name: str) -> float | None:
     if raw is None:
         return None
     try:
-        return float(raw)
+        value = float(raw)
     except (ValueError, TypeError):
         return None
+    return value if math.isfinite(value) else None
 
 
 def read_sensor_value(
@@ -74,12 +76,15 @@ def read_sensor_value(
         return _read_climate_attribute(state, value_name)
 
     try:
-        return float(state.state)
+        value = float(state.state)
     except (ValueError, TypeError):
-        _LOGGER.warning(
-            "Room '%s': could not parse %s from '%s'",
-            area_id,
-            value_name,
-            state.state,
-        )
-        return None
+        value = math.nan
+    if math.isfinite(value):
+        return value
+    _LOGGER.warning(
+        "Room '%s': could not parse %s from '%s'",
+        area_id,
+        value_name,
+        state.state,
+    )
+    return None

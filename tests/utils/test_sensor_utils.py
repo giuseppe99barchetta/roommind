@@ -153,3 +153,14 @@ def test_climate_entity_does_not_read_state(caplog):
         result = read_sensor_value(hass, "climate.study", "study", "temperature")
     assert result == 21.0
     assert "could not parse" not in caplog.text
+
+
+def test_non_finite_values_are_no_reading():
+    """A "nan" or "inf" reading poisoned the thermal model (audit item 7)."""
+    import pytest
+
+    for raw in ("nan", "inf", "-inf", "NaN"):
+        assert read_sensor_value(_make_hass("sensor.t", raw), "sensor.t", "room", "temperature") is None
+        hass = _make_hass_climate("climate.t", "heat", {"current_temperature": raw})
+        assert read_sensor_value(hass, "climate.t", "room", "temperature") is None
+    assert read_sensor_value(_make_hass("sensor.t", "0"), "sensor.t", "room", "temperature") == pytest.approx(0.0)

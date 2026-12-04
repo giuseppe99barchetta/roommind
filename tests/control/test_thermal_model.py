@@ -2199,3 +2199,74 @@ def test_ekf_update_step_without_predict_uses_full_gain():
     before = ekf._x[4]
     ekf._update_step(ekf._x[0] + 1.0)
     assert ekf._x[4] > before
+
+
+# --- audit item 7: non-finite readings and corrupt stored models ---------------------------------
+
+
+def test_non_finite_reading_leaves_the_state_unchanged():
+    ekf = ThermalEKF()
+    ekf.update(20.0, 5.0, "idle", 5.0)
+    ekf.update(20.1, 5.0, "idle", 5.0)
+    before = ekf.to_dict()
+    for bad in (math.nan, math.inf):
+        ekf.update(bad, 5.0, "idle", 5.0)
+        ekf.update(20.2, bad, "heating", 5.0)
+        ekf.update(20.2, 5.0, "heating", bad)
+        ekf.update_window_open(bad, 5.0, 5.0)
+    assert ekf.to_dict() == before
+
+
+def test_non_finite_first_reading_does_not_initialise():
+    ekf = ThermalEKF()
+    ekf.update(math.nan, 5.0, "idle", 5.0)
+    ekf.update(21.0, 5.0, "idle", 5.0)
+    assert ekf.to_dict()["x"][0] == pytest.approx(21.0)
+
+
+def _trained(n: int = 20) -> dict:
+    ekf = ThermalEKF()
+    for i in range(n):
+        ekf.update(20.0 + 0.01 * i, 5.0, "heating" if i % 2 else "idle", 5.0)
+    return ekf.to_dict()
+
+
+def test_corrupt_stored_rooms_are_dropped_and_the_others_load():
+    from custom_components.roommind.control.thermal_model import valid_estimator_data
+
+    good6 = _trained()
+    good5 = _trained()
+    good5["x"] = good5["x"][:5]
+    good5["P"] = [row[:5] for row in good5["P"][:5]]
+    assert valid_estimator_data(good6) and valid_estimator_data(good5)
+
+    def broken(**changes):
+        data = _trained()
+        data.update(changes)
+        return data
+
+    short_row = _trained()
+    short_row["P"][3] = short_row["P"][3][:4]
+    nan_x = _trained()
+    nan_x["x"][2] = math.nan
+    stored = {
+        "good6": good6,
+        "good5": good5,
+        "short_row": short_row,
+        "nan_x": nan_x,
+        "null_x": broken(x=[None] * 6),
+        "k_window_null": broken(k_window=None),
+        "n_heating_null": broken(n_heating=None),
+        "tau_n_negative": broken(residual_tau_n=-3),
+        "tau_zero": broken(residual_tau=0),
+    }
+
+    mgr = RoomModelManager.from_dict(stored)
+
+    assert set(mgr.to_dict()) == {"good6", "good5"}
+    for area_id in ("good6", "good5"):
+        est = mgr.get_estimator(area_id)
+        assert 0.0 <= est.confidence <= 1.0
+        est.update(20.5, 5.0, "heating", 5.0)
+        mgr.update_residual_tau(area_id, 30.0, 40.0)
+        assert all(math.isfinite(v) for v in est.to_dict()["x"])

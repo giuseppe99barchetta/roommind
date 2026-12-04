@@ -36,6 +36,42 @@ from .source_response import SOURCES, STATUS_OK, SourceEstimate, SourceResponse
 _LOGGER = logging.getLogger(__name__)
 
 
+def _is_real(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _all_finite(*values: object) -> bool:
+    return all(_is_real(v) for v in values)
+
+
+def _is_count(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def valid_estimator_data(data: object) -> bool:
+    """Whether a stored estimator can be restored: checked before any migration or clamping."""
+    if not isinstance(data, dict):
+        return False
+    x, p = data.get("x"), data.get("P")
+    if x is not None and not (isinstance(x, list) and len(x) in (5, 6) and _all_finite(*x)):
+        return False
+    if p is not None:
+        size = len(x) if isinstance(x, list) else len(p) if isinstance(p, list) else 0
+        if not (isinstance(p, list) and len(p) == size and size in (5, 6)):
+            return False
+        if not all(isinstance(row, list) and len(row) == size and _all_finite(*row) for row in p):
+            return False
+    if "k_window" in data and not _is_real(data["k_window"]):
+        return False
+    if data.get("residual_scale") is not None and not _is_real(data["residual_scale"]):
+        return False
+    tau = data.get("residual_tau")
+    if tau is not None and not (_is_real(tau) and tau > 0):
+        return False
+    counters = ("n_updates", "n_heating", "n_cooling", "n_idle", "k_window_n", "residual_scale_n", "residual_tau_n")
+    return all(_is_count(data[key]) for key in counters if key in data)
+
+
 # ---------------------------------------------------------------------------
 # RCModel -- deterministic first-order RC thermal model
 # ---------------------------------------------------------------------------
@@ -495,7 +531,7 @@ class ThermalEKF:
         When *learn_k_window* is True, also computes the observed heat loss
         rate and updates the k_window multiplier.
         """
-        if dt_minutes < self._K_WINDOW_MIN_DT:
+        if not _all_finite(T_measured, T_outdoor, dt_minutes) or dt_minutes < self._K_WINDOW_MIN_DT:
             return
         # No source learns across an open window
         self._last_T_meas = T_measured
@@ -578,7 +614,8 @@ class ThermalEKF:
             source_fractions: delivered (radiators, AC) output in a room with both; None
                 elsewhere. Teaches the per-source rates only, never the EKF.
         """
-        if dt_minutes <= 0:
+        # One NaN would poison the state for good: later readings cannot bring it back
+        if not _all_finite(T_measured, T_outdoor, dt_minutes) or dt_minutes <= 0:
             return
 
         # On first call, initialize temperature state from measurement
@@ -1393,7 +1430,12 @@ class RoomModelManager:
         """Restore all room estimators from persisted data."""
         mgr = cls()
         for area_id, est_data in data.items():
-            mgr._estimators[area_id] = ThermalEKF.from_dict(est_data)
+            try:
+                if not valid_estimator_data(est_data):
+                    raise ValueError("invalid stored values")
+                mgr._estimators[area_id] = ThermalEKF.from_dict(est_data)
+            except Exception as err:  # one corrupt room must not stop the others from loading
+                _LOGGER.warning("Room '%s': stored thermal model discarded (%s); learning starts over", area_id, err)
         return mgr
 
     def __repr__(self) -> str:
