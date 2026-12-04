@@ -63,6 +63,23 @@ DETAIL_MAX_AGE = 48 * 3600  # 48 hours
 HISTORY_MAX_AGE = 90 * 24 * 3600  # 90 days
 
 
+def is_safe_area_id(area_id: object) -> bool:
+    """Whether *area_id* can name a history file: one plain filename component, nothing more."""
+    return (
+        isinstance(area_id, str)
+        and area_id not in ("", ".", "..")
+        and not any(ch in area_id for ch in ("/", "\\", ":", "\x00"))
+        and os.path.basename(area_id) == area_id
+    )
+
+
+def _unsafe(area_id: str) -> bool:
+    if is_safe_area_id(area_id):
+        return False
+    _LOGGER.debug("History skipped for unsafe room id %r", area_id)
+    return True
+
+
 def _blank(value: object) -> object:
     return "" if value is None else value
 
@@ -119,6 +136,8 @@ class HistoryStore:
 
     def record(self, area_id: str, data: dict, timestamp: float | None = None) -> None:
         """Append a data point to the detail CSV."""
+        if _unsafe(area_id):
+            return
         self._ensure_dir()
         ts = timestamp or time.time()
         path = self._detail_path(area_id)
@@ -182,6 +201,8 @@ class HistoryStore:
         end_ts: float | None = None,
     ) -> list[dict]:
         """Read detail CSV rows, optionally filtered by age or timestamp range."""
+        if _unsafe(area_id):
+            return []
         return self._read_csv(self._detail_path(area_id), max_age, start_ts, end_ts)
 
     def read_history(
@@ -192,6 +213,8 @@ class HistoryStore:
         end_ts: float | None = None,
     ) -> list[dict]:
         """Read history CSV rows."""
+        if _unsafe(area_id):
+            return []
         return self._read_csv(self._history_path(area_id), max_age, start_ts, end_ts)
 
     def _read_csv(
@@ -237,6 +260,8 @@ class HistoryStore:
 
     def rotate(self, area_id: str) -> None:
         """Downsample old detail rows to history, trim both files."""
+        if _unsafe(area_id):
+            return
         now = time.time()
         # Read detail, split into keep (< 48h) and archive (>= 48h)
         detail_rows = self.read_detail(area_id)
@@ -271,6 +296,8 @@ class HistoryStore:
 
     def remove_room(self, area_id: str) -> None:
         """Delete all history files for a room."""
+        if _unsafe(area_id):
+            return
         for path in (self._detail_path(area_id), self._history_path(area_id)):
             if os.path.isfile(path):
                 os.remove(path)

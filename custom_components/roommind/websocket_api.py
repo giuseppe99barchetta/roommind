@@ -65,6 +65,7 @@ from .utils.heat_source_choice import MODES as HEAT_SOURCE_MODES
 from .utils.heat_source_strategy import FALLBACKS as STRATEGY_FALLBACKS
 from .utils.heat_source_strategy import STRATEGIES, fallback_key
 from .utils.heat_source_strategy import configured as configured_strategy
+from .utils.history_store import is_safe_area_id
 from .utils.room_insights import build_decision_reasons, build_room_readiness
 
 _LOGGER = logging.getLogger(__name__)
@@ -804,6 +805,10 @@ async def websocket_save_room(
         connection.send_error(msg["id"], "duplicate_entity", err)
         return
     existing_room = store.get_room(area_id)
+    # The id also names the room's history files: a new room needs a plain one
+    if existing_room is None and not is_safe_area_id(area_id):
+        connection.send_error(msg["id"], "invalid_format", f"Invalid room id '{area_id}'")
+        return
     # A new room is checked as it will be created, creation defaults included.
     effective_room = existing_room if existing_room is not None else store._create_room(area_id, config)
     for heat_key, cool_key in _HEAT_COOL_PAIRS:
@@ -1345,6 +1350,9 @@ async def websocket_get_analytics(
 ) -> None:
     """Return analytics data for a room."""
     store = hass.data[DOMAIN]["store"]
+    if store.get_room(msg["area_id"]) is None:
+        connection.send_error(msg["id"], "not_found", f"Room '{msg['area_id']}' not found")
+        return
     coordinator = _get_coordinator(hass)
     result = await build_analytics_data(
         hass,
@@ -1453,6 +1461,9 @@ async def websocket_thermal_reset(
     """Reset thermal model and history for a single room."""
     store = hass.data[DOMAIN]["store"]
     area_id = msg["area_id"]
+    if store.get_room(area_id) is None:
+        connection.send_error(msg["id"], "not_found", f"Room '{area_id}' not found")
+        return
     coordinator = _get_coordinator(hass)
 
     # Clear learned model and residual heat tracking

@@ -1451,6 +1451,7 @@ def _make_coordinator_with_model(ws_hass):
 async def test_thermal_reset_room(ws_hass, store, connection):
     """Resetting one room clears its model but keeps others."""
     await store.async_load()
+    await store.async_save_room("room_a", {})
     await store.async_save_thermal_data({"room_a": {"n_samples": 10}, "room_b": {"n_samples": 5}})
 
     coordinator = _make_coordinator_with_model(ws_hass)
@@ -1491,16 +1492,71 @@ async def test_thermal_reset_all(ws_hass, store, connection):
 
 
 @pytest.mark.asyncio
-async def test_thermal_reset_nonexistent_room(ws_hass, store, connection):
-    """Resetting a room that has no model data still succeeds (idempotent)."""
+async def test_thermal_reset_room_without_model(ws_hass, store, connection):
+    """Resetting a configured room that has no model data still succeeds (idempotent)."""
     await store.async_load()
+    await store.async_save_room("studio", {})
 
     _make_coordinator_with_model(ws_hass)
 
-    msg = {"id": 22, "type": "roommind/thermal/reset", "area_id": "nonexistent"}
+    msg = {"id": 22, "type": "roommind/thermal/reset", "area_id": "studio"}
     await _thermal_reset(ws_hass, connection, msg)
 
     connection.send_result.assert_called_once_with(22, {"success": True})
+
+
+@pytest.mark.asyncio
+async def test_thermal_reset_unknown_room_is_not_found(ws_hass, store, connection):
+    """An unknown id never reaches the model or the history files (audit item 17)."""
+    await store.async_load()
+    coordinator = _make_coordinator_with_model(ws_hass)
+
+    await _thermal_reset(ws_hass, connection, {"id": 23, "type": "roommind/thermal/reset", "area_id": "../x"})
+
+    connection.send_error.assert_called_once()
+    assert connection.send_error.call_args.args[1] == "not_found"
+    coordinator.reset_thermal_room.assert_not_called()
+    coordinator.history_store.remove_room.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_thermal_reset_of_a_stored_legacy_unsafe_id_still_finishes(ws_hass, store, connection):
+    """A room stored before the id check is reset normally; the history store skips its files."""
+    await store.async_load()
+    await store.async_save_room("../legacy", {})
+    await store.async_save_thermal_data({"../legacy": {"n_samples": 3}})
+    coordinator = _make_coordinator_with_model(ws_hass)
+
+    await _thermal_reset(ws_hass, connection, {"id": 24, "type": "roommind/thermal/reset", "area_id": "../legacy"})
+
+    connection.send_result.assert_called_once_with(24, {"success": True})
+    coordinator.reset_thermal_room.assert_called_once_with("../legacy")
+    assert "../legacy" not in store.get_thermal_data()
+
+
+@pytest.mark.asyncio
+async def test_new_room_with_an_unsafe_id_is_refused(ws_hass, store, connection):
+    """A new room id also names its history files: only a plain name is accepted (audit item 17)."""
+    await store.async_load()
+
+    for i, bad in enumerate(("../x", "a/b", "a\\b", "..", "c:x")):
+        connection.reset_mock()
+        await _save_room(ws_hass, connection, {"id": 30 + i, "type": "roommind/rooms/save", "area_id": bad})
+        assert connection.send_error.call_args.args[1] == "invalid_format"
+        assert store.get_room(bad) is None
+
+
+@pytest.mark.asyncio
+async def test_analytics_of_an_unknown_room_is_not_found(ws_hass, store, connection):
+    """analytics/get needs no admin, so it must not read history for an arbitrary id (audit item 17)."""
+    await store.async_load()
+    coordinator = _make_coordinator_with_model(ws_hass)
+
+    await _get_analytics(ws_hass, connection, {"id": 40, "type": "roommind/analytics/get", "area_id": "../../etc"})
+
+    assert connection.send_error.call_args.args[1] == "not_found"
+    coordinator.history_store.read_detail.assert_not_called()
+    coordinator.history_store.read_history.assert_not_called()
 
 
 # --- Mold risk settings tests ---

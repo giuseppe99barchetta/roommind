@@ -754,3 +754,27 @@ def test_rotate_keeps_the_starts_in_an_old_history_file(history_dir):
     rows = store.read_history("room_a")
     assert rows[0]["heat_starts"] == ""
     assert sum(int(r["heat_starts"]) for r in rows[1:]) == 2
+
+
+def test_unsafe_room_ids_never_touch_files_outside_the_history_dir(tmp_path):
+    """Room ids name the CSV files: an unsafe one reads nothing and writes or deletes nothing (audit item 17)."""
+    from custom_components.roommind.utils.history_store import is_safe_area_id
+
+    for bad in ("../x", "a/b", "a\\b", "..", ".", "", "c:x", "x\x00"):
+        assert not is_safe_area_id(bad)
+    assert is_safe_area_id("living_room")
+
+    base = tmp_path / "history"
+    base.mkdir()
+    sentinel = tmp_path / "x_detail.csv"
+    sentinel.write_text("timestamp,room_temp\n1,20\n")
+    store = HistoryStore(str(base))
+
+    assert store.read_detail("../x") == []
+    assert store.read_history("../x") == []
+    store.record("../x", {"room_temp": 21})
+    store.rotate("../x")
+    store.remove_room("../x")
+
+    assert sentinel.read_text() == "timestamp,room_temp\n1,20\n"
+    assert os.listdir(base) == []
