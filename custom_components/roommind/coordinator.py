@@ -6059,6 +6059,22 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         if not room.get("ignore_presence", False) and self._is_presence_away(room, settings):
             if settings.get("presence_away_action", "eco") == "off":
                 return TargetTemps(heat=None, cool=None), TARGET_REASON_AWAY
+            # Opt in to honoring explicit schedule OFF windows while away.
+            # Missing schedule data is not proof of an OFF window: retain ECO.
+            if (
+                settings.get("presence_away_respects_schedule", False)
+                and settings.get("schedule_off_action", "eco") == "off"
+                and schedule_entity_id
+            ):
+                from .utils.schedule_utils import find_active_block
+
+                state = self.hass.states.get(schedule_entity_id)
+                if (state is not None and state.state == "off") or (
+                    (state is None or state.state in ("unknown", "unavailable"))
+                    and schedule_blocks is not None
+                    and find_active_block(schedule_blocks, time.time()) is None
+                ):
+                    return TargetTemps(heat=None, cool=None), TARGET_REASON_AWAY
             return (
                 TargetTemps(
                     heat=room.get("eco_heat", DEFAULT_ECO_HEAT),
