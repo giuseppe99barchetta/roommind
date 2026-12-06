@@ -116,6 +116,7 @@ def resolve_targets_at_time(
     presence_away_action: str = "eco",
     schedule_off_action: str = "eco",
     presence_clears_override: bool = False,
+    presence_away_respects_schedule: bool = False,
 ) -> TargetTemps:
     """Resolve dual heat/cool target temps at a specific timestamp.
 
@@ -131,7 +132,12 @@ def resolve_targets_at_time(
         return TargetTemps(heat=t, cool=max(t, eco_cool))
     # 2.5 Presence
     if presence_away:
-        if presence_away_action == "off":
+        if presence_away_action == "off" or (
+            presence_away_respects_schedule
+            and schedule_off_action == "off"
+            and schedule_blocks is not None
+            and find_active_block(schedule_blocks, ts) is None
+        ):
             return TargetTemps(heat=None, cool=None)
         return TargetTemps(heat=eco_heat, cool=eco_cool)
     # 3. Schedule blocks
@@ -299,6 +305,7 @@ def make_target_resolver(
     presence_away_action = settings.get("presence_away_action", "eco")
     schedule_off_action = settings.get("schedule_off_action", "eco")
     presence_clears_override = bool(settings.get("presence_clears_override", False))
+    presence_away_respects_schedule = bool(settings.get("presence_away_respects_schedule", False))
 
     converter: Callable[[float], float] | None = None
     if hass is not None:
@@ -325,6 +332,7 @@ def make_target_resolver(
             presence_away_action=presence_away_action,
             schedule_off_action=schedule_off_action,
             presence_clears_override=presence_clears_override,
+            presence_away_respects_schedule=presence_away_respects_schedule,
         )
 
     return resolver
