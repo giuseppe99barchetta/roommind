@@ -10,7 +10,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 
 from ..const import make_roommind_context
-from ..control.direct_valve import read_percent
+from ..control.direct_valve import BOILER_VALVE_OPEN_PERCENT, held_opening, read_percent
 from ..utils.device_utils import ValveEntities
 
 _LOGGER = logging.getLogger(__name__)
@@ -35,8 +35,8 @@ DEFAULT_BOILER_MAX_WAIT_MINUTES = 120.0
 # bypass and one radiator. Separate from the quorum, which counts requests.
 # 1 leaves only the bypass confirmation.
 DEFAULT_BOILER_MIN_OPEN_VALVES = 2
-# ponytail: fixed threshold, make it a setting if a valve needs more travel to let water through
-MIN_OPEN_PERCENT = 10.0
+# shortcut: fixed threshold, make it a setting if a valve needs more travel to let water through
+MIN_OPEN_PERCENT = BOILER_VALVE_OPEN_PERCENT
 # Valve states in which the valve itself decides, or may decide, how far it opens
 SMART_CONTROL_STATES = frozenset({"smart_control", "smart_control_unknown"})
 # How long the thermostat may take to show the boiler as on after the command.
@@ -115,6 +115,12 @@ class BoilerManager:
         self._radiator_watts: dict[str, float] = {}
         self.min_radiator_watts = 0.0
         self.radiator_watts = 0.0
+        # Why radiators asking for heat get no hot water now, None when they do (or none ask)
+        self.wait_reason: str | None = None
+        # Monotonic deadlines of the current state, for the countdowns in the diagnostics
+        self._start_at: float | None = None
+        self._fault_at: float | None = None
+        self._retry_at: float | None = None
 
     @property
     def open_valves(self) -> set[str]:
@@ -128,8 +134,26 @@ class BoilerManager:
 
     def diagnostics(self) -> dict[str, Any]:
         """Requests, open valves and why the other valves do not count."""
+        now = monotonic()
+        requested = sorted({eid for room in self.demand_rooms for eid in self._room_valves.get(room, [])})
+        opened = self.open_valves
+
+        def left(at: float | None) -> int | None:
+            return None if at is None else max(0, round(at - now))
+
         return {
             "state": self.state.value,
+            "wait_reason": self.wait_reason,
+            "requested_valves": requested,
+            "commanded_openings": {
+                eid: round(pct * 100) for eid in requested if (pct := held_opening(eid)) is not None
+            },
+            "confirmed_valves": sorted(opened),
+            "pending_valves": {eid: self.valve_status.get(eid, "unknown") for eid in requested if eid not in opened},
+            # Earliest start: firing also needs the valves, the bypass and the minimum off time
+            "start_in_seconds": left(self._start_at) if self.state == BoilerState.PREOPENING else None,
+            "fault_in_seconds": left(self._fault_at) if self.state == BoilerState.PREOPENING else None,
+            "retry_in_seconds": left(self._retry_at) if self.state == BoilerState.FAULT else None,
             "boiler_reported_on": self._boiler_running(),
             "demand_rooms": sorted(self.demand_rooms),
             "demand_count": self.demand_count,
@@ -140,7 +164,9 @@ class BoilerManager:
             "min_radiator_watts": round(self.min_radiator_watts),
             "bypass_acknowledged": self.bypass_acknowledged,
             "blocked_reason": self.blocked_reason,
-            "fault_reason": self.fault_reason,
+            # Active fault only; the last one stays readable after a retry
+            "fault_reason": self.fault_reason if self.state == BoilerState.FAULT else None,
+            "last_fault_reason": self.fault_reason,
             "valves": dict(self.valve_status),
         }
 
@@ -584,7 +610,7 @@ class BoilerManager:
             self.state = BoilerState.OFF
             self.path_safe = self.valves_ok = self.bypass_acknowledged = False
             self.valve_status = {}
-            self.blocked_reason = None
+            self.blocked_reason = self.wait_reason = None
             return
         self._check_valves(settings)
         now = monotonic()
@@ -620,6 +646,58 @@ class BoilerManager:
         min_off = float(settings.get("boiler_min_off_minutes", DEFAULT_BOILER_MIN_OFF_MINUTES)) * 60
         fault_retry = float(settings.get("boiler_fault_retry_minutes", DEFAULT_BOILER_FAULT_RETRY_MINUTES)) * 60
 
+        try:
+            await self._async_step(
+                settings, now, demand, quorum, min_rooms, pre_delay, post_delay, min_run, min_off, fault_retry
+            )
+        finally:
+            self._note_wait(now, quorum, enough_requests, starved, pre_delay, min_off, fault_retry)
+
+    def _note_wait(
+        self,
+        now: float,
+        quorum: bool,
+        enough_requests: bool,
+        starved: list[str],
+        pre_delay: float,
+        min_off: float,
+        fault_retry: float,
+    ) -> None:
+        """Keep why the radiators wait and the deadlines of the state, for the diagnostics."""
+        self._start_at = self._state_since + pre_delay
+        self._fault_at = self._state_since + max(90.0, pre_delay * 2)
+        self._retry_at = self._state_since + fault_retry
+        if not self.demand_rooms or self.state == BoilerState.ON:
+            self.wait_reason = None
+        elif self.state == BoilerState.FAULT:
+            self.wait_reason = "fault"
+        elif self.blocked_reason:
+            self.wait_reason = self.blocked_reason
+        elif not quorum and not (enough_requests or starved):
+            self.wait_reason = "quorum"
+        elif self.state == BoilerState.PREOPENING:
+            self.wait_reason = "starting"
+        elif not self._off_long_enough(now, min_off):
+            self.wait_reason = "min_off"
+        elif self.state == BoilerState.POSTSTOP:
+            self.wait_reason = "post_run"
+        else:
+            self.wait_reason = None
+
+    async def _async_step(
+        self,
+        settings: dict,
+        now: float,
+        demand: bool,
+        quorum: bool,
+        min_rooms: int,
+        pre_delay: float,
+        post_delay: float,
+        min_run: float,
+        min_off: float,
+        fault_retry: float,
+    ) -> None:
+        """One transition of the state machine."""
         if await self._async_sync_with_boiler(settings, now):
             return
 

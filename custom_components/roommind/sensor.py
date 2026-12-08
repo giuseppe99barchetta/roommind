@@ -215,6 +215,7 @@ class RoomMindComfortScoreSensor(_RoomMindBaseSensor):
                     "power_budget_blocked",
                     "power_budget_reason",
                     "boiler_wait",
+                    "boiler_wait_reason",
                     "preconditioning_active",
                     "airing_recommended",
                     "mold_risk_level",

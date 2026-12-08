@@ -40,8 +40,24 @@ export function deviceChainLine(
   const parts = [
     localize(`insights.device.requested_${entry.requested}` as TranslationKey, language),
   ];
-  if (entry.wait)
+  if (entry.wait === "boiler_waiting" && entry.wait_detail)
+    parts.push(
+      localize("insights.device.wait_boiler_detail", language, {
+        reason: localize(`insights.boiler.reason_${entry.wait_detail}` as TranslationKey, language),
+      }),
+    );
+  else if (entry.wait)
     parts.push(localize(`insights.device.wait_${entry.wait}` as TranslationKey, language));
+  if (entry.retry_in_seconds != null)
+    parts.push(
+      localize("insights.device.retry_in", language, {
+        time: formatMinutes(entry.retry_in_seconds / 60, language),
+      }),
+    );
+  if (entry.opening != null)
+    parts.push(localize("insights.device.opening", language, { pct: entry.opening }));
+  if (entry.boiler_valve)
+    parts.push(localize(`insights.boiler.valve_${entry.boiler_valve}` as TranslationKey, language));
   parts.push(
     entry.sent
       ? localize("insights.device.sent", language, {

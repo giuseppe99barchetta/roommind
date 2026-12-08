@@ -2,6 +2,7 @@
 import { html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import type { HomeAssistant } from "../../types";
+import { formatMinutes } from "../../utils/format";
 import { localize, type TranslationKey } from "../../utils/localize";
 import { DECISION_KEYS } from "../rs-room-insights";
 import { RsSettingsBase } from "./rs-settings-base";
@@ -33,6 +34,12 @@ interface ControlPreview {
   power_sensor_healthy: boolean;
   power_sensor_age_seconds: number | null;
   boiler_state: string;
+  boiler?: {
+    wait_reason: string | null;
+    fault_reason: string | null;
+    start_in_seconds: number | null;
+    retry_in_seconds: number | null;
+  };
   bypass_acknowledged: boolean;
   boiler_demand_rooms: string[];
   rooms: Record<string, PreviewRoom>;
@@ -47,6 +54,25 @@ export class RsSettingsPreview extends RsSettingsBase {
   @state() private _error = false;
 
   static styles = [RsSettingsBase.settingsBaseStyles];
+
+  /** The active fault, why radiators wait for hot water and the next countdown. */
+  private _boilerDetail(r: ControlPreview, lang: string): string {
+    const b = r.boiler;
+    if (!b) return "";
+    const parts: string[] = [];
+    if (b.fault_reason) parts.push(b.fault_reason);
+    else if (b.wait_reason)
+      parts.push(localize(`insights.boiler.reason_${b.wait_reason}` as TranslationKey, lang));
+    if (b.start_in_seconds != null)
+      parts.push(localize("preview.boiler_start_in", lang, { s: b.start_in_seconds }));
+    if (b.retry_in_seconds != null)
+      parts.push(
+        localize("insights.device.retry_in", lang, {
+          time: formatMinutes(b.retry_in_seconds / 60, lang),
+        }),
+      );
+    return parts.join(" · ");
+  }
 
   private async _refresh() {
     this._loading = true;
@@ -114,8 +140,10 @@ export class RsSettingsPreview extends RsSettingsBase {
                 }${r.power_sensor_age_seconds !== null ? ` (${Math.round(r.power_sensor_age_seconds)} s)` : ""}`}
               ></rs-list-row>
               <rs-list-row
+                wrap
                 icon="mdi:water-boiler"
                 .heading=${localize("preview.boiler", lang)}
+                .secondary=${this._boilerDetail(r, lang)}
                 .value=${BOILER_STATES.includes(r.boiler_state)
                   ? localize(`preview.boiler_${r.boiler_state}` as TranslationKey, lang)
                   : r.boiler_state}

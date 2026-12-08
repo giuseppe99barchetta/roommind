@@ -113,7 +113,12 @@ from .control.adaptive_fan import (
     HeatingTrend,
     choose_heating_fan_mode,
 )
-from .control.direct_valve import async_release_orphaned_valves, async_release_valve, held_opening
+from .control.direct_valve import (
+    BOILER_VALVE_FLOOR_PERCENT,
+    async_release_orphaned_valves,
+    async_release_valve,
+    held_opening,
+)
 from .control.mpc_controller import (
     DEFAULT_OUTDOOR_TEMP_FALLBACK,
     HOLD_OVERSHOOT_MARGIN,
@@ -3623,6 +3628,12 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 await controller.async_apply(
                     mode,
                     targets,
+                    # Below the boiler's minimum a valve counts as closed: the boiler would refuse to start or stop
+                    valve_floor_pct=(
+                        BOILER_VALVE_FLOOR_PERCENT
+                        if settings.get("boiler_entity") and self._boiler_manager.heat_available
+                        else 0.0
+                    ),
                     power_fraction=power_fraction,
                     current_temp=current_temp,
                     exclude_eids=cycling_eids
@@ -3972,6 +3983,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         # commanded_mode keeps the request (boiler demand); what the room is
         # actually doing, and what history records, is idle.
         room_state["boiler_wait"] = boiler_wait
+        room_state["boiler_wait_reason"] = self._boiler_manager.wait_reason if boiler_wait else None
         if boiler_wait:
             room_state["mode"] = MODE_IDLE
             room_state["heating_power"] = 0
@@ -4889,17 +4901,25 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 elif is_ac and eid in powers:
                     # Hisense reports no hvac_action: the same power rule as the swing policy
                     delivering = powers[eid] >= HEAD_OFFSET_RUNNING_W
-            chain.append(
-                {
-                    "entity_id": eid,
-                    "type": "ac" if is_ac else "thermostat",
-                    "requested": requested,
-                    "wait": wait,
-                    "sent": last_sent(eid),
-                    "reported": reported,
-                    "delivering": delivering,
-                }
-            )
+            entry: dict[str, Any] = {
+                "entity_id": eid,
+                "type": "ac" if is_ac else "thermostat",
+                "requested": requested,
+                "wait": wait,
+                "sent": last_sent(eid),
+                "reported": reported,
+                "delivering": delivering,
+            }
+            if not is_ac:
+                # The opening RoomMind holds (command) and whether the boiler counts it open (confirmation)
+                opening = held_opening(eid)
+                entry["opening"] = None if opening is None else round(opening * 100)
+                entry["boiler_valve"] = self._boiler_manager.valve_status.get(eid)
+            if wait == "boiler_waiting":
+                boiler = self._boiler_manager.diagnostics()
+                entry["wait_detail"] = boiler["wait_reason"]
+                entry["retry_in_seconds"] = boiler["retry_in_seconds"]
+            chain.append(entry)
         return chain
 
     def _build_room_state_dict(
@@ -5479,6 +5499,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             if eid in valve_eids and mode == MODE_HEATING:
                 # The valve sits at the opening RoomMind holds; its hvac_action says only that it is open
                 held = held_opening(eid)
+                # Opened for the start, no hot water yet: the boiler's floor is no heat
+                if self._boiler_manager.state == BoilerState.PREOPENING:
+                    held = None
                 labels.append(held if held is not None else pf)
             elif action in running_actions:
                 labels.append(1.0)

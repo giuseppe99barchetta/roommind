@@ -103,3 +103,45 @@ describe("heatSourceStatus", () => {
     ).toMatch(/^Source strategy: /);
   });
 });
+
+describe("deviceChainLine and the boiler", () => {
+  test("a waiting radiator says why the boiler gives no water, the opening and the boiler's verdict", () => {
+    const line = deviceChainLine(
+      entry({
+        entity_id: "climate.trv",
+        type: "thermostat",
+        wait: "boiler_waiting",
+        wait_detail: "fault",
+        retry_in_seconds: 240,
+        opening: null,
+        boiler_valve: "opening_limited",
+        reported: { state: "off", hvac_action: "idle", setpoint: 7 },
+        delivering: false,
+      }),
+      hass,
+      "en",
+      0,
+    );
+    expect(line.secondary).toContain("waits for the boiler: fault");
+    expect(line.secondary).toMatch(/retry in 4\s?min/);
+    expect(line.secondary).toContain("boiler: opening below 10%");
+    expect(line.waiting).toBe(true);
+  });
+
+  test("a held valve shows its opening and the confirmation", () => {
+    const line = deviceChainLine(
+      entry({
+        entity_id: "climate.trv",
+        type: "thermostat",
+        opening: 15,
+        boiler_valve: "open",
+        delivering: true,
+      }),
+      hass,
+      "it",
+      0,
+    );
+    expect(line.secondary).toContain("valvola tenuta al 15%");
+    expect(line.secondary).toContain("caldaia: apertura confermata");
+  });
+});

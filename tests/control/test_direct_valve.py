@@ -759,3 +759,127 @@ async def test_a_resting_rooms_orphaned_valve_goes_back_without_a_target():
         await direct_valve.async_release_orphaned_valves(MagicMock(), {}, hand_back=True, no_hand_back={"climate.rest"})
     hand_back = {c.args[1]: c.kwargs["hand_back"] for c in release.await_args_list}
     assert hand_back == {"climate.rest": False, "climate.other": True}
+
+
+# --- the boiler's floor --------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_without_a_floor_a_low_demand_pins_the_exact_opening():
+    """No boiler: 3 % stays 3 %, as before."""
+    hass = _hass({OPEN: _number(), CLOSE: _number()})
+
+    await async_set_valve(hass, TRV, OPEN, CLOSE, 3, area_id="a")
+
+    assert _number_calls(hass) == [(OPEN, 3.0), (CLOSE, 97.0)]
+
+
+@pytest.mark.asyncio
+async def test_the_floor_lifts_a_low_demand_above_the_boilers_threshold():
+    """The live failure: 3/97 counted as closed and the boiler refused to start."""
+    hass = _hass({OPEN: _number(), CLOSE: _number()})
+
+    await async_set_valve(hass, TRV, OPEN, CLOSE, 3, area_id="a", floor=direct_valve.BOILER_VALVE_FLOOR_PERCENT)
+
+    assert _number_calls(hass) == [(OPEN, 15.0), (CLOSE, 85.0)]
+
+
+@pytest.mark.asyncio
+async def test_above_the_floor_the_demand_decides():
+    hass = _hass({OPEN: _number(), CLOSE: _number()})
+
+    await async_set_valve(hass, TRV, OPEN, CLOSE, 56, area_id="a", floor=15)
+
+    assert _number_calls(hass) == [(OPEN, 56.0), (CLOSE, 44.0)]
+
+
+@pytest.mark.asyncio
+async def test_a_valve_held_under_the_floor_goes_up_at_once():
+    """Neither the dwell nor the deadband keeps a valve below the boiler's minimum."""
+    states = {OPEN: _number(), CLOSE: _number()}
+    hass = _hass(states)
+    with patch.object(direct_valve, "_now", return_value=1000.0):
+        await async_set_valve(hass, TRV, OPEN, CLOSE, 12, area_id="a", target=21.0)
+    states[OPEN], states[CLOSE] = _number(12), _number(88)
+    hass.services.async_call.reset_mock()
+
+    with patch.object(direct_valve, "_now", return_value=1010.0):
+        await async_set_valve(hass, TRV, OPEN, CLOSE, 3, area_id="a", target=21.0, floor=15)
+
+    assert _number_calls(hass) == [(OPEN, 15.0), (CLOSE, 85.0)]
+    assert direct_valve.held_opening(TRV) == 0.15
+
+
+@pytest.mark.asyncio
+async def test_above_the_floor_the_dwell_still_holds():
+    states = {OPEN: _number(), CLOSE: _number()}
+    hass = _hass(states)
+    with patch.object(direct_valve, "_now", return_value=1000.0):
+        await async_set_valve(hass, TRV, OPEN, CLOSE, 40, area_id="a", target=21.0, floor=15)
+    states[OPEN], states[CLOSE] = _number(40), _number(60)
+    hass.services.async_call.reset_mock()
+
+    with patch.object(direct_valve, "_now", return_value=1060.0):
+        await async_set_valve(hass, TRV, OPEN, CLOSE, 3, area_id="a", target=21.0, floor=15)
+
+    assert _number_calls(hass) == []  # 40 stays for the dwell; it is above the floor anyway
+
+
+@pytest.mark.parametrize(("hi", "step"), [(99, 1), (100, 5), (255, 1), (100, 0.5)])
+@pytest.mark.asyncio
+async def test_the_floor_reads_back_as_open_on_any_range(hi, step):
+    """The boiler reads the degrees as a share of their range: both must be at least 10 %."""
+    hass = _hass({OPEN: _number(hi, hi=hi, step=step), CLOSE: _number(hi, hi=hi, step=step)})
+
+    await async_set_valve(hass, TRV, OPEN, CLOSE, 0, area_id="a", floor=direct_valve.BOILER_VALVE_FLOOR_PERCENT)
+
+    [(_, opening), (_, closing)] = _number_calls(hass)
+    assert opening / hi * 100 >= direct_valve.BOILER_VALVE_OPEN_PERCENT
+    assert 100 - closing / hi * 100 >= direct_valve.BOILER_VALVE_OPEN_PERCENT
+
+
+@pytest.mark.asyncio
+async def test_the_controller_passes_the_floor_to_a_heating_valve():
+    hass = _hass({TRV: _trv("off"), OPEN: _number(), CLOSE: _number()})
+    ctrl = _controller(hass, _valve_room())
+
+    await ctrl.async_apply(
+        MODE_HEATING,
+        TargetTemps(heat=21.0, cool=24.0),
+        power_fraction=0.03,
+        current_temp=20.9,
+        valve_floor_pct=15.0,
+    )
+
+    assert _number_calls(hass) == [(OPEN, 15.0), (CLOSE, 85.0)]
+
+
+@pytest.mark.asyncio
+async def test_the_floor_never_opens_a_valve_that_is_handed_back():
+    """Cooling, an excluded TRV (valve protection, boiler wait) or a plan without the radiator: released."""
+    for mode, exclude, plan in (
+        (MODE_COOLING, None, None),
+        (MODE_HEATING, {TRV}, None),
+        (
+            MODE_HEATING,
+            None,
+            HeatSourcePlan(
+                active_sources="secondary",
+                commands=[DeviceCommand(TRV, "boiler", "thermostat", False, 0.0, "x")],
+                reason="x",
+            ),
+        ),
+    ):
+        hass = _hass({TRV: _trv(), OPEN: _number(35), CLOSE: _number(65)})
+        ctrl = _controller(hass, _valve_room())
+        await ctrl.async_apply(
+            mode,
+            TargetTemps(heat=21.0, cool=24.0),
+            power_fraction=0.5,
+            current_temp=20.0,
+            exclude_eids=exclude,
+            heat_source_plan=plan,
+            valve_floor_pct=15.0,
+        )
+        assert (OPEN, 15.0) not in _number_calls(hass), mode
+        assert direct_valve.held_opening(TRV) is None

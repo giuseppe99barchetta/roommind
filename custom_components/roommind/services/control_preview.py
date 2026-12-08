@@ -83,6 +83,7 @@ def build_control_preview(
         }
     status = budget.status()
     boiler = coordinator._boiler_manager
+    diagnostics = boiler.diagnostics()
     return {
         "mode": mode,
         "read_only": True,
@@ -92,6 +93,10 @@ def build_control_preview(
         "power_sensor_healthy": status.sensor_healthy,
         "power_sensor_age_seconds": status.sensor_age_seconds,
         "boiler_state": boiler.state.value,
+        "boiler": {
+            key: diagnostics[key]
+            for key in ("wait_reason", "fault_reason", "start_in_seconds", "retry_in_seconds", "pending_valves")
+        },
         "boiler_demand_rooms": sorted(boiler.demand_rooms),
         "bypass_acknowledged": boiler.bypass_acknowledged,
         "rooms": simulated_rooms,

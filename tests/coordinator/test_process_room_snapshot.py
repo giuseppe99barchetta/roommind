@@ -54,6 +54,7 @@ NORMAL_ROOM_KEYS = {
     "mode",
     "commanded_mode",
     "boiler_wait",
+    "boiler_wait_reason",
     "heating_power",
     "device_setpoint",
     "window_open",

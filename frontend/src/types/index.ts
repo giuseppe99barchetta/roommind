@@ -54,6 +54,13 @@ export interface DeviceChainEntry {
   reported: { state: string; hvac_action: string | null; setpoint: number | null } | null;
   /** Heat or cold coming out (a thermostat: its valve open); null when not detectable. */
   delivering: boolean | null;
+  /** Thermostats: the opening RoomMind holds the valve at (%), null when it does not hold it. */
+  opening?: number | null;
+  /** Thermostats with a boiler: whether the boiler counts the valve open, or why not. */
+  boiler_valve?: string | null;
+  /** boiler_waiting: why the boiler gives no hot water now, and when a fault retries. */
+  wait_detail?: string | null;
+  retry_in_seconds?: number | null;
 }
 
 export interface RoomLiveData {

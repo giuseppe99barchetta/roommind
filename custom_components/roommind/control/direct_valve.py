@@ -24,6 +24,12 @@ from ..utils.temp_utils import celsius_to_ha_temp
 
 _LOGGER = logging.getLogger(__name__)
 
+# A valve the boiler counts as open: both its opening and its resting degree at least this far.
+BOILER_VALVE_OPEN_PERCENT = 10.0
+# What RoomMind holds a heating valve at, at least, while the boiler can deliver: the threshold
+# plus a margin, so rounding to an entity's step or a 0-99 range never lands under it.
+BOILER_VALVE_FLOOR_PERCENT = 15.0
+
 
 class _Held(NamedTuple):
     at: float  # monotonic
@@ -148,20 +154,28 @@ async def async_set_valve(
     target: float | None = None,
     urgent: bool = False,
     idle_opening: bool = False,
+    floor: float = 0.0,
 ) -> None:
-    """Hold the valve at ``opening_pct`` (0-100).
+    """Hold the valve at ``opening_pct`` (0-100), at least at ``floor``.
 
     A position that reached the device stays for ``VALVE_DWELL_SECONDS`` unless the room
     target (``target``) moved or the caller marks the change ``urgent``, and changes below
     ``VALVE_DEADBAND_PCT`` never go out. Every move costs motor noise and battery, while
     the radiator takes minutes to follow anyway; a 0.2 K sensor step alone moves the
     demand by 20 %. ``idle_opening``: the second entity is the opening while idle (#482).
+    A valve held below ``floor`` (the boiler's minimum) goes up at once, deadband and dwell aside.
     """
     if _stopped:
         return
-    pct = int(round(min(100.0, max(0.0, opening_pct))))
+    floor_pct = math.ceil(min(100.0, max(0.0, floor)))
+    pct = max(floor_pct, int(round(min(100.0, max(0.0, opening_pct)))))
     held = _valve_sent.get(climate_eid)
-    if held is not None and not held.partial and held.valve == (opening_eid, closing_eid, idle_opening):
+    if (
+        held is not None
+        and not held.partial
+        and held.valve == (opening_eid, closing_eid, idle_opening)
+        and held.pct >= floor_pct
+    ):
         target_moved = target is not None and (held.target is None or abs(target - held.target) > 0.05)
         if abs(pct - held.pct) < VALVE_DEADBAND_PCT or (
             not urgent and not target_moved and _now() - held.at < VALVE_DWELL_SECONDS

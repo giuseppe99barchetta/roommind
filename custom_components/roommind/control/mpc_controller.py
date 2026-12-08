@@ -1762,16 +1762,26 @@ class MPCController:
             series.append(q if q >= RESIDUAL_HEAT_CUTOFF else 0.0)
         return series
 
-    async def async_apply(self, mode: str, *args: Any, **kwargs: Any) -> None:
-        """Apply the determined mode (``_async_apply_modes``), then the TRVs' valve openings."""
+    async def async_apply(self, mode: str, *args: Any, valve_floor_pct: float = 0.0, **kwargs: Any) -> None:
+        """Apply the determined mode (``_async_apply_modes``), then the TRVs' valve openings.
+
+        ``valve_floor_pct``: the least opening of a heating valve (the boiler's minimum while it delivers).
+        """
         await self._async_apply_modes(mode, *args, **kwargs)
         if self._valve_entities:
             power_fraction = kwargs.get("power_fraction", args[1] if len(args) > 1 else 1.0)
             exclude = kwargs.get("exclude_eids", args[3] if len(args) > 3 else None) or set()
-            await self._async_sync_valves(mode, power_fraction, kwargs.get("heat_source_plan"), exclude)
+            await self._async_sync_valves(
+                mode, power_fraction, kwargs.get("heat_source_plan"), exclude, valve_floor_pct
+            )
 
     async def _async_sync_valves(
-        self, mode: str, power_fraction: float, plan: HeatSourcePlan | None, exclude: set[str]
+        self,
+        mode: str,
+        power_fraction: float,
+        plan: HeatSourcePlan | None,
+        exclude: set[str],
+        floor: float = 0.0,
     ) -> None:
         """Pin the valve of each TRV with direct valve control that heats now; hand the others back.
 
@@ -1781,6 +1791,7 @@ class MPCController:
         (idle, cooling, window, Managed Mode, parked) gets its regulation back. Excluded TRVs
         (boiler bypass, valve-protection cycle) belong to their owner and are not touched.
         After the climate commands: the setpoint goes out first, as without valve control.
+        ``floor`` raises only a heating valve, never one handed back.
         """
         plan_pf = {c.entity_id: c.power_fraction for c in plan.commands if c.active} if plan else None
         for eid, valve in self._valve_entities.items():
@@ -1798,6 +1809,7 @@ class MPCController:
                     area_id=self._area_id,
                     target=self._idle_targets.heat if self._idle_targets else None,
                     idle_opening=valve.idle_opening,
+                    floor=floor,
                 )
             else:
                 await async_release_valve(
