@@ -2,6 +2,8 @@
 
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from custom_components.roommind.managers.energy_manager import EnergyManager
 from custom_components.roommind.managers.power_budget_manager import PowerBudgetManager
 from custom_components.roommind.services.control_preview import build_control_preview
@@ -57,14 +59,15 @@ def test_preview_respects_disabled_global_control():
     hass.services.async_call.assert_not_called()
 
 
-def test_preview_does_not_reserve_power_for_window_blocked_room():
+@pytest.mark.parametrize("blocked", [{"window_open": True}, {"window_pending": True}])
+def test_preview_does_not_reserve_power_for_window_blocked_room(blocked):
     hass = MagicMock()
     hass.states.get.return_value = MagicMock(state="off")
     coordinator = MagicMock()
     coordinator._energy_manager = EnergyManager(hass)
     coordinator._boiler_manager.state.value = "off"
     coordinator._boiler_manager.demand_rooms = set()
-    coordinator.rooms = {"a": {"window_open": True}, "b": {"window_open": False}}
+    coordinator.rooms = {"a": blocked, "b": {"window_open": False}}
     coordinator._compressor_manager.check_can_activate.return_value = True
     coordinator._ac_start_budget_w.side_effect = lambda area, mode, nominal: (
         coordinator._energy_manager.budget_power_estimate(area, mode, nominal)[0]

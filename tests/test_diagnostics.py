@@ -14,6 +14,7 @@ from custom_components.roommind.diagnostics import (
     _build_model_info,
     async_get_config_entry_diagnostics,
 )
+from custom_components.roommind.managers.window_manager import WindowManager
 
 
 def _make_estimator():
@@ -62,6 +63,7 @@ def _make_coordinator(
     coordinator._model_manager._estimators = estimators or {}
 
     # Window manager
+    coordinator._window_manager = WindowManager()
     coordinator._window_manager._paused = window_paused or {}
     coordinator._window_manager._open_since = window_open_since or {}
     coordinator._window_manager._closed_since = window_closed_since or {}
@@ -833,3 +835,215 @@ def test_history_48h_leaves_occupancy_out():
 
     assert "occupancy" not in HISTORY_48H_FIELDS
     assert "room_temp" in HISTORY_48H_FIELDS
+
+
+def _wm_coordinator():
+    coordinator = MagicMock()
+    coordinator._window_manager = WindowManager()
+    return coordinator
+
+
+def _states(**by_id):
+    def get(eid):
+        value = by_id.get(eid)
+        if value is None:
+            return None
+        state, attrs = value
+        return MagicMock(state=state, attributes=attrs)
+
+    return MagicMock(side_effect=get)
+
+
+def test_window_block_names_public_holder_and_hides_private_one(hass):
+    """A contact holding the pause is named; a PIR configured as a window never appears."""
+    from custom_components.roommind.diagnostics import _build_window_state
+
+    coordinator = _wm_coordinator()
+    wm = coordinator._window_manager
+    states = {"binary_sensor.door": "on", "binary_sensor.pir": "on"}
+    wm.resolve_raw("room_a", states, private=frozenset({"binary_sensor.pir"}), public=frozenset({"binary_sensor.door"}))
+    wm.update("room_a", True, 0, 180)
+    hass.states.get = _states(
+        **{"binary_sensor.door": ("on", {}), "binary_sensor.pir": ("on", {"device_class": "motion"})}
+    )
+
+    info = _build_window_state(hass, coordinator, "room_a", {"window_sensors": list(states), "window_close_delay": 180})
+
+    assert info["paused"] is True
+    assert info["holding"] == ["binary_sensor.door"]
+    assert info["sensors"]["binary_sensor.door"]["state"] == "on"
+    assert info["sensors"]["binary_sensor.pir"] == {"redacted": True}
+    assert info["last_holders"]["sensors"] == ["binary_sensor.door"]
+
+
+def test_window_block_keeps_private_sensor_redacted_after_it_loses_its_class(hass):
+    """Observed as a motion sensor, then unavailable without device_class: still redacted."""
+    from custom_components.roommind.diagnostics import _build_window_state
+
+    coordinator = _wm_coordinator()
+    wm = coordinator._window_manager
+    wm.resolve_raw("room_a", {"binary_sensor.pir": "on"}, private=frozenset({"binary_sensor.pir"}))
+    wm.update("room_a", True, 0, 180)
+    wm.resolve_raw("room_a", {"binary_sensor.pir": "unavailable"})
+    hass.states.get = _states(**{"binary_sensor.pir": ("unavailable", {})})
+
+    info = _build_window_state(hass, coordinator, "room_a", {"window_sensors": ["binary_sensor.pir"]})
+
+    assert info["sensors"]["binary_sensor.pir"] == {"redacted": True}
+    assert info["holding"] == []
+    assert info["last_holders"] is None  # not even the time a private sensor held the pause
+
+
+def test_window_block_hides_holder_removed_from_occupancy_mid_countdown(hass):
+    """A helper that was an occupancy sensor while it held the pause stays out of last_holders."""
+    from custom_components.roommind.diagnostics import _build_window_state
+
+    coordinator = _wm_coordinator()
+    wm = coordinator._window_manager
+    eid = "input_boolean.helper"
+    wm.resolve_raw("room_a", {eid: "on"}, private=frozenset({eid}))
+    wm.update("room_a", True, 0, 180)
+    wm.resolve_raw("room_a", {eid: "off"}, public=frozenset({eid}))  # now only a window sensor
+    wm.update("room_a", False, 0, 180)
+    hass.states.get = _states(**{eid: ("off", {})})
+
+    info = _build_window_state(hass, coordinator, "room_a", {"window_sensors": [eid], "window_close_delay": 180})
+
+    assert info["paused"] is True and info["unlock_in"] is not None
+    assert info["last_holders"] is None
+
+
+def test_window_block_explains_a_public_contact_dropout(hass):
+    """Two contacts drop out after opposite readings: only the open one holds, both show their dropout."""
+    from custom_components.roommind.diagnostics import _build_window_state
+
+    coordinator = _wm_coordinator()
+    wm = coordinator._window_manager
+    public = frozenset({"binary_sensor.a", "binary_sensor.b"})
+    wm.resolve_raw("room_a", {"binary_sensor.a": "on", "binary_sensor.b": "off"}, public=public)
+    wm.update("room_a", True, 0, 180)
+    wm.resolve_raw("room_a", {"binary_sensor.a": "unavailable", "binary_sensor.b": "unavailable"})
+    hass.states.get = _states(**{"binary_sensor.a": ("unavailable", {}), "binary_sensor.b": ("unavailable", {})})
+
+    info = _build_window_state(hass, coordinator, "room_a", {"window_sensors": sorted(public)})
+
+    assert info["holding"] == ["binary_sensor.a"]
+    assert info["sensors"]["binary_sensor.a"]["last_known"] == "open"
+    assert info["sensors"]["binary_sensor.b"]["last_known"] == "closed"
+    assert info["sensors"]["binary_sensor.a"]["unavailable_for"] == 0
+
+
+def test_window_block_hides_another_rooms_occupancy_helper(hass):
+    """An occupancy helper of room A used as a window in room B stays private in B's export."""
+    from custom_components.roommind.diagnostics import _build_window_state
+
+    coordinator = _wm_coordinator()
+    wm = coordinator._window_manager
+    eid = "input_boolean.someone_home"
+    wm.resolve_raw("room_b", {eid: "on"}, private=frozenset({eid}))
+    wm.update("room_b", True, 0, 180)
+    hass.states.get = _states(**{eid: ("on", {})})
+
+    info = _build_window_state(hass, coordinator, "room_b", {"window_sensors": [eid]}, {eid})
+
+    assert info["sensors"][eid] == {"redacted": True}
+    assert info["holding"] == []
+    assert info["last_holders"] is None
+
+
+def test_window_block_later_private_class_vetoes_an_old_public_holder(hass):
+    """Public holder, closed, then a motion class, then a dropout without it: the old record stays hidden."""
+    from custom_components.roommind.diagnostics import _build_window_state
+
+    coordinator = _wm_coordinator()
+    wm = coordinator._window_manager
+    eid = "binary_sensor.contact"
+    wm.resolve_raw("room_a", {eid: "on"}, public=frozenset({eid}))
+    wm.update("room_a", True, 0, 180)
+    wm.resolve_raw("room_a", {eid: "off"}, private=frozenset({eid}))  # now reports as motion
+    wm.update("room_a", False, 0, 180)
+    wm.resolve_raw("room_a", {eid: "unavailable"})
+    hass.states.get = _states(**{eid: ("unavailable", {})})
+
+    info = _build_window_state(hass, coordinator, "room_a", {"window_sensors": [eid], "window_close_delay": 180})
+
+    assert info["sensors"][eid] == {"redacted": True}
+    assert info["last_holders"] is None
+
+
+def test_window_block_mixed_holders_keep_the_time_for_the_public_one(hass):
+    from custom_components.roommind.diagnostics import _build_window_state
+
+    coordinator = _wm_coordinator()
+    wm = coordinator._window_manager
+    states = {"binary_sensor.door": "on", "binary_sensor.pir": "on"}
+    wm.resolve_raw("room_a", states, private=frozenset({"binary_sensor.pir"}), public=frozenset({"binary_sensor.door"}))
+    wm.update("room_a", True, 0, 180)
+    closed = {"binary_sensor.door": "off", "binary_sensor.pir": "off"}
+    wm.resolve_raw("room_a", closed, private=frozenset({"binary_sensor.pir"}), public=frozenset({"binary_sensor.door"}))
+    wm.update("room_a", False, 0, 180)
+    hass.states.get = _states(
+        **{"binary_sensor.door": ("off", {}), "binary_sensor.pir": ("off", {"device_class": "motion"})}
+    )
+
+    info = _build_window_state(hass, coordinator, "room_a", {"window_sensors": list(states), "window_close_delay": 180})
+
+    assert info["last_holders"]["sensors"] == ["binary_sensor.door"]
+    assert "observed_ago" in info["last_holders"]
+
+
+def test_entity_states_redact_another_rooms_occupancy_sensor(hass):
+    from custom_components.roommind.diagnostics import _build_entity_states
+
+    hass.states.get = MagicMock(return_value=MagicMock(state="on", attributes={}, last_changed=MagicMock()))
+    entities = _build_entity_states(
+        hass, {"window_sensors": ["input_boolean.someone_home"]}, {"input_boolean.someone_home"}
+    )
+    assert entities["input_boolean.someone_home"] == {"state": "redacted"}
+
+
+@pytest.mark.asyncio
+async def test_full_export_keeps_a_window_pir_redacted_after_it_loses_its_class(hass, mock_config_entry):
+    """Both the window block and the entities section hide a PIR that turned unavailable without a class."""
+    from datetime import datetime
+
+    store = MagicMock()
+    store.get_settings.return_value = {}
+    store.get_rooms.return_value = {"room_a": {"window_sensors": ["binary_sensor.pir"]}}
+    coordinator = _make_coordinator()
+    wm = coordinator._window_manager
+    wm.resolve_raw("room_a", {"binary_sensor.pir": "on"}, private=frozenset({"binary_sensor.pir"}))
+    wm.update("room_a", True, 0, 180)
+    wm.resolve_raw("room_a", {"binary_sensor.pir": "unavailable"})
+    hass.data[DOMAIN] = {"store": store, "coordinator": coordinator}
+    hass.states.get = MagicMock(
+        return_value=MagicMock(state="unavailable", attributes={}, last_changed=datetime.now(UTC))
+    )
+
+    result = await async_get_config_entry_diagnostics(hass, mock_config_entry)
+
+    room = result["rooms"]["room_a"]
+    assert room["entities"]["binary_sensor.pir"] == {"state": "redacted"}
+    assert room["window"]["sensors"]["binary_sensor.pir"] == {"redacted": True}
+
+
+def test_window_block_hides_a_private_holder_removed_from_the_room(hass):
+    """Public holder, then private, then removed from window_sensors mid-countdown: never named again."""
+    from custom_components.roommind.diagnostics import _build_window_state
+
+    coordinator = _wm_coordinator()
+    wm = coordinator._window_manager
+    eid = "binary_sensor.contact"
+    other = "binary_sensor.other"
+    wm.resolve_raw("room_a", {eid: "on", other: "off"}, public=frozenset({eid, other}))
+    wm.update("room_a", True, 0, 180)
+    wm.resolve_raw("room_a", {eid: "off", other: "off"}, private=frozenset({eid}), public=frozenset({other}))
+    wm.update("room_a", False, 0, 180)
+    wm.resolve_raw("room_a", {other: "off"}, public=frozenset({other}))  # contact removed from the room
+    wm.update("room_a", False, 0, 180)
+    hass.states.get = _states(**{eid: ("unavailable", {}), other: ("off", {})})
+
+    info = _build_window_state(hass, coordinator, "room_a", {"window_sensors": [other], "window_close_delay": 180})
+
+    assert info["paused"] is True
+    assert info["last_holders"] is None

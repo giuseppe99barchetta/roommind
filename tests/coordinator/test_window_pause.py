@@ -1082,3 +1082,100 @@ async def test_dehumidifier_window_view_keeps_an_open_window_that_drops_out(hass
         side_effect=make_mock_states_get(window_sensors={"binary_sensor.living_room_window": "unavailable"})
     )
     assert coordinator._is_window_open(room) is False
+
+
+def _window_room(hass, **extra):
+    room = {**SAMPLE_ROOM, "window_sensors": ["binary_sensor.living_room_window"], **extra}
+    hass.data = {"roommind": {"store": _make_store_mock({"living_room_abc12345": room})}}
+    hass.services.async_call = AsyncMock()
+    return room
+
+
+def _window_state(hass, state, **kw):
+    hass.states.get = MagicMock(
+        side_effect=make_mock_states_get(window_sensors={"binary_sensor.living_room_window": state}, **kw)
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("state", "reason", "pending"), [("on", "window_open", False), ("unknown", "window_pending", True)]
+)
+async def test_window_block_names_its_reason(hass, mock_config_entry, state, reason, pending):
+    """A window block reports why instead of the generic 'inactive'."""
+    _window_room(hass)
+    _window_state(hass, state)
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    room = (await coordinator._async_update_data())["rooms"]["living_room_abc12345"]
+    assert room["mode"] == "idle"
+    assert room["heat_source_reason"] == reason
+    assert room["window_pending"] is pending
+    assert room["heat_source"] == "inactive"
+
+
+@pytest.mark.asyncio
+async def test_window_closed_keeps_the_ordinary_reason(hass, mock_config_entry):
+    _window_room(hass)
+    _window_state(hass, "off")
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    room = (await coordinator._async_update_data())["rooms"]["living_room_abc12345"]
+    assert room["heat_source_reason"] == "inactive"
+    assert room["window_pending"] is False
+
+
+@pytest.mark.asyncio
+async def test_window_blocks_and_releases_cooling(hass, mock_config_entry):
+    """Cooling goes through the same window gate as heating."""
+    _window_room(
+        hass,
+        thermostats=[],
+        acs=["climate.living_room"],
+        devices=[{"entity_id": "climate.living_room", "type": "ac", "role": "auto", "heating_system_type": ""}],
+        climate_mode="cool_only",
+        window_close_delay=0,
+    )
+    ac = ("cool", {"current_temperature": 28.0, "temperature": 24.0, "hvac_modes": ["off", "cool"]})
+    _window_state(hass, "on", temp="28.0", outdoor_temp="30.0", extra={"climate.living_room": ac})
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    room = (await coordinator._async_update_data())["rooms"]["living_room_abc12345"]
+    assert room["mode"] == "idle"
+    assert room["window_open"] is True
+    assert room["heat_source_reason"] == "window_open"
+
+    _window_state(hass, "off", temp="28.0", outdoor_temp="30.0", extra={"climate.living_room": ac})
+    room = (await coordinator._async_update_data())["rooms"]["living_room_abc12345"]
+    assert room["window_open"] is False
+    assert room["mode"] == "cooling"
+
+
+@pytest.mark.asyncio
+async def test_k_window_not_learned_during_close_countdown(hass, mock_config_entry):
+    """Once every contact reads 'off', the close delay must not train the window-loss coefficient."""
+    _window_room(hass, window_close_delay=600)
+    _window_state(hass, "on")
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    with patch.object(
+        coordinator._model_manager, "update_window_open", wraps=coordinator._model_manager.update_window_open
+    ) as win_update:
+        await coordinator._async_update_data()
+        await coordinator._async_update_data()
+        assert win_update.call_args.kwargs["learn_k_window"] is True
+        _window_state(hass, "off")
+        await coordinator._async_update_data()
+    assert coordinator._window_manager.is_paused("living_room_abc12345")
+    assert win_update.call_args.kwargs["learn_k_window"] is False
+
+
+@pytest.mark.asyncio
+async def test_another_rooms_occupancy_sensor_is_classified_private(hass, mock_config_entry):
+    """The per-cycle occupancy set covers every room, so a shared helper is private as a window too."""
+    helper = "binary_sensor.living_room_window"
+    room = {**SAMPLE_ROOM, "window_sensors": [helper]}
+    other = {**SAMPLE_ROOM, "area_id": "bedroom_x", "occupancy_sensors": [helper]}
+    store = _make_store_mock({"living_room_abc12345": room, "bedroom_x": other})
+    hass.data = {"roommind": {"store": store}}
+    hass.services.async_call = AsyncMock()
+    _window_state(hass, "off")
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    await coordinator._async_update_data()
+    assert coordinator._window_manager._privacy["living_room_abc12345"][helper] is True

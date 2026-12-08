@@ -497,7 +497,7 @@ async def test_a_request_that_waits_for_something_else_blocks_nobody(hass, mock_
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("blocker", [None, "window", "temperature", "held"])
+@pytest.mark.parametrize("blocker", [None, "window", "window_pending", "temperature", "held"])
 async def test_a_refused_request_that_cannot_start_is_kept_but_blocks_nobody(hass, mock_config_entry, blocker):
     home = ManualHome(hass, mock_config_entry)
     home.meter(3900)
@@ -508,6 +508,9 @@ async def test_a_refused_request_that_cannot_start_is_kept_but_blocks_nobody(has
     state = {"requested_mode": "heating", "current_temp": 20.5, "window_open": False}
     if blocker == "window":
         state.update(requested_mode="idle", window_open=True)
+    elif blocker == "window_pending":
+        # An unresolved sensor forces idle without saying the room needs nothing: the priority stays
+        state.update(requested_mode="idle", window_pending=True)
     elif blocker == "temperature":
         state.update(requested_mode="idle", current_temp=None)
     with patch("custom_components.roommind.coordinator.is_held", return_value=blocker == "held"):

@@ -114,6 +114,7 @@ NORMAL_ROOM_KEYS = {
     "smart_ventilation_until",
     "window_impact_c",
     "window_open_minutes",
+    "window_pending",
     "window_recovery_minutes",
     "window_recovery_progress",
 }

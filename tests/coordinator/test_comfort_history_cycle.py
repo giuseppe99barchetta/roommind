@@ -65,7 +65,9 @@ _STATE = {"current_temp": 21.0, "heat_target": 21.0, "cool_target": 25.0, "curre
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("skip", [{"window_open": True}, {"force_off": True}, {"current_temp": None}])
+@pytest.mark.parametrize(
+    "skip", [{"window_open": True}, {"window_pending": True}, {"force_off": True}, {"current_temp": None}]
+)
 async def test_only_a_room_meant_to_be_at_its_target_is_recorded(hass, mock_config_entry, skip):
     home = _home(hass, mock_config_entry)
     _now(home, {}, {**_STATE, **skip}, 21.0)

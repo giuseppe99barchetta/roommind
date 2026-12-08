@@ -204,6 +204,7 @@ from .utils.humidity_targets import current_season, room_humidity_target
 from .utils.mold_utils import absolute_humidity, airing_recommended, mold_exposure_hours
 from .utils.night_mode import apply_night_targets, night_phase
 from .utils.notification_utils import NotificationThrottler, async_send_mold_notification, dismiss_mold_notification
+from .utils.privacy import all_occupancy_sensors, is_private_entity
 from .utils.schedule_utils import resolve_schedule_index
 from .utils.sensor_utils import read_sensor_value
 from .utils.temp_utils import celsius_delta_to_ha, celsius_to_ha_temp, ha_temp_to_celsius, ha_temp_unit_str
@@ -472,6 +473,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._outdoor_unavailable_cycles: int = 0
         self._outdoor_warning_sent: bool = False
         self._window_manager = WindowManager()
+        # Occupancy sensors of every room, resting ones too: refreshed once per cycle
+        self._occupancy_sensors: set[str] = set()
         self._window_impact_manager = WindowImpactManager()
         self._window_notification_throttler = NotificationThrottler()
         self._previous_modes: dict[str, str] = {}
@@ -649,8 +652,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         5. Returns state dict consumed by sensor entities
         """
         store = self.hass.data[DOMAIN]["store"]
+        all_rooms = store.get_rooms()
+        self._occupancy_sensors = all_occupancy_sensors(all_rooms)
         # Running rooms only: a room whose area was deleted rests (#494)
-        rooms = rooms_with_area(self.hass, store.get_rooms())
+        rooms = rooms_with_area(self.hass, all_rooms)
         command_generations = self._manual_command_generations.copy()
 
         # Read outdoor sensors from global settings
@@ -1295,6 +1300,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             temp is None
             or target is None
             or state.get("window_open")
+            or state.get("window_pending")
             or state.get("force_off")
             or room.get("is_outdoor")
             or not room.get("climate_control_enabled", True)
@@ -2326,7 +2332,12 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         if budget.priority_choice(area_id) != _manual_choice(room):
             return  # None, or newer than this cycle's snapshot
         # A failed room, an open window or a missing temperature says nothing about the need
-        ready = state is not None and state.get("current_temp") is not None and not state.get("window_open")
+        ready = (
+            state is not None
+            and state.get("current_temp") is not None
+            and not state.get("window_open")
+            and not state.get("window_pending")
+        )
         if ready and state is not None and state.get("requested_mode", MODE_IDLE) == MODE_IDLE:
             budget.release_priority(area_id)
             return
@@ -2866,7 +2877,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         window_states = self._read_window_states(room)
         # A sensor without a state waits out the grace period like an unavailable one:
         # a missing registry entry does not prove deletion (YAML entities have none).
-        raw_state = self._window_manager.resolve_raw(area_id, window_states)
+        private_sensors, public_sensors = self._window_privacy(room)
+        raw_state = self._window_manager.resolve_raw(
+            area_id, window_states, private=private_sensors, public=public_sensors
+        )
         # Pending: sensors unavailable and no state known yet (typically right after
         # a restart). Keep the current pause state and send no commands; update()
         # is skipped so the first real reading still counts as the first observation (#437).
@@ -3977,6 +3991,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             self._preconditioning_started_at.pop(area_id, None)
             room_state["preconditioning_started_at"] = None
         room_state["window_open_minutes"] = window_open_minutes
+        room_state["window_pending"] = window_pending
+        if heat_source_plan is None and (window_open or window_pending):
+            # Name the block instead of the generic "inactive"; an unresolved sensor is what holds release
+            room_state["heat_source_reason"] = "window_pending" if window_pending else "window_open"
         room_state["window_impact_c"] = window_impact_c
         room_state["window_recovery_minutes"] = window_recovery_minutes
         room_state["window_recovery_progress"] = round(window_recovery_progress, 2)
@@ -4099,6 +4117,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         counted = not (
             temp is None
             or state.get("window_open")
+            or state.get("window_pending")
             or state.get("force_off")
             or room.get("is_outdoor")
             or not room.get("climate_control_enabled", True)
@@ -4282,6 +4301,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 can_cool=can_cool,
                 dt_minutes=UPDATE_INTERVAL / 60.0,
                 q_occupancy=q_occupancy,
+                window_confirmed=self._window_manager.confirmed_open(area_id),
             )
             self._model_inputs.note(
                 area_id,
@@ -5853,6 +5873,20 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             state = self.hass.states.get(entity_id)
             states[entity_id] = state.state if state else None
         return states
+
+    def _window_privacy(self, room: dict) -> tuple[frozenset[str], frozenset[str]]:
+        """Window sensors that reveal presence, and those reliably read as not revealing it (diagnostics)."""
+        # An occupancy sensor of any room reveals presence, also as another room's window
+        occupancy = self._occupancy_sensors | set(room.get("occupancy_sensors") or [])
+        private: set[str] = set()
+        public: set[str] = set()
+        for entity_id in room.get("window_sensors", []):
+            state = self.hass.states.get(entity_id)
+            if is_private_entity(entity_id, state, occupancy):
+                private.add(entity_id)
+            elif state is not None and state.state not in ("unavailable", "unknown"):
+                public.add(entity_id)
+        return frozenset(private), frozenset(public)
 
     def _is_window_open(self, room: dict) -> bool:
         """Return True if a window/door is open, or its state is still unresolved.

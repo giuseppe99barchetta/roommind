@@ -71,7 +71,9 @@ async def test_a_room_waiting_for_the_margin_is_counted(hass, mock_config_entry)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", [{"window_open": True}, {"force_off": True}, {"current_temp": None}])
+@pytest.mark.parametrize(
+    "change", [{"window_open": True}, {"window_pending": True}, {"force_off": True}, {"current_temp": None}]
+)
 async def test_comfort_ignores_rooms_that_should_not_be_warm(hass, mock_config_entry, change):
     home = Cycle(hass, mock_config_entry)
     state = {"current_temp": 20.0, "heat_target": 21.0}

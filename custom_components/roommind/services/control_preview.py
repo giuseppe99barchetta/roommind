@@ -62,7 +62,7 @@ def build_control_preview(
         enabled = bool(settings.get("climate_control_active", True)) and room.get("climate_control_enabled", True)
         if room.get("is_outdoor") or not enabled:
             reason = "control_disabled"
-        elif live.get("window_open") or live.get("force_off"):
+        elif live.get("window_open") or live.get("window_pending") or live.get("force_off"):
             reason = "room_safety"
         elif not physical_running and not fitting:
             reason = "max_active" if blocks == {"max_active"} else "compressor_protection"

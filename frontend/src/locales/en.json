@@ -737,6 +737,7 @@
   "hero.window_recovery": "Estimated recovery after closing: {minutes} min",
   "insights.decision.title": "Why RoomMind is acting",
   "insights.decision.window_open": "Climate control is paused because a window is open.",
+  "insights.decision.window_pending": "Climate control is waiting for a window sensor to report its state.",
   "insights.decision.power_budget": "Climate demand is limited by the configured power budget.",
   "insights.decision.compressor_min_off": "The compressor is waiting for its minimum off time.",
   "insights.decision.compressor_min_run": "The compressor is completing its minimum run time.",
@@ -1936,5 +1937,7 @@
   "heat_source.reason_minimum_dwell": "keeps its source for the minimum time",
   "heat_source.reason_energy_hold": "the source a suspension leaves",
   "heat_source.reason_manual_choice": "manual source choice",
-  "heat_source.reason_boiler_waiting_ac_fallback": "AC while the boiler waits"
+  "heat_source.reason_boiler_waiting_ac_fallback": "AC while the boiler waits",
+  "heat_source.reason_window_open": "blocked by an open window",
+  "heat_source.reason_window_pending": "waiting for a window sensor"
 }

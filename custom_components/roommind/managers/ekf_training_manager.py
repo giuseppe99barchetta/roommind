@@ -86,6 +86,7 @@ class EkfTrainingManager:
         dt_minutes: float,
         q_occupancy: float = 0.0,
         source_fractions: tuple[float, float] | None = None,
+        window_confirmed: bool = True,
     ) -> None:
         """Process an EKF training step for a room.
 
@@ -108,13 +109,14 @@ class EkfTrainingManager:
             self.clear(area_id)
             # Always track temperature state to prevent stale _x[0]
             # when normal learning resumes.  Only learn k_window when
-            # the signal is clean (no residual heat) and _x[0] is current.
+            # the signal is clean (no residual heat), _x[0] is current and the
+            # window was seen open at both ends (not a dropout or a closed countdown).
             self._model_manager.update_window_open(
                 area_id,
                 current_temp,
                 T_outdoor,
                 dt_minutes,
-                learn_k_window=(window_open and q_residual == 0.0 and was_current),
+                learn_k_window=(window_open and window_confirmed and q_residual == 0.0 and was_current),
             )
             self._synced.add(area_id)
             self._current.add(area_id)

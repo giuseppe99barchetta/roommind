@@ -46,3 +46,13 @@ def test_automatic_mold_drying_does_not_masquerade_as_humidity_comfort():
 
 def test_humidity_comfort_still_has_its_own_reason():
     assert build_decision_reasons({"mode": "idle", "humidity_action": "dehumidifying"}) == ["humidity_comfort"]
+
+
+def test_window_pending_is_its_own_reason():
+    assert build_decision_reasons({"mode": "idle", "window_pending": True}) == ["window_pending"]
+
+
+def test_window_heat_source_reasons_do_not_add_a_heat_source_reason():
+    for reason in ("window_open", "window_pending"):
+        assert "heat_source" not in build_decision_reasons({"mode": "idle", "heat_source_reason": reason})
+    assert "heat_source" in build_decision_reasons({"heat_source_reason": "manual_choice"})

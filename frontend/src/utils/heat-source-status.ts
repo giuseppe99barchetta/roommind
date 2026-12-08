@@ -5,6 +5,8 @@ import { formatClock } from "./room-state";
 
 // Reasons that say nothing worth showing: no plan, or nothing to heat
 const SILENT = new Set(["", "inactive", "target_reached", "delta_t <= 0"]);
+// A window block is not a source switch: the switch time would read as when the block began
+const UNTIMED = new Set(["window_open", "window_pending"]);
 
 export function heatSourceStatus(
   live: Partial<RoomLiveData> | undefined,
@@ -23,7 +25,7 @@ export function heatSourceStatus(
   // Free-text reasons of the legacy routing have no key: nothing is shown for them
   if (text !== key) {
     parts.push(text);
-    if (live?.heat_source_changed_at)
+    if (live?.heat_source_changed_at && !UNTIMED.has(reason))
       parts.push(
         localize("heat_source.since", language, {
           time: formatClock(live.heat_source_changed_at, language, now),

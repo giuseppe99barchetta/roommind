@@ -486,6 +486,7 @@ async def websocket_list_rooms(
             "heating_power": live.get("heating_power", 0),
             "device_setpoint": live.get("device_setpoint"),
             "window_open": live.get("window_open", False),
+            "window_pending": live.get("window_pending", False),
             **build_override_live(
                 room_config,
                 suppressed=is_override_suppressed(room_config, settings, live.get("presence_away", False)),

@@ -1158,6 +1158,7 @@ async def test_list_rooms_includes_readiness_and_ordered_decision_reasons(ws_has
     room = connection.send_result.call_args[0][1]["rooms"]["studio"]
     assert room["readiness"]["level"] == "ready"
     assert room["live"]["decision_reasons"] == ["window_open", "power_budget"]
+    assert room["live"]["window_pending"] is False
     assert room["live"]["device_chain"] == [{"entity_id": "climate.studio_trv", "wait": "boiler_waiting"}]
     assert room["live"]["heat_source_changed_at"] == 1700000000
     assert room["live"]["power_budget_estimates"]["cooling"] == {
@@ -3584,3 +3585,36 @@ async def test_thermal_reset_all_also_clears_configured_rooms_without_a_model(ws
 
     removed = [c.args[0] for c in coordinator.history_store.remove_room.call_args_list]
     assert sorted(removed) == ["resting", "room_a", "room_b"]  # each room once
+
+
+@pytest.mark.asyncio
+async def test_list_rooms_publishes_window_pending(ws_hass, store, connection):
+    """A room waiting for its window sensor says so in live data and decision reasons."""
+    await store.async_load()
+    await _save_room(
+        ws_hass,
+        connection,
+        {
+            "id": 2,
+            "type": "roommind/rooms/save",
+            "area_id": "studio",
+            "thermostats": ["climate.studio_trv"],
+            "temperature_sensor": "sensor.studio_temp",
+        },
+    )
+    connection.send_result.reset_mock()
+    coordinator = MagicMock()
+    coordinator.rooms = {
+        "studio": {"current_temp": 20.0, "mode": "idle", "window_pending": True, "heat_source_reason": "window_pending"}
+    }
+    coordinator.outdoor_temp_effective = 7.0
+    coordinator.outdoor_humidity = None
+    coordinator.async_request_refresh = AsyncMock()
+    ws_hass.data[DOMAIN]["coordinator"] = coordinator
+
+    await _list_rooms(ws_hass, connection, {"id": 3, "type": "roommind/rooms/list"})
+
+    live = connection.send_result.call_args[0][1]["rooms"]["studio"]["live"]
+    assert live["window_pending"] is True
+    assert live["heat_source_reason"] == "window_pending"
+    assert live["decision_reasons"] == ["window_pending"]

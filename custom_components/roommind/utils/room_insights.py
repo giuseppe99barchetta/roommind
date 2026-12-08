@@ -43,6 +43,8 @@ def build_decision_reasons(live: dict) -> list[str]:
     reasons: list[str] = []
     if live.get("window_open"):
         reasons.append("window_open")
+    if live.get("window_pending"):
+        reasons.append("window_pending")
     if live.get("power_budget_blocked"):
         reasons.append("power_budget")
     if live.get("compressor_protection_active"):
@@ -59,7 +61,7 @@ def build_decision_reasons(live: dict) -> list[str]:
         reasons.append("smart_ventilation")
     if live.get("preconditioning_active"):
         reasons.append("preconditioning")
-    if live.get("heat_source_reason") and live.get("heat_source_reason") != "inactive":
+    if live.get("heat_source_reason") not in (None, "", "inactive", "window_open", "window_pending"):
         reasons.append("heat_source")
     if not reasons:
         reasons.append(f"mode_{live.get('mode', 'idle')}")

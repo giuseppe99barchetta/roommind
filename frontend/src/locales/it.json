@@ -737,6 +737,7 @@
   "hero.window_recovery": "Recupero stimato dopo la chiusura: {minutes} min",
   "insights.decision.title": "Perché RoomMind sta agendo",
   "insights.decision.window_open": "Il controllo clima è in pausa perché una finestra è aperta.",
+  "insights.decision.window_pending": "Il controllo clima attende che un sensore finestra comunichi il suo stato.",
   "insights.decision.power_budget": "La richiesta climatica è limitata dal budget di potenza configurato.",
   "insights.decision.compressor_min_off": "Il compressore attende il tempo minimo di spegnimento.",
   "insights.decision.compressor_min_run": "Il compressore sta completando il tempo minimo di funzionamento.",
@@ -1936,5 +1937,7 @@
   "heat_source.reason_minimum_dwell": "mantiene la fonte per il tempo minimo",
   "heat_source.reason_energy_hold": "la fonte lasciata da una sospensione",
   "heat_source.reason_manual_choice": "scelta manuale della fonte",
-  "heat_source.reason_boiler_waiting_ac_fallback": "AC mentre la caldaia attende"
+  "heat_source.reason_boiler_waiting_ac_fallback": "AC mentre la caldaia attende",
+  "heat_source.reason_window_open": "bloccato da una finestra aperta",
+  "heat_source.reason_window_pending": "in attesa di un sensore finestra"
 }

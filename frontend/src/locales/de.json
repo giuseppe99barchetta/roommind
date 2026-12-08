@@ -737,6 +737,7 @@
   "hero.window_recovery": "Geschaetzte Erholung nach dem Schliessen: {minutes} Min.",
   "insights.decision.title": "Warum RoomMind eingreift",
   "insights.decision.window_open": "Die Klimaregelung ist pausiert, da ein Fenster geöffnet ist.",
+  "insights.decision.window_pending": "Die Klimaregelung wartet, bis ein Fenstersensor seinen Zustand meldet.",
   "insights.decision.power_budget": "Der Klimabedarf wird durch das konfigurierte Leistungsbudget begrenzt.",
   "insights.decision.compressor_min_off": "Der Kompressor wartet auf seine minimale Ausschaltzeit.",
   "insights.decision.compressor_min_run": "Der Kompressor schließt seine minimale Laufzeit ab.",
@@ -1936,5 +1937,7 @@
   "heat_source.reason_minimum_dwell": "behält die Quelle für die Mindestzeit",
   "heat_source.reason_energy_hold": "die Quelle, die eine Sperre übrig lässt",
   "heat_source.reason_manual_choice": "manuelle Wahl der Quelle",
-  "heat_source.reason_boiler_waiting_ac_fallback": "Klimaanlage, während der Kessel wartet"
+  "heat_source.reason_boiler_waiting_ac_fallback": "Klimaanlage, während der Kessel wartet",
+  "heat_source.reason_window_open": "durch ein offenes Fenster blockiert",
+  "heat_source.reason_window_pending": "wartet auf einen Fenstersensor"
 }

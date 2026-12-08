@@ -132,6 +132,23 @@ class TestProcess:
         assert kwargs["learn_k_window"] is True
         assert "r1" not in mgr._accumulated_dt
 
+    def test_window_open_no_learn_without_confirmed_opening(self, mgr, model_manager):
+        """A pause no contact confirms open (close countdown, dropout) does not learn k_window."""
+        mgr._accumulated_dt["r1"] = 3.0
+        mgr._accumulated_mode["r1"] = "heat"
+        mgr._accumulated_pf["r1"] = 1.0
+        mgr.process(
+            "r1",
+            **self.COMMON,
+            ekf_mode="heat",
+            ekf_pf=1.0,
+            window_open=True,
+            raw_open=False,
+            window_confirmed=False,
+        )
+        _, kwargs = model_manager.update_window_open.call_args
+        assert kwargs["learn_k_window"] is False
+
     def test_window_open_no_learn_with_residual(self, mgr, model_manager):
         """Window open with q_residual > 0 → learn_k_window=False."""
         mgr.process(

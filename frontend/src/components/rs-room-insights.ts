@@ -11,6 +11,7 @@ import "./shared/rs-list-row";
 
 export const DECISION_KEYS: Record<string, TranslationKey> = {
   window_open: "insights.decision.window_open",
+  window_pending: "insights.decision.window_pending",
   power_budget: "insights.decision.power_budget",
   compressor_min_off: "insights.decision.compressor_min_off",
   compressor_max_active: "insights.decision.compressor_max_active",

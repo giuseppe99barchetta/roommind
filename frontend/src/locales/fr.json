@@ -737,6 +737,7 @@
   "hero.window_recovery": "Retour estime apres fermeture : {minutes} min",
   "insights.decision.title": "Pourquoi RoomMind agit",
   "insights.decision.window_open": "La régulation climatique est en pause car une fenêtre est ouverte.",
+  "insights.decision.window_pending": "La régulation climatique attend qu'un capteur de fenêtre indique son état.",
   "insights.decision.power_budget": "La demande climatique est limitée par le budget de puissance configuré.",
   "insights.decision.compressor_min_off": "Le compresseur attend sa durée d'arrêt minimale.",
   "insights.decision.compressor_min_run": "Le compresseur termine sa durée de fonctionnement minimale.",
@@ -1936,5 +1937,7 @@
   "heat_source.reason_minimum_dwell": "garde sa source pendant la durée minimale",
   "heat_source.reason_energy_hold": "la source qu'une suspension laisse",
   "heat_source.reason_manual_choice": "choix manuel de la source",
-  "heat_source.reason_boiler_waiting_ac_fallback": "clim pendant que la chaudière attend"
+  "heat_source.reason_boiler_waiting_ac_fallback": "clim pendant que la chaudière attend",
+  "heat_source.reason_window_open": "bloqué par une fenêtre ouverte",
+  "heat_source.reason_window_pending": "en attente d'un capteur de fenêtre"
 }

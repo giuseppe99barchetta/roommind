@@ -17,6 +17,7 @@ from .control.mpc_controller import _active_targets, _last_commands
 from .control.residual_heat import learned_afterglow_info
 from .control.source_response import SourceResponse
 from .utils.history_store import DETAIL_FIELDS
+from .utils.privacy import all_occupancy_sensors, is_private_entity
 
 # v2 adds what reproducing a setup needs (device capabilities, referenced entity states,
 # 48 h history, rounded location)
@@ -30,8 +31,6 @@ _ROOM_ENTITY_KEYS = (
 )
 # Exports end up in shared reports: no person entities, no timing of occupancy.
 _ROOM_ENTITY_LIST_KEYS = ("window_sensors", "occupancy_sensors", "covers")
-_PRIVATE_DEVICE_CLASSES = ("occupancy", "presence", "motion")
-_PRIVATE_DOMAINS = ("person", "device_tracker")
 HISTORY_48H_FIELDS = [f for f in DETAIL_FIELDS if f != "occupancy"]
 
 # People, their whereabouts and their phones must not end up in shared reports.
@@ -128,14 +127,16 @@ def _plain(value: Any) -> Any:
     return value
 
 
-def _build_entity_states(hass: HomeAssistant, config: dict) -> dict[str, dict[str, Any]]:
+def _build_entity_states(
+    hass: HomeAssistant, config: dict, occupancy: set[str] | None = None
+) -> dict[str, dict[str, Any]]:
     """State of every entity a room refers to (sensors, windows, schedules, ...)."""
     ids: list[str] = [config.get(k, "") for k in _ROOM_ENTITY_KEYS]
     for key in _ROOM_ENTITY_LIST_KEYS:
         ids.extend(config.get(key) or [])
     # Occupancy sensors by where they come from, not by device_class (an input_boolean has
     # none): neither their state nor its timing leaves the house.
-    occupancy = set(config.get("occupancy_sensors") or [])
+    occupancy = set(config.get("occupancy_sensors") or []) | (occupancy or set())
     for key in ("schedules", "cover_schedules"):
         ids.extend(s.get("entity_id", "") for s in config.get(key) or [])
     now = time.time()
@@ -147,34 +148,45 @@ def _build_entity_states(hass: HomeAssistant, config: dict) -> dict[str, dict[st
         if state is None:
             result[eid] = {"state": "not_found"}
             continue
-        device_class = state.attributes.get("device_class")
         # Also a motion sensor referenced elsewhere (e.g. as a window sensor) tells who is home
-        if eid in occupancy or eid.split(".", 1)[0] in _PRIVATE_DOMAINS or device_class in _PRIVATE_DEVICE_CLASSES:
+        if is_private_entity(eid, state, occupancy):
             result[eid] = {"state": "redacted"}
             continue
         result[eid] = {
             "state": state.state,
             "unit": state.attributes.get("unit_of_measurement"),
-            "device_class": device_class,
+            "device_class": state.attributes.get("device_class"),
             "age_s": round(now - state.last_changed.timestamp()),
         }
     return result
 
 
-def _build_window_state(coordinator: Any, area_id: str) -> dict[str, Any]:
-    """Build window manager state for a room."""
-    wm = coordinator._window_manager
-    now = time.time()
-    result: dict[str, Any] = {
-        "paused": wm._paused.get(area_id, False),
-    }
-    open_since = wm._open_since.get(area_id)
-    if open_since:
-        result["open_since"] = round(now - open_since)
-    closed_since = wm._closed_since.get(area_id)
-    if closed_since:
-        result["closed_since"] = round(now - closed_since)
-    return result
+def _build_window_state(
+    hass: HomeAssistant, coordinator: Any, area_id: str, config: dict, occupancy: set[str] | None = None
+) -> dict[str, Any]:
+    """Window state at the last poll: who holds the pause, each sensor's reading and the time to release."""
+    info: dict[str, Any] = coordinator._window_manager.describe(area_id, config.get("window_close_delay", 0))
+    occupancy = set(config.get("occupancy_sensors") or []) | (occupancy or set())
+
+    def shown(entity_id: str, private_then: bool | None) -> bool:
+        # Public at its last reliable reading (sticky through dropouts) and no private signal now
+        return private_then is False and not is_private_entity(entity_id, hass.states.get(entity_id), occupancy)
+
+    sensors = info.pop("sensors")
+    privacy = {eid: data.pop("private") for eid, data in sensors.items()}
+    info["sensors"] = {eid: data if shown(eid, privacy[eid]) else {"redacted": True} for eid, data in sensors.items()}
+    info["holding"] = [eid for eid in info["holding"] if shown(eid, privacy.get(eid))]
+    holders = info.get("last_holders")
+    if holders:
+        # Also public at the latest retained classification: a removed sensor has none and stays hidden
+        public = [
+            eid
+            for eid, private_then in holders["sensors"].items()
+            if shown(eid, private_then) and privacy.get(eid) is False
+        ]
+        # Without a public holder even the record's time would tell when a private one held the pause
+        info["last_holders"] = {**holders, "sensors": public} if public else None
+    return info
 
 
 def _build_cover_state(coordinator: Any, area_id: str) -> dict[str, Any] | None:
@@ -258,6 +270,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, config_entry: 
 
     # Build per-room diagnostics
     rooms_diag: dict[str, dict] = {}
+    all_occupancy = all_occupancy_sensors(rooms_config)
     for area_id, config in rooms_config.items():
         live = live_states.get(area_id, {})
         # Expose all room state fields with sensible defaults
@@ -332,7 +345,13 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, config_entry: 
         if devices:
             room_diag["device_states"] = _build_device_states(hass, devices)
 
-        room_diag["entities"] = _build_entity_states(hass, config)
+        # A window sensor last classified private stays redacted even if its state lost the device_class
+        retained_private = (
+            {eid for eid, private in coordinator._window_manager._privacy.get(area_id, {}).items() if private}
+            if coordinator
+            else set()
+        )
+        room_diag["entities"] = _build_entity_states(hass, config, all_occupancy | retained_private)
 
         # Model info from EKF estimator
         if coordinator:
@@ -344,7 +363,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, config_entry: 
 
         # Window manager state
         if coordinator:
-            room_diag["window"] = _build_window_state(coordinator, area_id)
+            room_diag["window"] = _build_window_state(hass, coordinator, area_id, config, all_occupancy)
 
         # Cover manager state
         if coordinator:
