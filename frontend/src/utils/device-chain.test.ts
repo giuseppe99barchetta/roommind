@@ -79,7 +79,11 @@ describe("heatSourceStatus", () => {
   test("a window block names itself without the last source switch time", () => {
     const at = new Date(2026, 11, 3, 18, 5).getTime() / 1000;
     expect(
-      heatSourceStatus({ heat_source_reason: "window_open", heat_source_changed_at: at }, "it", at * 1000),
+      heatSourceStatus(
+        { heat_source_reason: "window_open", heat_source_changed_at: at },
+        "it",
+        at * 1000,
+      ),
     ).toBe("bloccato da una finestra aperta");
     expect(heatSourceStatus({ heat_source_reason: "window_pending" }, "en")).toBe(
       "waiting for a window sensor",
