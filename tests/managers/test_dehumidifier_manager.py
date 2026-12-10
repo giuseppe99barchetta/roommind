@@ -607,13 +607,25 @@ def _fan_calls(manager):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("night", "current", "expected"),
-    [(True, "high", "low"), (False, "low", "high"), (True, "low", None), (False, "high", None)],
+    ("night", "current", "expected", "supports_lowest"),
+    [
+        (True, "high", "low", False),
+        (False, "low", "high", False),
+        (True, "low", None, False),
+        (False, "high", None, False),
+        (True, "high", "lowest", True),
+        (True, "low", "lowest", True),
+        (True, "lowest", None, True),
+        (False, "lowest", "high", True),
+    ],
 )
-async def test_fan_low_at_night_auto_by_day(control, night, current, expected):
+async def test_fan_low_at_night_auto_by_day(control, night, current, expected, supports_lowest):
     manager, rooms, states, _ = control
     rooms["bed"]["dehumidifier"]["fan_entity"] = "select.fan"
-    states["select.fan"] = SimpleNamespace(state=current, attributes={"options": ["low", "high", "auto"]})
+    options = ["low", "high", "auto"]
+    if supports_lowest:
+        options.insert(0, "lowest")
+    states["select.fan"] = SimpleNamespace(state=current, attributes={"options": options})
     prepare(control)
     manager.devices["switch.dryer"]["night"] = night
     await manager.apply(PowerBudgetManager())

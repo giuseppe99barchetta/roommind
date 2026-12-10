@@ -728,6 +728,9 @@ class DehumidifierManager:
         level = 0 if device["night"] else min(runtime.fan_level, cap)
         speed = FAN_NIGHT if device["night"] else FAN_LEVELS[level]
         options = state.attributes.get("options") or [] if state is not None else []
+        # Some dehumidifiers expose a speed below low. Prefer it at night only.
+        if device["night"] and "lowest" in options:
+            speed = "lowest"
         # With an explicit cap, try a supported lower speed, never a higher one.
         if cap < len(FAN_LEVELS) - 1 and speed not in options:
             speed = next((candidate for candidate in reversed(FAN_LEVELS[: level + 1]) if candidate in options), speed)
