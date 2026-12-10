@@ -158,10 +158,34 @@ async def test_the_outdoor_limit_of_the_ac_ends_it(hass, mock_config_entry):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("group", [{"master_entity": "climate.master"}, {"enforce_uniform_mode": True}])
-async def test_not_with_a_master_or_one_mode_for_all(hass, mock_config_entry, group):
+@pytest.mark.parametrize("group", [{"master_entity": "climate.master"}, {"action_script": "script.outdoor"}])
+async def test_not_with_a_master_or_a_script(hass, mock_config_entry, group):
     home = Modulation(hass, mock_config_entry, group=group)
     await home.warm_up()
     await home.at(21, TARGET + 0.1)
     assert home.coordinator._compressor_manager.modulation_seconds(AC) == 0
     assert not home.on
+
+
+@pytest.mark.asyncio
+async def test_one_mode_for_all_runs_on_and_keeps_the_group_in_heat(hass, mock_config_entry):
+    """A multi-split: the head runs on in heat and the group's one mode stays heat under it."""
+    home = Modulation(hass, mock_config_entry, group={"enforce_uniform_mode": True})
+    await home.warm_up()
+    manager = home.coordinator._compressor_manager
+    for minute in (21, 35):
+        state = await home.at(minute, TARGET + 0.1)
+        assert home.on
+        assert state["compressor_protection_reason"] == "modulating"
+        assert manager.get_enforced_action(AC) == "heat"
+
+
+@pytest.mark.asyncio
+async def test_one_mode_for_all_never_runs_on_while_the_group_cools(hass, mock_config_entry):
+    home = Modulation(hass, mock_config_entry, group={"enforce_uniform_mode": True})
+    await home.warm_up()
+    manager = home.coordinator._compressor_manager
+    manager.set_demand_action("g", "cool")
+    assert manager.modulation_seconds(AC) == 0
+    manager.set_demand_action("g", "heat")
+    assert manager.modulation_seconds(AC) == 30 * 60

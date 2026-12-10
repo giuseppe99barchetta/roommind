@@ -339,7 +339,11 @@ class CompressorGroupManager:
             return 0.0
         group = self._groups[group_id]
         # These follow the rooms' modes, and the room is already idle
-        if group.master_entity or group.action_script or group.enforce_uniform_mode:
+        if group.master_entity or group.action_script:
+            return 0.0
+        # One mode for all: the head runs on in heat, so never while the group cools. The
+        # coordinator counts its room as heating, so a cooling room cannot flip the group under it.
+        if group.enforce_uniform_mode and self._states[group_id].demand_action == "cool":
             return 0.0
         return group.modulate_seconds if self._states[group_id].active_members == {entity_id} else 0.0
 

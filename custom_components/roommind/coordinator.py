@@ -6693,6 +6693,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             ):
                 continue
 
+            if commanded == MODE_IDLE and rs.get("compressor_protection_reason") == "modulating":
+                # Its head still heats: one mode for all must keep the group in heat under it
+                commanded = MODE_HEATING
             modes.append(commanded)
         return modes
 

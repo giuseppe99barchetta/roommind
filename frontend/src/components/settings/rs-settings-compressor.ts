@@ -198,8 +198,7 @@ export class RsSettingsCompressor extends LitElement {
               @value-changed=${(e: CustomEvent<{ value: number }>) =>
                 this._updateGroup(idx, "modulate_minutes", e.detail.value)}
             ></rs-number-field>
-            ${(group.modulate_minutes ?? 0) > 0 &&
-            (group.enforce_uniform_mode || group.master_entity || group.action_script)
+            ${(group.modulate_minutes ?? 0) > 0 && (group.master_entity || group.action_script)
               ? html`<div class="field-hint">${localize("compressor.modulate_no_effect", l)}</div>`
               : nothing}
             <rs-number-field
