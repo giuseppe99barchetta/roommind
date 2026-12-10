@@ -224,6 +224,46 @@ async def test_child_lock_untouched_when_disabled():
     assert not any(c.args[0] == "switch" for c in hass.services.async_call.call_args_list)
 
 
+def _lock_calls(hass, service):
+    return [c for c in hass.services.async_call.call_args_list if c.args[:2] == ("switch", service)]
+
+
+@pytest.mark.asyncio
+async def test_child_lock_is_released_when_a_valve_stops_being_the_bypass():
+    hass, states = _hass()
+    states["switch.bypass_child_lock"] = SimpleNamespace(state="on", attributes={})
+    mgr = BoilerManager(hass)
+    mgr._child_lock_switches = MagicMock(return_value=["switch.bypass_child_lock"])
+
+    await _tick(mgr, _settings(hydraulic_bypass_child_lock=True), set(), 100.0)
+    assert _lock_calls(hass, "turn_off") == []  # still the bypass: its lock stays
+
+    moved = _settings(hydraulic_bypass_child_lock=True, hydraulic_bypass_entities=["climate.kitchen"])
+    await _tick(mgr, moved, set(), 130.0)
+    assert [c.args[2] for c in _lock_calls(hass, "turn_off")] == [{"entity_id": "switch.bypass_child_lock"}]
+
+    states["switch.bypass_child_lock"] = SimpleNamespace(state="off", attributes={})
+    await _tick(mgr, moved, set(), 160.0)
+    assert len(_lock_calls(hass, "turn_off")) == 1  # released once, not every cycle
+
+
+@pytest.mark.asyncio
+async def test_failed_child_lock_release_is_retried():
+    hass, states = _hass()
+    states["switch.bypass_child_lock"] = SimpleNamespace(state="on", attributes={})
+    mgr = BoilerManager(hass)
+    mgr._child_lock_switches = MagicMock(return_value=["switch.bypass_child_lock"])
+    await _tick(mgr, _settings(hydraulic_bypass_child_lock=True), set(), 100.0)
+
+    moved = _settings(hydraulic_bypass_child_lock=True, hydraulic_bypass_entities=["climate.kitchen"])
+    hass.services.async_call.side_effect = RuntimeError("zigbee timeout")
+    await _tick(mgr, moved, set(), 130.0)
+    hass.services.async_call.side_effect = None
+    await _tick(mgr, moved, set(), 160.0)
+
+    assert len(_lock_calls(hass, "turn_off")) == 2
+
+
 @pytest.mark.asyncio
 async def test_failed_shutdown_in_fault_is_retried_until_it_succeeds():
     """Codex P1: a failed OFF while faulted must not be silently dropped."""

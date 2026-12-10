@@ -88,6 +88,10 @@ class BoilerManager:
         self.fault_reason: str | None = None
         self._last_bypass_command: dict[str, float] = {}
         self._last_lock_command: dict[str, float] = {}
+        # Bypasses of the last cycle, and valves that stopped being one whose child lock
+        # RoomMind still has to hand back (retried until the switch reports off)
+        self._known_bypasses: set[str] | None = None
+        self._former_bypasses: set[str] = set()
         # After start-up or a fault the bypass may have been left open by
         # whoever controlled it before. Release it once when idle.
         self._bypass_released = False
@@ -393,6 +397,39 @@ class BoilerManager:
             except Exception:
                 _LOGGER.warning("Unable to enable child lock '%s'", lock_eid, exc_info=True)
 
+    async def _release_former_bypasses(self, settings: dict) -> None:
+        """Unlock the buttons of valves that are no longer a bypass.
+
+        The lock was RoomMind's (it re-enables it whenever it reads off), so a valve
+        taken off the bypass list would otherwise stay locked for good.
+        """
+        current = {e for e in settings.get("hydraulic_bypass_entities", []) if e}
+        if self._known_bypasses is not None:
+            self._former_bypasses |= self._known_bypasses - current
+        self._former_bypasses -= current
+        self._known_bypasses = current
+        if not settings.get("hydraulic_bypass_child_lock", True):
+            return
+        for entity_id in list(self._former_bypasses):
+            released = True
+            for lock_eid in self._child_lock_switches(entity_id):
+                state = self.hass.states.get(lock_eid)
+                if state is None or state.state != "on":
+                    continue
+                try:
+                    await self.hass.services.async_call(
+                        "switch",
+                        "turn_off",
+                        {"entity_id": lock_eid},
+                        blocking=True,
+                        context=make_roommind_context(),
+                    )
+                except Exception:
+                    released = False
+                    _LOGGER.warning("Unable to disable child lock '%s'", lock_eid, exc_info=True)
+            if released:
+                self._former_bypasses.discard(entity_id)
+
     async def _set_bypass(self, settings: dict, open_: bool) -> bool:
         bypasses = [e for e in settings.get("hydraulic_bypass_entities", []) if e]
         if not bypasses:
@@ -606,6 +643,7 @@ class BoilerManager:
         self._room_valves = room_valves or {}
         self._valve_entities = valve_entities or {}
         self._radiator_watts = radiator_watts or {}
+        await self._release_former_bypasses(settings)
         if not self._boiler_entity:
             self.state = BoilerState.OFF
             self.path_safe = self.valves_ok = self.bypass_acknowledged = False
