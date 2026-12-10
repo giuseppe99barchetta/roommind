@@ -69,7 +69,8 @@ export class RsStatTile extends LitElement {
         flex: 1;
         min-width: 0;
         overflow-wrap: break-word;
-        hyphens: auto;
+        /* auto split short words mid-label ("alme-no"); lines break between words */
+        hyphens: manual;
       }
 
       rs-info-icon {

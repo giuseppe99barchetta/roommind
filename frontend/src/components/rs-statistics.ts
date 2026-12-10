@@ -205,8 +205,9 @@ export class RsStatistics extends LitElement {
   private _percent: Format = (value) => formatPercent(value, this.hass);
   private _count: Format = (value) => formatNumber(value, this.hass, 0, 1);
   private _kwh: Format = (value) => `${formatNumber(value, this.hass, 2)} kWh`;
-  private _gap: Format = (value) =>
-    `${formatNumber(toDisplayDelta(value, this.hass), this.hass, 0, 2)} ${tempUnit(this.hass)}`;
+  // Fixed decimals so a column of gaps lines up ("0,20", not "0,2" under "0,58")
+  private _gap = (value: number, decimals = 2) =>
+    `${formatNumber(toDisplayDelta(value, this.hass), this.hass, decimals)} ${tempUnit(this.hass)}`;
 
   private _renderGroup(group: HeatingGroupStats) {
     const l = this.hass.language;
@@ -306,6 +307,11 @@ export class RsStatistics extends LitElement {
           this._count,
           now.observed_hours ? now.switches : null,
           before?.switches,
+          now.observed_hours
+            ? localize("statistics.per_day", l, {
+                n: this._count((now.switches * 24) / now.observed_hours),
+              })
+            : "",
         )}
         ${now.boiler_hours === null
           ? nothing
@@ -550,7 +556,7 @@ export class RsStatistics extends LitElement {
             <tr>
               <th>${localize("statistics.room", l)}</th>
               <th>${localize("statistics.shortfall", l)}</th>
-              <th>${localize("statistics.below", l, { gap: this._gap(0.5) })}</th>
+              <th>${localize("statistics.below", l, { gap: this._gap(0.5, 1) })}</th>
             </tr>
           </thead>
           <tbody>

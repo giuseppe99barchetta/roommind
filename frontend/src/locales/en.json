@@ -1743,6 +1743,7 @@
   "statistics.empty": "No data yet. Recording starts with this version; earlier days cannot be added. Give it at least 7 days before you compare.",
   "statistics.sensor_warning": "{sensor} may be too close to the outdoor unit: it dropped quickly after {n} of {total} checked AC starts. Move it into the shade, away from the unit. Its readings affect the choice of source and kWh per degree day, and RoomMind does not correct them.",
   "statistics.before": "before: {value}",
+  "statistics.per_day": "{n} per day",
   "statistics.total": "{n} in total",
   "statistics.total_starts": "Switched on: {n}",
   "statistics.under_20": "{n} of {total} under 20 min",

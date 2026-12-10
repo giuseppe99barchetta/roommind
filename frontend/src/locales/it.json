@@ -1743,6 +1743,7 @@
   "statistics.empty": "Ancora nessun dato. La raccolta inizia con questa versione e i giorni precedenti non si possono recuperare. Aspetta almeno 7 giorni prima di fare confronti.",
   "statistics.sensor_warning": "{sensor} potrebbe essere troppo vicino all'unità esterna: la temperatura è scesa in fretta dopo {n} accensioni controllate su {total}. Spostalo all'ombra e lontano dall'unità. Le sue letture influiscono sulla scelta della fonte e sui kWh per grado-giorno, e RoomMind non le corregge.",
   "statistics.before": "prima: {value}",
+  "statistics.per_day": "{n} al giorno",
   "statistics.total": "{n} in totale",
   "statistics.total_starts": "Accensioni: {n}",
   "statistics.under_20": "{n} su {total} sotto i 20 min",

@@ -1743,6 +1743,7 @@
   "statistics.empty": "Noch keine Daten. Die Aufzeichnung beginnt mit dieser Version, frühere Tage lassen sich nicht ergänzen. Warte mindestens 7 Tage, bevor du vergleichst.",
   "statistics.sensor_warning": "{sensor} ist möglicherweise zu nah am Außengerät: Nach {n} von {total} geprüften Klimaanlagen-Starts sank der Wert schnell. Setze ihn in den Schatten und weg vom Gerät. Seine Werte beeinflussen die Wahl der Quelle und die kWh pro Gradtag, RoomMind korrigiert sie nicht.",
   "statistics.before": "vorher: {value}",
+  "statistics.per_day": "{n} pro Tag",
   "statistics.total": "{n} insgesamt",
   "statistics.total_starts": "Einschaltungen: {n}",
   "statistics.under_20": "{n} von {total} unter 20 min",
