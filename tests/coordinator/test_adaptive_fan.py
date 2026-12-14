@@ -199,8 +199,11 @@ async def test_capped_preferences_never_send_an_ambiguous_ultra_speed(
 @pytest.mark.parametrize(
     ("desired", "current", "expected"),
     [
-        ("", "auto", None),  # No wish: a device on auto is not forced up to the ceiling
-        ("", "low", None),
+        ("", "auto", "medium"),  # No wish: auto has no bound, so it may run above the ceiling
+        ("", "ultra_high", "medium"),
+        ("", "Level 3", "medium"),  # an unknown vendor name has no bound either
+        ("", "low", None),  # a known speed under the ceiling is never raised
+        ("", "medium", None),
         ("", "high", "medium"),  # Only lowered when it runs above the ceiling
         ("high", "auto", "medium"),
         ("low", "auto", "low"),
@@ -214,8 +217,8 @@ def test_the_ceiling_only_lowers(desired, current, expected):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("speed", "written"), [("auto", None), ("high", "medium")])
-async def test_a_capped_device_without_a_room_speed_is_never_raised(hass, mock_config_entry, speed, written):
+@pytest.mark.parametrize(("speed", "written"), [("auto", "medium"), ("low", None), ("high", "medium")])
+async def test_a_capped_device_without_a_room_speed_is_only_lowered(hass, mock_config_entry, speed, written):
     coordinator = _create_coordinator(hass, mock_config_entry)
     set_ac(hass, speed=speed)
     config = {**room(enabled=False), "room_fan_mode": ""}
@@ -318,3 +321,28 @@ async def test_full_mpc_demand_never_exceeds_the_ceiling_in_any_fan_mode_order(h
     with patch.object(hass.services, "async_call", new_callable=AsyncMock) as call:
         await apply(coordinator, config, temperature=15.0, target=22.0, demand=1.0)
     assert [c.args[2]["fan_mode"] for c in call.await_args_list] == ["medium"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enabled", [True, False])
+@pytest.mark.parametrize("speed", ["auto", "ultra_high"])
+async def test_a_night_without_a_night_speed_still_keeps_the_ceiling(hass, mock_config_entry, enabled, speed):
+    """An AC powers on in auto; with no night speed RoomMind has no wish, but the ceiling still holds."""
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    config = {**room(enabled), "night_fan_mode": ""}
+    config["devices"][0]["max_fan_mode"] = "medium"
+    set_ac(hass, speed=speed)
+    with patch.object(hass.services, "async_call", new_callable=AsyncMock) as call:
+        await apply(coordinator, config, night=True)
+    assert [c.args[2]["fan_mode"] for c in call.await_args_list] == ["medium"]
+
+
+@pytest.mark.asyncio
+async def test_without_a_ceiling_auto_is_left_alone(hass, mock_config_entry):
+    """Other manufacturers and rooms without max_fan_mode keep today's behaviour."""
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    config = {**room(False), "room_fan_mode": ""}
+    set_ac(hass, speed="auto")
+    with patch.object(hass.services, "async_call", new_callable=AsyncMock) as call:
+        await apply(coordinator, config)
+    call.assert_not_awaited()

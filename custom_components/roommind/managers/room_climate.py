@@ -73,18 +73,18 @@ def fan_mode_from_physical(modes: tuple[str, ...], fan_mode: str) -> str:
 def capped_fan_mode(speeds: list[str], desired: str | None, maximum: str | None, current: str | None) -> str | None:
     """The physical speed to write under the device's ceiling (`max_fan_mode`), None for no write.
 
-    Without a wish RoomMind only lowers a device that runs above the ceiling; it never raises it.
+    Without a wish RoomMind only lowers a device that may run above the ceiling; it never raises a
+    known lower speed. Auto, the ultra speeds and unknown names have no bound, so they count as above.
     """
     if not maximum:
         return desired or None
     modes = tuple(speeds)
     if desired:
         return limit_fan_mode(speeds, fan_mode_from_physical(modes, desired), maximum)
-    logical = fan_mode_from_physical(modes, current) if current else ""
-    rank, cap = SPEED_RANK.get(logical.lower()), SPEED_RANK.get(maximum)
-    if rank is None or cap is None or rank <= cap:
+    rank, cap = SPEED_RANK.get((current or "").lower()), SPEED_RANK.get(maximum)
+    if not current or cap is None or (rank is not None and rank <= cap):
         return None
-    return limit_fan_mode(speeds, logical, maximum)
+    return limit_fan_mode(speeds, None, maximum)
 
 
 def room_capabilities(hass: HomeAssistant, room: dict) -> RoomClimateCapabilities:
