@@ -520,7 +520,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._smart_ventilation_until: dict[str, float] = {}
         self._night_fan_modes: dict[str, str] = {}
         self._adaptive_fan_trend = HeatingTrend()
-        self._adaptive_fan_attempts: dict[tuple[str, str], tuple[float, str, str]] = {}
+        self._adaptive_fan_attempts: dict[tuple[str, str], tuple[float, str | None, str]] = {}
         self._adaptive_fan_manual_until: dict[str, float] = {}
         self._swing_manual_until: dict[str, float] = {}
         self._swing_attempts: dict[tuple[str, str], tuple[float, str]] = {}
@@ -4795,6 +4795,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             physical = state.attributes.get("fan_mode")
             key = (area_id, entity_id)
             previous = self._adaptive_fan_attempts.get(key)
+            if previous and previous[1] == physical:
+                # Acknowledged: a later change of speed is a new drift, not a device refusing it
+                previous = self._adaptive_fan_attempts[key] = (previous[0], None, previous[2])
             if manual_hold:
                 continue  # The user's speed holds, at night and in a profile too
             if entity_id in eligible and temperature is not None and target is not None:

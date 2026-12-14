@@ -237,3 +237,84 @@ async def test_a_hand_picked_speed_holds_the_night_speed_of_a_plain_ac(hass, moc
         coordinator._adaptive_fan_manual_until.clear()  # the hold ends
         await coordinator._async_apply_night_fan_mode("bedroom", room(enabled=False), "heating", True)
         assert call.await_args.args == ("climate", "set_fan_mode", {"entity_id": AC, "fan_mode": "low"})
+
+
+@pytest.mark.asyncio
+async def test_a_speed_reset_after_it_was_taken_is_corrected_at_the_normal_pace(hass, mock_config_entry):
+    """Studio 2026-12-14: low was taken, a later mode write reset it to auto, and RoomMind waited 15 minutes."""
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    config = room()
+    config["devices"][0]["max_fan_mode"] = "medium"
+    clock = [1000.0]
+    with (
+        patch("custom_components.roommind.coordinator.time.monotonic", side_effect=lambda: clock[0]),
+        patch.object(hass.services, "async_call", new_callable=AsyncMock) as call,
+    ):
+        set_ac(hass, speed="auto")
+        await apply(coordinator, config, temperature=19.5, target=20.0)
+        assert call.await_args.args[2]["fan_mode"] == "low"
+        clock[0] += 30
+        set_ac(hass, speed="low")  # the device took it
+        await apply(coordinator, config, temperature=19.5, target=20.0)
+        clock[0] += 30
+        set_ac(hass, speed="auto")  # reset by another command
+        await apply(coordinator, config, temperature=19.5, target=20.0)
+        assert call.await_count == 1  # no burst of writes
+        clock[0] = 1000.0 + 300
+        await apply(coordinator, config, temperature=19.5, target=20.0)
+        assert call.await_count == 2
+        assert call.await_args.args[2]["fan_mode"] == "low"
+
+
+@pytest.mark.asyncio
+async def test_a_device_that_never_takes_the_speed_keeps_the_long_retry(hass, mock_config_entry):
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    clock = [1000.0]
+    set_ac(hass, speed="auto")
+    with (
+        patch("custom_components.roommind.coordinator.time.monotonic", side_effect=lambda: clock[0]),
+        patch.object(hass.services, "async_call", new_callable=AsyncMock) as call,
+    ):
+        for step in range(0, 900, 60):
+            clock[0] = 1000.0 + step
+            await apply(coordinator)
+        assert call.await_count == 1
+        clock[0] = 1000.0 + 900
+        await apply(coordinator)
+        assert call.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_a_device_that_resets_after_every_write_gets_at_most_one_write_per_five_minutes(hass, mock_config_entry):
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    config = room()
+    config["devices"][0]["max_fan_mode"] = "medium"
+    clock = [0.0]
+    with (
+        patch("custom_components.roommind.coordinator.time.monotonic", side_effect=lambda: clock[0]),
+        patch.object(hass.services, "async_call", new_callable=AsyncMock) as call,
+    ):
+        for second in range(0, 3600, 30):
+            clock[0] = float(second)
+            set_ac(hass, speed="medium" if call.await_count and second % 60 == 0 else "auto")
+            await apply(coordinator, config)
+    assert 1 <= call.await_count <= 3600 // 300
+    assert {c.args[2]["fan_mode"] for c in call.await_args_list} == {"medium"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enabled", [True, False])
+@pytest.mark.parametrize(
+    "order", [SPEEDS, list(reversed(SPEEDS)), ["medium", "ultra_low", "ultra_high", "auto", "high", "low"]]
+)
+async def test_full_mpc_demand_never_exceeds_the_ceiling_in_any_fan_mode_order(hass, mock_config_entry, enabled, order):
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    config = room(enabled)  # room speed high, above the ceiling
+    config["devices"][0]["max_fan_mode"] = "medium"
+    attributes = {"fan_modes": order, "fan_mode": "auto", "hvac_modes": ["heat", "off"]}
+    hass.states.get.side_effect = lambda entity_id: (
+        SimpleNamespace(state="heat", attributes=attributes) if entity_id == AC else None
+    )
+    with patch.object(hass.services, "async_call", new_callable=AsyncMock) as call:
+        await apply(coordinator, config, temperature=15.0, target=22.0, demand=1.0)
+    assert [c.args[2]["fan_mode"] for c in call.await_args_list] == ["medium"]
