@@ -8,6 +8,7 @@ import time
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
+import voluptuous as vol
 
 from custom_components.roommind.const import DOMAIN
 from custom_components.roommind.websocket_api import (
@@ -3626,3 +3627,55 @@ async def test_list_rooms_publishes_window_pending(ws_hass, store, connection):
     assert live["window_pending"] is True
     assert live["heat_source_reason"] == "window_pending"
     assert live["decision_reasons"] == ["window_pending"]
+
+
+PET_SETTINGS = {
+    "pet_comfort_enabled": True,
+    "pet_presence_mode": "entities",
+    "pet_presence_entities": [{"entity_id": "binary_sensor.cat", "states": ["on"]}],
+    "pet_presence_fallback": "last_known",
+    "pet_presence_max_age_hours": 12.0,
+    "pet_manual_present": False,
+    "pet_away_delay_minutes": 45,
+    "pet_comfort_heat": 18.5,
+    "pet_comfort_cool": None,
+    "pet_night_behavior": "night_target",
+    "pet_night_heat": 17.5,
+    "pet_vacation_behavior": "home",
+    "expected_return_entity": "input_datetime.back",
+    "pet_notifications_enabled": True,
+    "pet_alert_minutes": 90,
+    "pet_alert_deviation": 1.5,
+    "pet_max_temperature": 29.0,
+}
+
+
+@pytest.mark.asyncio
+async def test_pet_settings_are_stored_and_the_entities_follow(ws_hass, store, connection):
+    """Every pet setting passes the schema, is stored, and the pet entities are synchronised."""
+    await store.async_load()
+    coordinator = MagicMock()
+    coordinator.async_request_refresh = AsyncMock()
+    ws_hass.data[DOMAIN]["coordinator"] = coordinator
+    schema = websocket_save_settings._ws_schema
+    msg = schema({"id": 21, "type": "roommind/settings/save", **PET_SETTINGS})
+    await _save_settings(ws_hass, connection, msg)
+    settings = connection.send_result.call_args[0][1]["settings"]
+    assert {key: settings[key] for key in PET_SETTINGS} == PET_SETTINGS
+    coordinator.async_sync_pet_entities.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"pet_comfort_heat": None},
+        {"pet_comfort_heat": 60},
+        {"pet_away_delay_minutes": -1},
+        {"pet_presence_mode": "guess"},
+        {"pet_presence_entities": ["binary_sensor.cat"]},
+        {"expected_return_entity": "light.lamp"},
+    ],
+)
+def test_pet_settings_are_validated(bad):
+    with pytest.raises(vol.Invalid):
+        websocket_save_settings._ws_schema({"id": 22, "type": "roommind/settings/save", **bad})

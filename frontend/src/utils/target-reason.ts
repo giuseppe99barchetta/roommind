@@ -6,7 +6,14 @@
 import type { AnalyticsDataPoint } from "../types";
 import type { TranslationKey } from "./localize";
 
-export type TargetReason = "override" | "vacation" | "away" | "vacant" | "mold" | "price";
+export type TargetReason =
+  | "override"
+  | "vacation"
+  | "away"
+  | "pets_only"
+  | "vacant"
+  | "mold"
+  | "price";
 
 export interface TargetReasonGroup {
   id: string;
@@ -29,6 +36,12 @@ export const TARGET_REASON_GROUPS: readonly TargetReasonGroup[] = [
     reasons: ["vacation", "away", "vacant"],
   },
   {
+    id: "pets",
+    color: "rgb(0, 137, 123)",
+    label: "analytics.reason_group.pets",
+    reasons: ["pets_only"],
+  },
+  {
     id: "mold",
     color: "rgb(121, 85, 72)",
     label: "analytics.reason_group.mold",
@@ -42,6 +55,7 @@ export const REASON_LABELS: Record<TargetReason, TranslationKey> = {
   override: "analytics.reason.override",
   vacation: "analytics.reason.vacation",
   away: "analytics.reason.away",
+  pets_only: "analytics.reason.pets_only",
   vacant: "analytics.reason.vacant",
   mold: "analytics.reason.mold",
   price: "analytics.reason.price",

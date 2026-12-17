@@ -7,6 +7,9 @@ import { hasDevices } from "../../utils/room-state";
 import { localize } from "../../utils/localize";
 import { formatTempLocale, tempUnit } from "../../utils/temperature";
 import { VACATION_SENTINEL } from "../../utils/constants";
+import { formatRemaining } from "../../utils/format";
+import { serverNow } from "../../utils/server-clock";
+import type { Occupancy } from "../../utils/pet-settings";
 import { tokens } from "../../styles/tokens";
 import { dashboardStyles } from "./dashboard-styles";
 import "./rs-room-card";
@@ -17,6 +20,8 @@ export interface HouseSummary {
   vacationUntil: number | null;
   presenceEnabled: boolean;
   anyoneHome: boolean;
+  /** Pet Comfort Mode's view of the house; null while it is off. */
+  occupancy?: Occupancy | null;
   outdoorTemp: number | null;
 }
 
@@ -131,9 +136,13 @@ export class RsDashboard extends LitElement {
               : localize("panel.stat.vacation", l)}</rs-pill
           >`
         : nothing,
-      s.presenceEnabled && !s.anyoneHome
-        ? html`<rs-pill icon="mdi:home-export-outline">${localize("panel.pill.away", l)}</rs-pill>`
-        : nothing,
+      s.occupancy
+        ? this._occupancyPill(s.occupancy)
+        : s.presenceEnabled && !s.anyoneHome
+          ? html`<rs-pill icon="mdi:home-export-outline"
+              >${localize("panel.pill.away", l)}</rs-pill
+            >`
+          : nothing,
       mold
         ? html`<rs-pill icon="mdi:water-alert" tone="warn"
             ><b>${mold}</b> ${localize("panel.pill.mold", l)}</rs-pill
@@ -144,6 +153,38 @@ export class RsDashboard extends LitElement {
     return html`<div class="pills" role="list" aria-label=${localize("panel.pill.label", l)}>
       ${pills.map((p) => html`<span role="listitem">${p}</span>`)}
     </div>`;
+  }
+
+  /** Who is at home with Pet Comfort Mode on; nothing while somebody is. */
+  private _occupancyPill(o: Occupancy) {
+    const l = this.hass.language;
+    if (o.mode === "pets_only") {
+      return html`<rs-pill icon="mdi:paw" tone=${o.pets_uncertain ? "warn" : "ok"}
+        >${localize(
+          o.pets_uncertain ? "panel.pill.pets_only_assumed" : "panel.pill.pets_only",
+          l,
+        )}</rs-pill
+      >`;
+    }
+    if (o.mode === "away") {
+      return html`<rs-pill icon="mdi:home-export-outline"
+        >${localize("panel.pill.away", l)}</rs-pill
+      >`;
+    }
+    if (o.people === "unknown") {
+      return html`<rs-pill icon="mdi:account-question-outline" tone="warn"
+        >${localize("panel.pill.presence_unknown", l)}</rs-pill
+      >`;
+    }
+    const left =
+      o.people === "away" && o.activation_at
+        ? formatRemaining(o.activation_at, l, serverNow() / 1000)
+        : "";
+    if (!left) return nothing;
+    const pets = o.next_mode === "pets_only";
+    return html`<rs-pill icon=${pets ? "mdi:paw" : "mdi:home-export-outline"}
+      >${localize(pets ? "panel.pill.pets_soon" : "panel.pill.away_soon", l, { left })}</rs-pill
+    >`;
   }
 
   private _requestEdit() {

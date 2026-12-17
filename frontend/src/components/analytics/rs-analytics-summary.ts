@@ -4,10 +4,16 @@
  */
 import { LitElement, html, css, nothing, svg } from "lit";
 import { customElement, property } from "lit/decorators.js";
-import type { AnalyticsDataPoint, AnalyticsStats, HomeAssistant, RunOvershoot } from "../../types";
+import type {
+  AnalyticsDataPoint,
+  AnalyticsStats,
+  HomeAssistant,
+  OccupancyStats,
+  RunOvershoot,
+} from "../../types";
 import { localize } from "../../utils/localize";
 import { formatHours, formatNumber, formatPercent } from "../../utils/format";
-import { tempUnit, toDisplayDelta } from "../../utils/temperature";
+import { formatTempLocale, tempUnit, toDisplayDelta } from "../../utils/temperature";
 import { timeSpans } from "../../utils/analytics-spans";
 import { formatClock, formatDay, haTimeZone, sameDayInZone } from "../../utils/analytics-time";
 import { tokens } from "../../styles/tokens";
@@ -27,6 +33,8 @@ const COMFORT_TOLERANCE_K = 0.5;
 export class RsAnalyticsSummary extends LitElement {
   @property({ attribute: false }) public hass!: HomeAssistant;
   @property({ attribute: false }) public stats: AnalyticsStats | null = null;
+  /** Pet Comfort Mode in the range; null without it. */
+  @property({ attribute: false }) public occupancy: OccupancyStats | null = null;
   /** Loaded history and detail points; the strips are drawn from them. */
   @property({ attribute: false }) public points: AnalyticsDataPoint[] = [];
   @property({ type: Number }) public rangeStart = 0;
@@ -63,6 +71,7 @@ export class RsAnalyticsSummary extends LitElement {
                 : nothing}
               ${this.hasWindowSensor || s.window_hours > 0 ? this._windowTile(s) : nothing}
               ${s.price && this.showPrice ? this._priceTiles(s.price) : nothing}
+              ${this.occupancy ? this._petTile(this.occupancy) : nothing}
             </div>
           </div>
         </div>
@@ -207,6 +216,47 @@ export class RsAnalyticsSummary extends LitElement {
       ${this._strip(
         timeSpans(this.points, (p) => p.window_open),
         "var(--secondary-text-color)",
+      )}
+    </rs-stat-tile>`;
+  }
+
+  /** The time with only pets at home: how the room was kept and how long the house was empty. */
+  private _petTile(o: OccupancyStats) {
+    const l = this.language;
+    const hours = (value: number) => formatHours(value, l);
+    const temp = (value: number) => formatTempLocale(value, this.hass, 1, 1);
+    const parts: string[] = [];
+    if (o.hours.pets_only) {
+      if (o.temp_min != null && o.temp_max != null) {
+        parts.push(`${temp(o.temp_min)}–${temp(o.temp_max)} ${tempUnit(this.hass)}`);
+      }
+      for (const [key, value] of [
+        ["analytics.pets_heating", o.heating_hours],
+        ["analytics.pets_cooling", o.cooling_hours],
+        ["analytics.pets_below", o.below_hours],
+        ["analytics.pets_above", o.above_hours],
+      ] as const) {
+        if (value > 0) parts.push(localize(key, l, { time: hours(value) }));
+      }
+      if (o.ac_energy_kwh != null) {
+        parts.push(
+          localize("analytics.pets_energy", l, {
+            value: formatNumber(o.ac_energy_kwh, this.hass, 1),
+          }),
+        );
+      }
+    }
+    if (o.hours.away)
+      parts.push(localize("analytics.pets_empty", l, { time: hours(o.hours.away) }));
+    return html`<rs-stat-tile
+      icon="mdi:paw"
+      .label=${localize("analytics.pets_alone", l)}
+      .value=${hours(o.hours.pets_only ?? 0)}
+      .sub=${parts.join(" · ")}
+    >
+      ${this._strip(
+        timeSpans(this.points, (p) => p.occupancy_mode === "pets_only"),
+        "rgb(0, 137, 123)",
       )}
     </rs-stat-tile>`;
   }

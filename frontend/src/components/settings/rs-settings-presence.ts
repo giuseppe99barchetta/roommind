@@ -64,7 +64,13 @@ export class RsSettingsPresence extends RsSettingsBase {
                 : nothing}
               <ha-entity-picker
                 .hass=${this.hass}
-                .includeDomains=${["person", "device_tracker", "binary_sensor", "input_boolean"]}
+                .includeDomains=${[
+                  "person",
+                  "device_tracker",
+                  "group",
+                  "binary_sensor",
+                  "input_boolean",
+                ]}
                 .entityFilter=${(entity: { entity_id: string }) =>
                   !this.presencePersons.includes(entity.entity_id)}
                 .label=${localize("presence.add_entity", l)}

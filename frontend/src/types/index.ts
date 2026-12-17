@@ -1,3 +1,4 @@
+import type { PetSettings } from "../utils/pet-settings";
 /**
  * Core type definitions for RoomMind frontend.
  */
@@ -96,6 +97,8 @@ export interface RoomLiveData {
   confidence: number | null;
   mpc_active: boolean;
   presence_away: boolean;
+  /** Backend TARGET_REASON_*: what set the target besides the schedule, "" when nothing did. */
+  target_reason?: string;
   mold_risk_level: "ok" | "warning" | "critical";
   // Air quality (#267): readings and whether the air is bad (hysteresis in the backend)
   co2?: number | null;
@@ -171,7 +174,7 @@ export interface RoomLiveData {
     base: number;
     effective: number;
     waiting_minutes: number;
-    reason: "configured" | "schedule" | "aging" | "none";
+    reason: "configured" | "schedule" | "pets" | "aging" | "none";
   };
   /** What the room knows about each source's heat (rooms with radiators and an AC). */
   heat_source_response?: HeatSourceResponse | null;
@@ -391,6 +394,11 @@ export interface RoomConfig {
   override_until?: number | null;
   override_type?: OverrideType | null;
   presence_persons?: string[];
+  pet_comfort_enabled?: boolean;
+  pet_comfort_heat?: number | null;
+  pet_comfort_cool?: number | null;
+  pet_night_heat?: number | null;
+  pet_priority?: boolean;
   display_name?: string;
   heating_system_type?: string;
   covers?: string[];
@@ -448,7 +456,7 @@ export interface ComfortProfileTargets {
   humidity_target?: number;
 }
 
-export interface GlobalSettings {
+export interface GlobalSettings extends Partial<PetSettings> {
   outdoor_temp_sensor: string;
   outdoor_humidity_sensor: string;
   outdoor_cooling_min?: number;
@@ -614,6 +622,7 @@ export interface AnalyticsDataPoint {
   heat_target?: number | null;
   cool_target?: number | null;
   target_reason?: string;
+  occupancy_mode?: string;
   mold_boost?: number | null;
   price?: number | null;
   price_level?: string;
@@ -693,8 +702,23 @@ export interface AnalyticsStats {
   } | null;
 }
 
+/** Hours per occupancy mode and what the room did while only pets were at home. */
+export interface OccupancyStats {
+  hours: Partial<Record<"home" | "pets_only" | "away" | "unknown", number>>;
+  heating_hours: number;
+  cooling_hours: number;
+  below_hours: number;
+  above_hours: number;
+  temp_min: number | null;
+  temp_max: number | null;
+  /** Measured by the AC power sensors, null without them. */
+  ac_energy_kwh: number | null;
+}
+
 export interface AnalyticsData {
   stats?: AnalyticsStats;
+  /** null without recorded occupancy (Pet Comfort Mode off). */
+  occupancy?: OccupancyStats | null;
   /** Upstream 2.0 only (not sent by the fork). */
   rhythm?: AnalyticsRhythm | null;
   price_unit?: string;

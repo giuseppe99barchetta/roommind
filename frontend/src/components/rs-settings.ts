@@ -33,12 +33,14 @@ import { formatNumber, formatPercent } from "../utils/format";
 import { formatTempLocale, tempUnit, toCelsius } from "../utils/temperature";
 import { DEFAULT_COLD_ALERT_TEMPERATURE, DEFAULT_GAS_KWH_PER_M3 } from "../utils/constants";
 import { learningRoomIds } from "../utils/learning";
+import { PET_DEFAULTS, petSettings, type PetSettings } from "../utils/pet-settings";
 import "./shared/rs-list-row";
 import "./shared/rs-badge";
 import "./settings/rs-settings-general";
 import "./settings/rs-settings-sensors";
 import "./settings/rs-settings-control";
 import "./settings/rs-settings-presence";
+import "./settings/rs-settings-pets";
 import "./settings/rs-settings-vacation";
 import "./settings/rs-settings-valve";
 import "./settings/rs-settings-head-offset";
@@ -83,6 +85,7 @@ export class RsSettings extends LitElement {
   @state() private _presencePersons: string[] = [];
   @state() private _presenceAwayAction: "eco" | "off" = "eco";
   @state() private _presenceClearsOverride = false;
+  @state() private _pets: PetSettings = PET_DEFAULTS;
   @state() private _scheduleOffAction: "eco" | "off" = "eco";
   @state() private _valveProtectionEnabled = false;
   @state() private _acHeadOffsetEnabled = false;
@@ -194,6 +197,7 @@ export class RsSettings extends LitElement {
       this._presencePersons = s.presence_persons ?? [];
       this._presenceAwayAction = s.presence_away_action ?? "eco";
       this._presenceClearsOverride = s.presence_clears_override ?? false;
+      this._pets = petSettings(s);
       this._scheduleOffAction = s.schedule_off_action ?? "eco";
       this._valveProtectionEnabled = s.valve_protection_enabled ?? false;
       this._acHeadOffsetEnabled = s.ac_head_offset_enabled ?? false;
@@ -426,6 +430,12 @@ export class RsSettings extends LitElement {
           .presenceClearsOverride=${this._presenceClearsOverride}
           @setting-changed=${this._onSettingChanged}
         ></rs-settings-presence>
+        <rs-settings-pets
+          .hass=${this.hass}
+          .pets=${this._pets}
+          .presenceReady=${this._presenceEnabled && this._presencePersons.some((p) => p)}
+          @setting-changed=${this._onSettingChanged}
+        ></rs-settings-pets>
       </div>
       <div class="panel" ?hidden=${show("vacation")}>
         <rs-settings-vacation
@@ -488,7 +498,7 @@ export class RsSettings extends LitElement {
           .moldPreventionEnabled=${this._moldPreventionEnabled}
           .moldPreventionNotify=${this._moldPreventionNotify}
           .windowOpenNotificationMinutes=${this._windowOpenNotificationMinutes}
-          .coldAlerts=${this._hasColdAlerts()}
+          .coldAlerts=${this._hasRoomAlerts()}
           @setting-changed=${this._onSettingChanged}
         ></rs-settings-notifications>
       </div>
@@ -563,7 +573,10 @@ export class RsSettings extends LitElement {
         };
       }
       case "presence": {
-        if (!this._presenceEnabled) return { text: off, on: false };
+        const pets = this._pets.pet_comfort_enabled ? localize("settings.summary.pets", l) : "";
+        if (!this._presenceEnabled) {
+          return pets ? { text: pets, on: true } : { text: off, on: false };
+        }
         const n = this._presencePersons.filter((p) => p).length;
         const action = localize(
           this._presenceAwayAction === "off"
@@ -577,7 +590,8 @@ export class RsSettings extends LitElement {
             : n === 1
               ? "settings.summary.presence_one"
               : "settings.summary.presence";
-        return { text: localize(key, l, { count: count(n), action }), on: true };
+        const text = localize(key, l, { count: count(n), action });
+        return { text: pets ? `${text} · ${pets}` : text, on: true };
       }
       case "control":
         // The fork has no Simple mode: "bangbang" from rooms/list only means MPC still learning
@@ -700,7 +714,7 @@ export class RsSettings extends LitElement {
         if (!this._moldNotificationsEnabled) return { text: off, on: false };
         // Mold detection, the prevention, open-window and cold-room notices send from this page
         if (
-          !this._hasColdAlerts() &&
+          !this._hasRoomAlerts() &&
           !this._moldDetectionEnabled &&
           !(this._moldPreventionEnabled && this._moldPreventionNotify) &&
           !this._windowOpenNotificationMinutes
@@ -728,7 +742,9 @@ export class RsSettings extends LitElement {
     return isNaN(v) ? null : v;
   }
 
-  private _hasColdAlerts(): boolean {
+  /** Alerts about the rooms: cold rooms, or the rooms of pets that are home alone. */
+  private _hasRoomAlerts(): boolean {
+    if (this._pets.pet_comfort_enabled && this._pets.pet_notifications_enabled) return true;
     return Object.values(this.rooms).some(
       (r) =>
         !r.is_outdoor &&
@@ -838,6 +854,7 @@ export class RsSettings extends LitElement {
       presence_persons: this._presencePersons.filter((p) => p),
       presence_away_action: this._presenceAwayAction,
       presence_clears_override: this._presenceClearsOverride,
+      ...this._pets,
       schedule_off_action: this._scheduleOffAction,
       valve_protection_enabled: this._valveProtectionEnabled,
       ac_head_offset_enabled: this._acHeadOffsetEnabled,

@@ -1047,3 +1047,21 @@ def test_window_block_hides_a_private_holder_removed_from_the_room(hass):
 
     assert info["paused"] is True
     assert info["last_holders"] is None
+
+
+@pytest.mark.asyncio
+async def test_diagnostics_redacts_the_pets_and_the_return(hass, mock_config_entry):
+    """When the house is empty, and for how long, never leaves the diagnostics."""
+    store = MagicMock()
+    store.get_settings.return_value = {
+        "pet_comfort_enabled": True,
+        "pet_presence_entities": [{"entity_id": "binary_sensor.felix_home", "states": []}],
+        "expected_return_entity": "input_datetime.we_are_back",
+        "occupancy_state": {"absent_since": 1234567890.0, "absent": True},
+    }
+    store.get_rooms.return_value = {}
+    hass.states.get = MagicMock(return_value=None)
+    hass.data[DOMAIN] = {"store": store, "coordinator": _make_coordinator()}
+    text = str(await async_get_config_entry_diagnostics(hass, mock_config_entry))
+    for secret in ("felix", "we_are_back", "1234567890"):
+        assert secret not in text

@@ -168,6 +168,7 @@ export type RoomHintId =
   | "compressor"
   | "setback"
   | "presence_away"
+  | "pets_only"
   | "room_vacant"
   | "mold_prevention"
   | "mold_estimate_unreliable"
@@ -304,7 +305,9 @@ export function roomHints(
       params: { time: formatMinutes(minutesLeft(live.compressor_protection_until), ctx.language) },
     });
   }
-  if (live.presence_away) {
+  if (live.target_reason === "pets_only") {
+    hints.push({ id: "pets_only", icon: "mdi:paw", severity: "info", key: "card.pets_only" });
+  } else if (live.presence_away) {
     hints.push({
       id: "presence_away",
       icon: "mdi:home-off-outline",
@@ -490,8 +493,8 @@ export interface TargetReasonContext {
 
 /**
  * Where the current target comes from, in the backend's order: override > vacation >
- * presence away > schedule (an empty room caps it at eco). The live data carries no reason,
- * so it is derived here; `override` is the effective one (optimistic before the poll).
+ * presence away > schedule (an empty room caps it at eco). Except for the pets, whose targets
+ * replace the ones of vacation and absence, it is derived here; `override` is the effective one (optimistic before the poll).
  */
 export function targetReason(
   config: RoomConfig,
@@ -519,6 +522,13 @@ export function targetReason(
       icon: OVERRIDE_ICONS[override.type],
       label: localize(OVERRIDE_TYPE_KEYS[override.type], l),
       detail,
+    };
+  }
+  if (live?.target_reason === "pets_only") {
+    return {
+      icon: "mdi:paw",
+      label: localize("card.pets_only", l),
+      detail: localize("detail.reason.pets_only", l),
     };
   }
   if (ctx.vacationActive) {

@@ -20,8 +20,9 @@
 - **Solar Gain Awareness** - Estimates solar irradiance from sun position and weather data. The model learns each room's solar response and reduces unnecessary heating.
 - **Multi-Scheduler** - Multiple `schedule.*` entities per room with selector switching via `input_boolean` or `input_number`.
 - **Manual Override** - Boost, eco, or custom temperature with configurable duration and instant UI feedback.
-- **Presence Detection** - Link `person.*`, `device_tracker.*`, `binary_sensor.*`, or `input_boolean.*` entities globally or per room. Eco temperature is used when all assigned persons are away.
+- **Presence Detection** - Link `person.*`, `device_tracker.*`, `group.*`, `binary_sensor.*`, or `input_boolean.*` entities globally or per room. Eco temperature is used when all assigned persons are away.
 - **Ignore Presence per Room** - Rooms can opt out of presence detection to always follow their schedule.
+- **Pet Comfort Mode** - When everyone is out but your pets are home, rooms keep a temperature for them instead of eco or off, after a delay you choose. Optional; see the [guide](docs/control-and-devices.md#pet-comfort-mode).
 - **Vacation Mode** - Global setback temperature with end date for all rooms.
 - **Window/Door Pause** - Pauses climate control when windows or doors are open, with configurable open/close delays.
 - **Mold Risk Detection & Prevention** - Surface humidity estimation using the DIN 4108-2 method. Configurable notifications and automatic dehumidification (dedicated dehumidifier or AC DRY) to prevent mold growth; prevention never heats.
@@ -108,6 +109,8 @@ The card shows the room's temperature, humidity, state and target, and offers it
 ```
 Manual Override > Vacation > Presence Away > Schedule Block > Comfort / Eco
 ```
+
+With Pet Comfort Mode on and only pets at home, the pet temperature replaces the one of *Vacation* or *Presence Away*.
 
 ### Full Control vs. Managed Mode
 

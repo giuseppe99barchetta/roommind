@@ -174,6 +174,7 @@ export class RsAnalytics extends LitElement {
                 ? html`<rs-analytics-summary
                     .hass=${this.hass}
                     .stats=${this._data?.stats ?? null}
+                    .occupancy=${this._data?.occupancy ?? null}
                     .points=${this._points()}
                     .rangeStart=${this._rangeStart}
                     .rangeEnd=${this._rangeEnd}

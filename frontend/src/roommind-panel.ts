@@ -2,6 +2,7 @@ import { LitElement, html, css, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import type { HomeAssistant, RoomConfig, RoomWithoutArea } from "./types";
 import { loadHaElements } from "./load-ha-elements";
+import type { HousePetComfort, Occupancy } from "./utils/pet-settings";
 import { localize } from "./utils/localize";
 import "./components/rs-settings";
 import "./components/schedule/rs-schedule-editor";
@@ -60,6 +61,8 @@ export class RoomMindPanel extends LitElement {
   @state() private _presenceEnabled = false;
   @state() private _valveProtectionEnabled = false;
   @state() private _anyoneHome = true;
+  @state() private _occupancy: Occupancy | null = null;
+  @state() private _petComfort: HousePetComfort | null = null;
   @state() private _presencePersons: string[] = [];
   @state() private _presenceAwayAction: "eco" | "off" = "eco";
   @state() private _scheduleOffAction: "eco" | "off" = "eco";
@@ -698,6 +701,7 @@ export class RoomMindPanel extends LitElement {
             .climateControlActive=${this._climateControlActive}
             .valveProtectionEnabled=${this._valveProtectionEnabled}
             .presenceAwayAction=${this._presenceAwayAction}
+            .petComfort=${this._petComfort}
             .scheduleOffAction=${this._scheduleOffAction}
             .controlMode=${this._controlMode}
             .vacationActive=${this._vacationActive}
@@ -745,6 +749,7 @@ export class RoomMindPanel extends LitElement {
       vacationUntil: this._vacationUntil,
       presenceEnabled: this._presenceEnabled,
       anyoneHome: this._anyoneHome,
+      occupancy: this._occupancy,
       outdoorTemp: this._outdoorTemp,
     };
     return html`<div class="dashboard-actions">
@@ -823,6 +828,8 @@ export class RoomMindPanel extends LitElement {
         climate_control_active: boolean;
         presence_enabled: boolean;
         anyone_home: boolean;
+        occupancy?: Occupancy | null;
+        pet_comfort?: HousePetComfort;
         presence_persons: string[];
         presence_away_action: "eco" | "off";
         schedule_off_action: "eco" | "off";
@@ -848,6 +855,8 @@ export class RoomMindPanel extends LitElement {
       this._presenceEnabled = result.presence_enabled ?? false;
       this._valveProtectionEnabled = result.valve_protection_enabled ?? false;
       this._anyoneHome = result.anyone_home ?? true;
+      this._occupancy = result.occupancy ?? null;
+      this._petComfort = result.pet_comfort ?? null;
       this._presencePersons = result.presence_persons ?? [];
       this._presenceAwayAction = result.presence_away_action ?? "eco";
       this._scheduleOffAction = result.schedule_off_action ?? "eco";

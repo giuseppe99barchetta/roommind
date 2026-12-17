@@ -323,6 +323,54 @@ When a room is warm enough and its AC is the only one keeping the compressor on,
 
 The time starts again only after the room heats again. It does not work with a main device, an action script or **One mode for all**, because those follow the rooms' modes. **It can use more energy and keep rooms slightly warmer.** Compare the statistics before and after, and switch it off if they do not improve. Whether the AC really runs at low power depends on the device: many ACs do not report it.
 
+## Pet Comfort Mode
+
+`Settings → Presence → Pet Comfort Mode` (off by default). When everybody has left but the pets are home, rooms keep a pet temperature instead of eco or off. With the mode off, presence works as before.
+
+| The house is | When | Rooms use |
+|---|---|---|
+| Occupied | At least one tracked person is home, or the delay is still running | Schedule, profiles, comfort, night mode |
+| Pets only | Everybody out for the whole delay, pets home | The pet temperature |
+| Empty | Everybody out for the whole delay, pets out | The away action (eco or off) |
+
+A person whose state is `unknown` or `unavailable` never counts as away. If that happens while the house was certainly empty, for example during a restart, the absence is held for 30 minutes and then ends.
+
+### Are The Pets Home?
+
+- **Always**: for pets that never leave the house.
+- **Ask entities**: one pet at home is enough. For each entity you can list the states that mean "at home"; empty means `on` and `home`. If no pet is seen and an entity cannot be read, either the pets count as home (default) or the last certain reading stays. Readings can also expire after some hours. Without any certain reading the pets count as home.
+- **I set it**: a switch in the settings, also available as `switch.roommind_pets_home` for automations.
+
+### Temperatures
+
+The house has one heating and one optional cooling temperature. Each room can have its own, or take no part and behave as in an empty house (`Room → Presence`). The cooling temperature is kept at least 2 °C above the heating one. Without a cooling temperature the room's eco cooling applies, or no cooling when the away action is `Turn off devices`.
+
+At night the temperature stays the same (default), follows the schedule, or moves to a separate night temperature during the room's night times. The room's normal night setback is never added on top.
+
+### What Comes First
+
+| Situation | What applies |
+|---|---|
+| Manual override or a manual heating/cooling temperature | The manual request. With `Absence stops override` on, the override pauses and the pet temperature applies |
+| Room or climate control switched off | Stays off |
+| Open window, power budget, compressor and boiler protections | Work as always; pets never bypass them |
+| `Ignore presence` in a room | The room keeps its schedule; the pet temperature only applies during vacation |
+| Vacation | Pets as detected, always home or always away, as you choose. With pets home their temperature replaces the vacation one, without a delay |
+| The room has its own list of people and they are out while others are home | The ordinary away action |
+| Somebody returns | Normal temperatures at the next control cycle |
+
+The delay (30 minutes by default) starts when the last person leaves, survives restarts and also applies to rooms that take no part.
+
+**Expected return** (optional) takes an `input_datetime` or a timestamp sensor. The planner then heats ahead for the normal temperature; the displayed target changes only when somebody is back.
+
+**Priority** rooms go first when the power budget cannot serve every room. They are also the ones watched by the optional alerts: too cold, too warm, not reacting, no temperature reading, no working device. Alerts use the recipients in `Settings → Notifications`.
+
+### Entities
+
+They exist only while the mode is on: `sensor.roommind_occupancy_mode` (with the end of the delay as attributes), `binary_sensor.roommind_pets_present`, `binary_sensor.roommind_pet_comfort_active` and, with "I set it", `switch.roommind_pets_home`. The target temperature sensor of each room also shows its pet temperatures.
+
+The analysis page shows how long the pets were alone, how the room was kept and, with a power sensor on the AC, the energy it used. This is comfort control, not a safety device: use a separate alarm if a failure could harm an animal.
+
 ## Cold Room Alert
 
 Each room can send an alert when it stays below a temperature (default 15 °C) for a time (default 30 minutes). It also alerts when the room has no usable reading for that time, or when its sensor has not reported for 6 hours. Set both in the room's sensors; 0 °C turns the alert off.

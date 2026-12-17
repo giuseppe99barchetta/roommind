@@ -23,6 +23,7 @@ export const DECISION_KEYS: Record<string, TranslationKey> = {
   override_custom: "insights.decision.override_custom",
   override_active: "insights.decision.override_active",
   presence_away: "insights.decision.presence_away",
+  pets_only: "insights.decision.pets_only",
   mold_prevention: "insights.decision.mold_prevention",
   humidity_comfort: "insights.decision.humidity_comfort",
   smart_ventilation: "insights.decision.smart_ventilation",

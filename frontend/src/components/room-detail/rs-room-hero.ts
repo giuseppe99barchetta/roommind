@@ -604,6 +604,7 @@ export class RsRoomHero extends LitElement {
     const inReason = new Set([
       "override",
       "presence_away",
+      "pets_only",
       "room_vacant",
       "mold_prevention",
       "not_controlled",

@@ -65,7 +65,9 @@ export class RsPresenceSection extends LitElement {
       return { text: localize("detail.devices.unavailable", l), home: false };
     }
     const home =
-      pid.startsWith("person.") || pid.startsWith("device_tracker.") ? st === "home" : st === "on";
+      pid.startsWith("person.") || pid.startsWith("device_tracker.")
+        ? st === "home"
+        : st === "on" || (pid.startsWith("group.") && st === "home");
     return { text: localize(home ? "presence.state_home" : "presence.state_away", l), home };
   }
 
