@@ -365,7 +365,7 @@ The delay (30 minutes by default) starts when the last person leaves, survives r
 
 **Expected return** (optional) takes an `input_datetime` or a timestamp sensor. The planner then heats ahead for the normal temperature; the displayed target changes only when somebody is back.
 
-**Priority** rooms go first when the power budget cannot serve every room. They are also the ones watched by the optional alerts: too cold, too warm, not reacting, no temperature reading, no working device. Notifications must be switched on in `Settings → Notifications`; the alerts use the recipients there.
+**Priority** rooms go first when the power budget cannot serve every room. They are also the ones watched by the optional alerts: too cold, too warm, not reacting, no temperature reading, no working device. Notifications must be switched on in `Settings → Notifications`; the alerts use the recipients there, including those set to "only when home", because nobody is.
 
 ### Entities
 
