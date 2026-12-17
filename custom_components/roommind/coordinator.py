@@ -687,7 +687,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         settings = store.get_settings()
         self.occupancy.update(settings)
         if (occupancy_state := self.occupancy.unsaved()) is not None:
-            await store.async_save_settings({"occupancy_state": occupancy_state})
+            try:
+                await store.async_save_settings({"occupancy_state": occupancy_state})
+            except Exception:  # kept in memory, the next save writes it
+                _LOGGER.exception("Saving the occupancy failed")
         outdoor_sensor_id = settings.get("outdoor_temp_sensor")
         raw_outdoor = read_sensor_value(self.hass, outdoor_sensor_id, "global", "outdoor temperature")
         self.outdoor_temp = (
@@ -1627,7 +1630,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         )
         priority = {area_id: room for area_id, room in rooms.items() if room.get("pet_priority", False)}
         house = "_house"
-        for area_id, kind in self._pet_alerts.forget_except({house, *priority}):
+        # Each time the pets are alone starts afresh
+        for area_id, kind in self._pet_alerts.forget_except({house, *priority} if enabled else ()):
             dismiss_mold_notification(self.hass, area_id, kind)
         delay = float(settings.get("pet_alert_minutes", DEFAULT_PET_ALERT_MINUTES)) * 60
         try:
@@ -1686,7 +1690,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             dismiss_mold_notification(self.hass, area_id, kind)
             return
         title, message = self._pet_alert_text(area_id, kind, values)
-        targets = settings.get("mold_notification_targets", [])
+        # Sent while nobody is at home: "only when home" would never let one through
+        targets = [{**target, "notify_when": "always"} for target in settings.get("mold_notification_targets", [])]
         await async_send_mold_notification(self.hass, area_id, targets, message=message, title=title, tag_suffix=kind)
 
     def _pet_alert_text(self, area_id: str, kind: str, values: dict[str, Any]) -> tuple[str, str]:

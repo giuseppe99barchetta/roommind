@@ -159,11 +159,9 @@ export class RsDashboard extends LitElement {
   private _occupancyPill(o: Occupancy) {
     const l = this.hass.language;
     if (o.mode === "pets_only") {
-      return html`<rs-pill icon="mdi:paw" tone=${o.pets_uncertain ? "warn" : "ok"}
-        >${localize(
-          o.pets_uncertain ? "panel.pill.pets_only_assumed" : "panel.pill.pets_only",
-          l,
-        )}</rs-pill
+      const assumed = o.pets_uncertain && !o.vacation;
+      return html`<rs-pill icon="mdi:paw" tone=${assumed ? "warn" : "ok"}
+        >${localize(assumed ? "panel.pill.pets_only_assumed" : "panel.pill.pets_only", l)}</rs-pill
       >`;
     }
     if (o.mode === "away") {

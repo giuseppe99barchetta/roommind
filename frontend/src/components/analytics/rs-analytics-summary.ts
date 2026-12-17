@@ -71,7 +71,9 @@ export class RsAnalyticsSummary extends LitElement {
                 : nothing}
               ${this.hasWindowSensor || s.window_hours > 0 ? this._windowTile(s) : nothing}
               ${s.price && this.showPrice ? this._priceTiles(s.price) : nothing}
-              ${this.occupancy ? this._petTile(this.occupancy) : nothing}
+              ${this.occupancy?.hours.pets_only || this.occupancy?.hours.away
+                ? this._petTile(this.occupancy)
+                : nothing}
             </div>
           </div>
         </div>

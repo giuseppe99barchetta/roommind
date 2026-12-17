@@ -331,7 +331,9 @@ The time starts again only after the room heats again. It does not work with a m
 |---|---|---|
 | Occupied | At least one tracked person is home, or the delay is still running | Schedule, profiles, comfort, night mode |
 | Pets only | Everybody out for the whole delay, pets home | The pet temperature |
-| Empty | Everybody out for the whole delay, pets out | The away action (eco or off) |
+| Empty | Everybody out for the whole delay, pets out for as long | The away action (eco or off) |
+
+Without presence detection, or without anybody selected there, the mode only works during vacation.
 
 A person whose state is `unknown` or `unavailable` never counts as away. If that happens while the house was certainly empty, for example during a restart, the absence is held for 30 minutes and then ends.
 
@@ -343,7 +345,7 @@ A person whose state is `unknown` or `unavailable` never counts as away. If that
 
 ### Temperatures
 
-The house has one heating and one optional cooling temperature. Each room can have its own, or take no part and behave as in an empty house (`Room → Presence`). The cooling temperature is kept at least 2 °C above the heating one. Without a cooling temperature the room's eco cooling applies, or no cooling when the away action is `Turn off devices`.
+The house has one heating and one optional cooling temperature. Each room can have its own, or take no part and behave as in an empty house (`Room → Presence`). The cooling temperature is kept at least 2 °C above the heating one. Without a cooling temperature the room's eco cooling applies, or no cooling when the away action is `Turn off devices` (during vacation eco cooling always applies).
 
 At night the temperature stays the same (default), follows the schedule, or moves to a separate night temperature during the room's night times. The room's normal night setback is never added on top.
 
@@ -363,7 +365,7 @@ The delay (30 minutes by default) starts when the last person leaves, survives r
 
 **Expected return** (optional) takes an `input_datetime` or a timestamp sensor. The planner then heats ahead for the normal temperature; the displayed target changes only when somebody is back.
 
-**Priority** rooms go first when the power budget cannot serve every room. They are also the ones watched by the optional alerts: too cold, too warm, not reacting, no temperature reading, no working device. Alerts use the recipients in `Settings → Notifications`.
+**Priority** rooms go first when the power budget cannot serve every room. They are also the ones watched by the optional alerts: too cold, too warm, not reacting, no temperature reading, no working device. Notifications must be switched on in `Settings → Notifications`; the alerts use the recipients there.
 
 ### Entities
 

@@ -12,6 +12,9 @@ from time import monotonic
 COLD = "cold"
 NO_READING = "no_reading"
 HYSTERESIS_K = 0.5
+# Alerts that are due again as soon as the condition returns; the others follow sensors that
+# come and go, and must not repeat each time
+RESTART_KINDS = (COLD, "pet_cold", "pet_stuck", "pet_hot")
 REPEAT_S = 12 * 3600
 
 
@@ -60,8 +63,7 @@ class ColdRoomManager:
     ) -> None:
         if not condition:
             self._since.pop(key, None)
-            if key[1] == COLD:
-                # A sensor that comes and goes must not alert each time, a room that cools down again must
+            if key[1] in RESTART_KINDS:
                 self._sent.pop(key, None)
             if key in self._active:
                 self._active.discard(key)

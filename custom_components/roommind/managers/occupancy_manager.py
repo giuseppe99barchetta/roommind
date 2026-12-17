@@ -37,6 +37,8 @@ MODE_AWAY = "away"
 MODE_UNKNOWN = "unknown"
 
 PET_STATES_HOME = ("on", "home")
+# A tracker that flips writes the store (one file with everything) at most this often
+STAMP_SAVE_INTERVAL_S = 300
 
 Resolver = Callable[[float], TargetTemps]
 
@@ -143,6 +145,8 @@ class OccupancyManager:
         self._pets_out_since: float | None = None
         self._pets_last: bool | None = None
         self._saved: dict[str, Any] | None = None  # None: not loaded yet
+        self._saved_at: float | None = None
+        self._updated_at = 0.0
 
     # -- state over restarts --
 
@@ -173,13 +177,17 @@ class OccupancyManager:
         state = self._state()
         if self._saved is None or state == self._saved:
             return None
-        self._saved = state
+        decided = any(state.get(key) != self._saved.get(key) for key in ("absent", "pets_last"))
+        age = None if self._saved_at is None else self._updated_at - self._saved_at
+        if not decided and age is not None and 0 <= age < STAMP_SAVE_INTERVAL_S:
+            return None
+        self._saved, self._saved_at = state, self._updated_at
         return state
 
     # -- reading --
 
     def update(self, settings: dict, now: float | None = None) -> OccupancyStatus:
-        now = time.time() if now is None else now
+        now = self._updated_at = time.time() if now is None else now
         if self._saved is None:
             self._load(settings.get("occupancy_state"))
         if not settings.get("pet_comfort_enabled", False):
@@ -271,8 +279,8 @@ class OccupancyManager:
             return is_presence_away(self.hass, room, settings)
         house = set(settings.get("presence_persons", []))
         own = set(room.get("presence_persons", []))
-        if own <= house and self.status.absent:
-            return True
+        if own <= house and (self.status.absent or self.status.people == PEOPLE_AWAY):
+            return self.status.absent
         # The people of this room are out while the house is not empty: as without the pet mode
         return bool(own) and own != house and is_presence_away(self.hass, room, settings)
 

@@ -295,6 +295,34 @@ async def test_a_missing_reading_and_dead_devices_are_reported(hass, mock_config
 
 
 @pytest.mark.asyncio
+async def test_a_room_that_gets_cold_again_alerts_again(hass, mock_config_entry):
+    home = _home(hass, mock_config_entry, room=PRIORITY, temp=16.0, **ALERTS)
+    assert (await _alerts(home, 0, 60))[0] == ["pet_cold"]
+    home.weather(room=18.5, outdoor=5.0)
+    await _alerts(home, 70)
+    home.weather(room=16.0, outdoor=5.0)
+    assert (await _alerts(home, 80, 141))[0] == ["pet_cold"]
+
+
+@pytest.mark.asyncio
+async def test_alerts_reach_targets_that_only_want_them_at_home(hass, mock_config_entry):
+    target = {"entity_id": "notify.phone", "person_entity": "person.a", "notify_when": "home_only"}
+    home = _home(hass, mock_config_entry, room=PRIORITY, temp=16.0, **ALERTS, mold_notification_targets=[target])
+    with patch(SEND, AsyncMock()) as send:
+        for minute in (0, 60):
+            with patch(CLOCK, return_value=minute * 60.0):
+                await home.cycle()
+    assert send.call_args.args[2] == [{**target, "notify_when": "always"}]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_save_of_the_occupancy_does_not_stop_the_cycle(hass, mock_config_entry):
+    home = _home(hass, mock_config_entry)
+    home.store.async_save_settings = AsyncMock(side_effect=OSError("disk full"))
+    assert (await home.cycle())["target_reason"] == TARGET_REASON_PETS
+
+
+@pytest.mark.asyncio
 async def test_no_alerts_unless_asked_for(hass, mock_config_entry):
     assert (await _alerts(_home(hass, mock_config_entry, room=PRIORITY, temp=14.0), 0, 61))[0] == []
     other = {**PRIORITY, "pet_priority": False}

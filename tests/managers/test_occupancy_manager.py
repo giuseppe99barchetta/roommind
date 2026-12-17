@@ -229,6 +229,33 @@ def test_people_of_one_room_keep_the_plain_rule_while_the_house_is_not_empty():
     assert house.manager.pet_plan(room, house.settings) is None
 
 
+def test_a_room_with_some_of_the_people_waits_the_delay_when_everybody_left():
+    house = House()
+    room = {"presence_persons": ["person.a"]}
+    house.people("not_home")
+    house.at(0)
+    assert not house.manager.is_away(room, house.settings)
+    house.at(30)
+    assert house.manager.is_away(room, house.settings)
+    assert house.manager.pet_plan(room, house.settings) is not None
+
+
+def test_a_tracker_that_flips_does_not_write_the_store_each_time():
+    house = House()
+    saves = 0
+    for minute in range(20):
+        house.people("not_home" if minute % 2 else "home")
+        before = house.settings.get("occupancy_state")
+        house.at(minute)
+        saves += house.settings.get("occupancy_state") != before
+    assert 1 <= saves <= 5
+    # The end of the delay is stored at once
+    house.people("not_home")
+    house.at(20)
+    house.at(60)
+    assert house.settings["occupancy_state"]["absent"] is True
+
+
 def test_switched_off_it_is_the_plain_rule_and_stores_nothing():
     house = House(pet_comfort_enabled=False)
     house.people("not_home")
