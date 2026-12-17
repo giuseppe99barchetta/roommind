@@ -16,6 +16,10 @@ if TYPE_CHECKING:
 # When each unregistered, stateless presence entity was first seen missing (monotonic).
 _stateless_since: dict[str, float] = {}
 
+PEOPLE_HOME = "home"
+PEOPLE_AWAY = "away"
+PEOPLE_UNKNOWN = "unknown"
+
 
 def is_presence_away(hass: HomeAssistant, room: dict, settings: dict) -> bool:
     """Return True if presence detection says all relevant persons are away.
@@ -31,9 +35,13 @@ def is_presence_away(hass: HomeAssistant, room: dict, settings: dict) -> bool:
         return False
 
     room_persons = room.get("presence_persons", [])
-    persons = room_persons if room_persons else global_persons
+    return people_presence(hass, room_persons if room_persons else global_persons) == PEOPLE_AWAY
 
+
+def people_presence(hass: HomeAssistant, persons: list[str]) -> str:
+    """PEOPLE_HOME, PEOPLE_AWAY or PEOPLE_UNKNOWN (nobody seen, but not everybody is certainly out)."""
     evaluated = 0
+    uncertain = False
     for pid in persons:
         state = hass.states.get(pid)
         if state is not None:
@@ -45,13 +53,15 @@ def is_presence_away(hass: HomeAssistant, room: dict, settings: dict) -> bool:
             # room to "home". Skip it and let the remaining entities decide.
             if _is_entity_gone(hass, pid):
                 continue
-            return False  # fail-safe: entity exists but has no state yet
+            uncertain = True  # entity exists but has no state yet
+            continue
         if state.state in ("unavailable", "unknown"):
-            return False  # fail-safe: treat as home
+            uncertain = True
+            continue
         evaluated += 1
         if _is_entity_home(state):
-            return False
-    return evaluated > 0
+            return PEOPLE_HOME
+    return PEOPLE_AWAY if evaluated > 0 and not uncertain else PEOPLE_UNKNOWN
 
 
 def _is_entity_gone(hass: HomeAssistant, entity_id: str) -> bool:
@@ -79,8 +89,11 @@ def _is_entity_gone(hass: HomeAssistant, entity_id: str) -> bool:
 def _is_entity_home(state: State) -> bool:
     """Check if a presence entity indicates someone is home.
 
-    person.*/device_tracker.* use "home"/"not_home"; binary_sensor/input_boolean use "on"/"off".
+    person.*/device_tracker.* use "home"/"not_home"; binary_sensor/input_boolean use "on"/"off";
+    a group.* uses the states of its members.
     """
+    if state.entity_id.startswith("group."):
+        return state.state in ("home", "on")
     if state.entity_id.startswith(("person.", "device_tracker.")):
         return bool(state.state == "home")
     return bool(state.state == "on")

@@ -55,6 +55,15 @@ DEFAULT_ECO_COOL = 27.0
 TARGET_REASON_OVERRIDE = "override"
 TARGET_REASON_VACATION = "vacation"
 TARGET_REASON_AWAY = "away"
+TARGET_REASON_PETS = "pets_only"  # People's comfort corrections must not be added to these targets
+
+# Pet Comfort Mode: starting values, not a statement about what any animal needs
+DEFAULT_PET_COMFORT_HEAT = 18.0
+DEFAULT_PET_AWAY_DELAY_MINUTES = 30
+PET_COMFORT_DEADBAND = 2.0  # K between the pet heating and cooling targets
+PRESENCE_UNCERTAIN_HOLD_SECONDS = 1800  # An absence that was certain outlives unknown trackers this long
+DEFAULT_PET_ALERT_MINUTES = 60
+DEFAULT_PET_ALERT_DEVIATION = 2.0  # K below the pet heating target
 
 
 # Context identifier for RoomMind-initiated service calls.

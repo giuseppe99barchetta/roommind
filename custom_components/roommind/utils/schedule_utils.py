@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
+    from ..managers.occupancy_manager import PetPlan
+
 from homeassistant.util import dt as dt_util
 
 from ..const import (
@@ -43,6 +45,11 @@ def find_active_block(schedule_blocks: dict, ts: float) -> dict[str, Any] | None
         if from_time <= current_time < to_time:
             return dict(block.get("data", {}))
     return None
+
+
+def in_comfort_block(schedule_blocks: dict | None, ts: float) -> bool:
+    """Whether the schedule is in a block at *ts*; a room without a schedule always is."""
+    return schedule_blocks is None or find_active_block(schedule_blocks, ts) is not None
 
 
 def sanitize_block_temp(
@@ -116,10 +123,12 @@ def resolve_targets_at_time(
     presence_away_action: str = "eco",
     schedule_off_action: str = "eco",
     presence_clears_override: bool = False,
+    pets: PetPlan | None = None,
 ) -> TargetTemps:
     """Resolve dual heat/cool target temps at a specific timestamp.
 
     Returns TargetTemps(heat, cool). None values mean "force off".
+    *pets* replaces the vacation and presence-away targets while pets are alone at home.
     """
     # 1. Override — split heat/cool dead-band (skipped when presence-away suppresses it)
     if (override_heat is not None or override_cool is not None) and (override_until is None or ts < override_until):
@@ -127,10 +136,14 @@ def resolve_targets_at_time(
             return TargetTemps(heat=override_heat, cool=override_cool)
     # 2. Vacation — heat setback, cooling stays at eco_cool
     if vacation_until is not None and ts < vacation_until and vacation_temp is not None:
+        if pets is not None and pets.vacation:
+            return pets.targets(ts, in_comfort_block(schedule_blocks, ts))
         t = float(vacation_temp)
         return TargetTemps(heat=t, cool=max(t, eco_cool))
     # 2.5 Presence
     if presence_away:
+        if pets is not None and pets.absence:
+            return pets.targets(ts, in_comfort_block(schedule_blocks, ts))
         if presence_away_action == "off":
             return TargetTemps(heat=None, cool=None)
         return TargetTemps(heat=eco_heat, cool=eco_cool)
@@ -281,6 +294,7 @@ def make_target_resolver(
     settings: dict,
     hass: HomeAssistant | None = None,
     presence_away: bool = False,
+    pets: PetPlan | None = None,
 ) -> Callable[[float], TargetTemps]:
     """Create a sync target resolver function (schedule blocks pre-fetched).
 
@@ -325,6 +339,7 @@ def make_target_resolver(
             presence_away_action=presence_away_action,
             schedule_off_action=schedule_off_action,
             presence_clears_override=presence_clears_override,
+            pets=pets,
         )
 
     return resolver

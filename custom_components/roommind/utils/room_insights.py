@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ..const import TARGET_REASON_PETS
+
 
 def build_room_readiness(room: dict, settings: dict, outdoor_available: bool) -> dict:
     """Return a non-blocking setup checklist for one room."""
@@ -51,7 +53,9 @@ def build_decision_reasons(live: dict) -> list[str]:
         reasons.append(f"compressor_{live.get('compressor_protection_reason', 'protection')}")
     if live.get("override_active"):
         reasons.append(f"override_{live.get('override_type') or 'active'}")
-    if live.get("presence_away"):
+    if live.get("target_reason") == TARGET_REASON_PETS:
+        reasons.append("pets_only")
+    elif live.get("presence_away"):
         reasons.append("presence_away")
     if live.get("mold_prevention_active"):
         reasons.append("mold_prevention")

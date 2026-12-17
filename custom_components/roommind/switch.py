@@ -46,6 +46,11 @@ def _dry_entity_type(room: dict) -> str:
     return str(room.get("dry_entity_type", "switch"))
 
 
+def create_pet_switches(coordinator: RoomMindCoordinator) -> list[SwitchEntity]:
+    """The manual pet presence switch, when the settings ask for it and it does not exist yet."""
+    return [RoomMindPetsHomeSwitch(coordinator)] if coordinator.new_pet_entity("pets_home") else []
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -60,6 +65,7 @@ async def async_setup_entry(
     entities: list[SwitchEntity] = [
         RoomMindVacationSwitch(coordinator),
         RoomMindGlobalClimateControlSwitch(coordinator),
+        *create_pet_switches(coordinator),
     ]
 
     rooms = rooms_with_area(hass, store.get_rooms())
@@ -213,6 +219,33 @@ class RoomMindVacationSwitch(CoordinatorEntity, SwitchEntity):
         store = self.coordinator.hass.data[DOMAIN]["store"]
         await store.async_save_settings({"vacation_until": None})
         await self.coordinator.async_request_refresh()
+
+
+class RoomMindPetsHomeSwitch(CoordinatorEntity, SwitchEntity):
+    """Says whether the pets are at home (pet presence "manual")."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "pets_home"
+    _attr_icon = "mdi:paw"
+
+    def __init__(self, coordinator: RoomMindCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{DOMAIN}_pets_home"
+        self.entity_id = f"switch.{DOMAIN}_pets_home"
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self.coordinator.hass.data[DOMAIN]["store"].get_settings().get("pet_manual_present", True))
+
+    async def _async_set(self, present: bool) -> None:
+        await self.coordinator.hass.data[DOMAIN]["store"].async_save_settings({"pet_manual_present": present})
+        await self.coordinator.async_request_refresh()
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self._async_set(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self._async_set(False)
 
 
 class RoomMindGlobalClimateControlSwitch(CoordinatorEntity, SwitchEntity):

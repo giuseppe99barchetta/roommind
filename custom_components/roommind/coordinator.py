@@ -54,6 +54,8 @@ from .const import (
     DEFAULT_MOLD_PREVENTION_DRY_MIN_TEMPERATURE,
     DEFAULT_OUTDOOR_COOLING_MIN,
     DEFAULT_OUTDOOR_HEATING_MAX,
+    DEFAULT_PET_ALERT_DEVIATION,
+    DEFAULT_PET_ALERT_MINUTES,
     DOMAIN,
     HEAD_OFFSET_RUNNING_W,
     HEAT_SOURCE_HYSTERESIS,
@@ -97,6 +99,7 @@ from .const import (
     STATISTICS_SAVE_SECONDS,
     TARGET_REASON_AWAY,
     TARGET_REASON_OVERRIDE,
+    TARGET_REASON_PETS,
     TARGET_REASON_VACATION,
     THERMAL_SAVE_CYCLES,
     UPDATE_INTERVAL,
@@ -158,6 +161,7 @@ from .managers.heat_source_orchestrator import (
 from .managers.heating_stats import HeatingStats, RoomSample
 from .managers.model_inputs import ModelInputs
 from .managers.mold_manager import MoldManager
+from .managers.occupancy_manager import OccupancyManager, PetPlan, pet_targets_of
 from .managers.pending_shutdowns import PendingShutdowns
 from .managers.power_budget_manager import PowerBudgetManager, read_loads
 from .managers.recent_temps import RECENT_WINDOW_S, RecentTemps
@@ -405,6 +409,18 @@ GLOBAL_ENTITY_UNIQUE_IDS = frozenset(
         f"{DOMAIN}_airing_recommended",
     }
 )
+
+
+def pet_entity_unique_ids(settings: dict) -> frozenset[str]:
+    """Global entities of Pet Comfort Mode that the settings ask for; the switch only in manual mode."""
+    if not settings.get("pet_comfort_enabled", False):
+        return frozenset()
+    suffixes = ["occupancy_mode", "pets_present", "pet_comfort_active"]
+    if settings.get("pet_presence_mode", "always") == "manual":
+        suffixes.append("pets_home")
+    return frozenset(f"{DOMAIN}_{suffix}" for suffix in suffixes)
+
+
 GLOBAL_SELECT_UNIQUE_IDS = frozenset({f"{DOMAIN}_heat_source_choice"})
 
 
@@ -590,6 +606,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._power_budget_manager = PowerBudgetManager()
         self._boiler_manager = BoilerManager(hass)
         self._cold_rooms = ColdRoomManager()
+        # People, pets or nobody at home, and the pet targets that follow from it
+        self.occupancy = OccupancyManager(hass)
+        self._pet_alerts = ColdRoomManager()
+        self._pet_entity_uids: set[str] = set()
         # Track which rooms already have entity platform entities registered
         self._entity_areas: set[str] = set()
         self._energy_entity_areas: set[str] = set()
@@ -665,6 +685,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
         # Read outdoor sensors from global settings
         settings = store.get_settings()
+        self.occupancy.update(settings)
+        if (occupancy_state := self.occupancy.unsaved()) is not None:
+            await store.async_save_settings({"occupancy_state": occupancy_state})
         outdoor_sensor_id = settings.get("outdoor_temp_sensor")
         raw_outdoor = read_sensor_value(self.hass, outdoor_sensor_id, "global", "outdoor temperature")
         self.outdoor_temp = (
@@ -1016,6 +1039,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         )
 
         await self._async_check_cold_rooms(rooms, settings)
+        await self._async_check_pet_alerts(rooms, room_states, settings)
 
         try:
             await self._async_record_statistics(room_states, rooms, settings)
@@ -1077,6 +1101,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                             "heat_target": rs.get("heat_target"),
                             "cool_target": rs.get("cool_target"),
                             "target_reason": rs.get("target_reason", ""),
+                            "occupancy_mode": (
+                                self.occupancy.status.mode if settings.get("pet_comfort_enabled", False) else ""
+                            ),
                             **self._model_inputs.take(area_id),
                             **self._dehumidifier_manager.history_sample(area_id),
                         },
@@ -1587,6 +1614,122 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             f"RoomMind: no temperature – {room}",
             f"No usable temperature for at least {minutes} minutes: RoomMind cannot notice if the room gets cold.",
         )
+
+    async def _async_check_pet_alerts(
+        self, rooms: dict[str, dict], room_states: dict[str, dict], settings: dict
+    ) -> None:
+        """Optional alerts while pets are alone at home: their priority rooms and their presence."""
+        status = self.occupancy.status
+        enabled = bool(
+            status.pet_active
+            and settings.get("pet_notifications_enabled", False)
+            and settings.get("mold_notifications_enabled", True)
+        )
+        priority = {area_id: room for area_id, room in rooms.items() if room.get("pet_priority", False)}
+        house = "_house"
+        for area_id, kind in self._pet_alerts.forget_except({house, *priority}):
+            dismiss_mold_notification(self.hass, area_id, kind)
+        delay = float(settings.get("pet_alert_minutes", DEFAULT_PET_ALERT_MINUTES)) * 60
+        try:
+            unknown = enabled and status.pets_uncertain
+            await self._async_pet_alert(house, "pet_presence", unknown, delay, settings, {})
+            for area_id, room in priority.items():
+                await self._async_check_pet_room(
+                    area_id, room, room_states.get(area_id, {}), settings, delay, enabled=enabled
+                )
+        except Exception:
+            _LOGGER.exception("Checking the pet alerts failed")
+
+    async def _async_check_pet_room(
+        self, area_id: str, room: dict, state: dict, settings: dict, delay: float, *, enabled: bool
+    ) -> None:
+        """One priority room: too cold, target out of reach, too warm, no reading, no device."""
+        enabled = enabled and pet_targets_of(room, settings) is not None
+        follows = enabled and state.get("target_reason") == TARGET_REASON_PETS
+        temp = self._read_room_sensors(room, area_id)[0]
+        readable = temp is not None and not self._room_sensor_is_stale(room)
+        target = state.get("heat_target") if room.get("climate_mode") != CLIMATE_MODE_COOL_ONLY else None
+        deviation = float(settings.get("pet_alert_deviation", DEFAULT_PET_ALERT_DEVIATION))
+        limit = float(settings.get("pet_max_temperature") or 0)
+        values = {"temp": temp, "target": target, "limit": limit, "minutes": delay / 60}
+
+        def margin(kind: str, kelvin: float) -> float:
+            """An active alert clears only past this."""
+            return kelvin if self._pet_alerts.is_active(area_id, kind) else 0.0
+
+        if readable and temp is not None or not enabled:
+            # Without a usable reading nothing is known about the temperature: keep what there is
+            gap = target - temp if follows and target is not None and temp is not None else -math.inf
+            cold = gap > deviation - margin("pet_cold", 0.5)
+            await self._async_pet_alert(area_id, "pet_cold", cold, delay, settings, values)
+            heating = state.get("requested_mode") == MODE_HEATING
+            stuck = not cold and heating and gap > 0.5 - margin("pet_stuck", 0.3)
+            await self._async_pet_alert(
+                area_id, "pet_stuck", stuck, delay * 4, settings, {**values, "minutes": delay / 15}
+            )
+            hot = enabled and limit > 0 and temp is not None and temp > limit - margin("pet_hot", 0.5)
+            await self._async_pet_alert(area_id, "pet_hot", hot, delay, settings, values)
+        await self._async_pet_alert(area_id, "pet_no_reading", enabled and not readable, delay, settings, values)
+        devices = [self.hass.states.get(eid) for eid in get_all_entity_ids(room.get("devices", []))]
+        usable = any(s is not None and s.state not in ("unavailable", "unknown") for s in devices)
+        await self._async_pet_alert(
+            area_id, "pet_no_source", enabled and bool(devices) and not usable, delay, settings, values
+        )
+
+    async def _async_pet_alert(
+        self, area_id: str, kind: str, condition: bool, delay: float, settings: dict, values: dict[str, Any]
+    ) -> None:
+        due = self._pet_alerts.follow(area_id, kind, condition, delay)
+        if due is None:
+            return
+        if not due:
+            dismiss_mold_notification(self.hass, area_id, kind)
+            return
+        title, message = self._pet_alert_text(area_id, kind, values)
+        targets = settings.get("mold_notification_targets", [])
+        await async_send_mold_notification(self.hass, area_id, targets, message=message, title=title, tag_suffix=kind)
+
+    def _pet_alert_text(self, area_id: str, kind: str, values: dict[str, Any]) -> tuple[str, str]:
+        """Title and message, Italian for Italian installs and English otherwise."""
+        italian = str(self.hass.config.language or "").startswith("it")
+
+        def shown(key: str) -> str:
+            value = values.get(key)
+            if value is None:
+                return "–"
+            return f"{celsius_to_ha_temp(self.hass, value):.1f} {ha_temp_unit_str(self.hass)}"
+
+        minutes = round(values.get("minutes", 0))
+        temp, target, limit = shown("temp"), shown("target"), shown("limit")
+        texts = {
+            "pet_presence": (
+                ("animali: presenza non determinabile", "RoomMind non sa se gli animali sono in casa. Controlla le entità configurate."),
+                ("pets: presence unknown", "RoomMind cannot tell whether the pets are at home. Check the configured entities."),
+            ),
+            "pet_cold": (
+                ("animali: stanza fredda", f"{temp}, target {target}, da almeno {minutes} minuti. Controlla il riscaldamento."),
+                ("pets: room is cold", f"{temp}, target {target}, for at least {minutes} minutes. Check the heating."),
+            ),
+            "pet_stuck": (
+                ("animali: target non raggiunto", f"{temp}, target {target}: riscaldamento richiesto da {minutes} minuti."),
+                ("pets: target not reached", f"{temp}, target {target}: heating asked for {minutes} minutes."),
+            ),
+            "pet_hot": (
+                ("animali: stanza calda", f"{temp}, oltre {limit} da almeno {minutes} minuti."),
+                ("pets: room is warm", f"{temp}, above {limit} for at least {minutes} minutes."),
+            ),
+            "pet_no_reading": (
+                ("animali: temperatura mancante", f"Nessuna temperatura valida da almeno {minutes} minuti."),
+                ("pets: no temperature", f"No usable temperature for at least {minutes} minutes."),
+            ),
+            "pet_no_source": (
+                ("animali: nessun dispositivo disponibile", f"Nessun dispositivo di climatizzazione risponde da {minutes} minuti."),
+                ("pets: no device available", f"No climate device has answered for {minutes} minutes."),
+            ),
+        }  # fmt: skip
+        title, message = texts[kind][0 if italian else 1]
+        room = "" if kind == "pet_presence" else f" – {_get_room_display_name(self.hass, area_id)}"
+        return f"RoomMind: {title}{room}", message
 
     def _room_sensor_is_stale(self, room: dict) -> bool:
         """Whether the room's own sensor has not reported for hours."""
@@ -2178,6 +2321,12 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         state = self.hass.states.get(entity) if entity else None
         if state is not None and state.state == "on" and base < CAPACITY_PRIORITY_TIERS["high"]:
             base, reason = CAPACITY_PRIORITY_TIERS["high"], "schedule"
+        if (
+            room.get("pet_priority", False)
+            and base < CAPACITY_PRIORITY_TIERS["high"]
+            and self.rooms.get(area_id, {}).get("target_reason") == TARGET_REASON_PETS
+        ):
+            base, reason = CAPACITY_PRIORITY_TIERS["high"], "pets"
         since = self._capacity_waiting_since.get(area_id)
         waited = max(0.0, time.monotonic() - since) / 60 if since is not None else 0.0
         effective = min(CAPACITY_TIER_MAX, base + int(waited // CAPACITY_AGING_STEP_MINUTES))
@@ -2757,7 +2906,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         else:
             manual_aux_or_off = requested_hvac_mode in ("off", "dry", "fan_only")
             force_off = targets.heat is None and targets.cool is None or manual_aux_or_off
-            targets, night_progress = apply_night_targets(room, targets, dt_util.now())
+            night_targets, night_progress = apply_night_targets(room, targets, dt_util.now())
+            if target_reason != TARGET_REASON_PETS:  # these have their own night rule; the fan stays quiet
+                targets = night_targets
         if mold_prevention_effective:
             night_progress = 0.0
         assigned_dehumidifier = self._dehumidifier_manager.assignments.get(area_id)
@@ -2770,16 +2921,17 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         )
         mold_prevention_active_room = mold_prevention_effective or dedicated_mold_active
         presence_away = not room.get("ignore_presence", False) and self._is_presence_away(room, settings)
-        base_resolver = make_target_resolver(
-            schedule_blocks,
-            room,
-            settings,
-            hass=self.hass,
-            presence_away=presence_away,
-        )
+        pet_plan = self.occupancy.pet_plan(room, settings)
+
+        def future_targets(away: bool) -> Callable[[float], TargetTemps]:
+            base = make_target_resolver(
+                schedule_blocks, room, settings, hass=self.hass, presence_away=away, pets=pet_plan
+            )
+            return self._lookahead_resolver(base, room, settings, away, pet_plan)
+
         target_resolver: Callable[[float], TargetTemps] | None = None
         if room.get("preconditioning_enabled", True):
-            target_resolver = self._lookahead_resolver(base_resolver, room, settings, presence_away)
+            target_resolver = self.occupancy.with_expected_return(settings, presence_away, future_targets)
 
         # --- Compute residual heat from previous cycle state ---
         system_type = room.get("heating_system_type", "")
@@ -3979,6 +4131,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         )
         room_state["schedule_temp_warnings"] = schedule_temp_warnings
         room_state["target_reason"] = target_reason
+        if (pet_targets := pet_targets_of(room, settings)) is not None:
+            room_state["pet_heat_target"], room_state["pet_cool_target"] = pet_targets
         # Wants radiator heat but the boiler is not (yet) running: valves closed.
         # commanded_mode keeps the request (boiler demand); what the room is
         # actually doing, and what history records, is idle.
@@ -4010,8 +4164,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         room_state["window_impact_c"] = window_impact_c
         room_state["window_recovery_minutes"] = window_recovery_minutes
         room_state["window_recovery_progress"] = round(window_recovery_progress, 2)
-        room_state["night_mode_active"] = night_progress > 0
-        room_state["night_setback_progress"] = round(night_progress, 2)
+        setback = 0.0 if target_reason == TARGET_REASON_PETS else night_progress
+        room_state["night_mode_active"] = setback > 0
+        room_state["night_setback_progress"] = round(setback, 2)
         room_state["smart_ventilation_active"] = self._smart_ventilation_until.get(area_id, 0) > time.monotonic()
         room_state["smart_ventilation_until"] = self._smart_ventilation_until.get(area_id)
         room_state["power_budget_blocked"] = bool(budget_blocked_acs)
@@ -5929,6 +6084,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         room: dict,
         settings: dict,
         presence_away: bool,
+        pets: PetPlan | None = None,
     ) -> Callable[[float], TargetTemps]:
         """MPC lookahead targets following the same pipeline as the live target.
 
@@ -5945,19 +6101,25 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         has_override = room.get("override_heat") is not None or room.get("override_cool") is not None
         override_suppressed = presence_away and bool(settings.get("presence_clears_override", False))
         vacation_until = settings.get("vacation_until")
+        has_vacation_temp = settings.get("vacation_temp") is not None
+
+        def in_pet_targets(plan: PetPlan, vacation_now: bool) -> bool:
+            return plan.vacation if vacation_now and has_vacation_temp else presence_away and plan.absence
 
         def resolver(timestamp: float) -> TargetTemps:
             base = base_resolver(timestamp)
+            override_now = (
+                has_override and not override_suppressed and (override_until is None or timestamp < override_until)
+            )
+            vacation_now = vacation_until is not None and timestamp < vacation_until
             if requested in ("heat", "cool"):
                 base = TargetTemps(
                     heat=logical_heat if requested == "heat" else None,
                     cool=logical_cool if requested == "cool" else None,
                 )
+            elif pets is not None and not override_now and in_pet_targets(pets, vacation_now):
+                return base  # their night rule is in them already
             elif profile:
-                override_now = (
-                    has_override and not override_suppressed and (override_until is None or timestamp < override_until)
-                )
-                vacation_now = vacation_until is not None and timestamp < vacation_until
                 if not (override_now or vacation_now or presence_away):
                     base = TargetTemps(
                         heat=float(profile.get("heat_target", base.heat)) if base.heat is not None else None,
@@ -6028,9 +6190,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
     def _is_presence_away(self, room: dict, settings: dict) -> bool:
         """Return True if presence detection says all relevant persons are away."""
-        from .utils.presence_utils import is_presence_away
-
-        return is_presence_away(self.hass, room, settings)  # all tracked persons are away
+        return self.occupancy.is_away(room, settings)
 
     def _get_active_schedule_index(self, room: dict) -> int:
         """Return the index of the active schedule in room['schedules'].
@@ -6063,6 +6223,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         it is recorded with the history and the analytics chart marks the target line with it.
 
         Priority: override > vacation > presence away > schedule block temp > comfort/eco.
+        While pets are alone at home their targets replace the ones of vacation and presence away.
         Returns TargetTemps(heat, cool). None values mean "force off".
 
         When ``presence_clears_override`` is enabled in settings and the room is
@@ -6095,12 +6256,20 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     )
                 )
 
+        pets = self.occupancy.pet_plan(room, settings)
+
+        def pet_targets(plan: PetPlan) -> TargetTemps:
+            in_block = self._in_comfort_block(schedule_blocks, schedule_entity_id)
+            return plan.targets(time.time(), in_block)
+
         # 2. Vacation — heat setback, cooling stays at eco_cool
         vacation_until = settings.get("vacation_until")
         if vacation_until is not None:
             if time.time() < vacation_until:
                 vacation_temp = settings.get("vacation_temp")
                 if vacation_temp is not None:
+                    if pets is not None and pets.vacation:
+                        return pet_targets(pets), TARGET_REASON_PETS
                     t = float(vacation_temp)
                     eco_cool = room.get("eco_cool", DEFAULT_ECO_COOL)
                     return TargetTemps(heat=t, cool=max(t, eco_cool)), TARGET_REASON_VACATION
@@ -6117,6 +6286,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
         # 2.5 Presence-based eco or off (skip if room ignores presence)
         if not room.get("ignore_presence", False) and self._is_presence_away(room, settings):
+            if pets is not None and pets.absence:
+                return pet_targets(pets), TARGET_REASON_PETS
             if settings.get("presence_away_action", "eco") == "off":
                 return TargetTemps(heat=None, cool=None), TARGET_REASON_AWAY
             return (
@@ -6128,6 +6299,15 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             )
 
         return self._resolve_schedule_targets(room, settings, schedule_blocks, schedule_entity_id), ""
+
+    def _in_comfort_block(self, schedule_blocks: dict | None, schedule_entity_id: str | None) -> bool:
+        """Whether the room's schedule is on now; one without a schedule, or an unreadable one, counts as on."""
+        from .utils.schedule_utils import in_comfort_block
+
+        if schedule_blocks is not None or not schedule_entity_id:
+            return in_comfort_block(schedule_blocks, time.time())
+        state = self.hass.states.get(schedule_entity_id)
+        return state is None or state.state != "off"
 
     def _resolve_schedule_targets(
         self,
@@ -6502,6 +6682,40 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._capacity_waiting_since.pop(area_id, None)
         self._capacity_quiet_since.pop(area_id, None)
 
+    def async_sync_pet_entities(self) -> None:
+        """Add or remove the Pet Comfort entities after its settings changed."""
+        from homeassistant.helpers import entity_registry as er
+
+        from .binary_sensor import create_pet_binary_sensors
+        from .sensor import create_pet_sensors
+        from .switch import create_pet_switches
+
+        wanted = pet_entity_unique_ids(self.hass.data[DOMAIN]["store"].get_settings())
+        gone = self._pet_entity_uids - wanted
+        if gone:
+            registry = er.async_get(self.hass)
+            for entry in list(registry.entities.values()):
+                if entry.platform == DOMAIN and entry.unique_id in gone:
+                    registry.async_remove(entry.entity_id)
+            self._pet_entity_uids -= gone
+        for add, create in (
+            (self.async_add_entities, create_pet_sensors),
+            (self.async_add_binary_sensor_entities, create_pet_binary_sensors),
+            (self.async_add_switch_entities, create_pet_switches),
+        ):
+            if add and (entities := create(self)):
+                add(entities)
+
+    def new_pet_entity(self, suffix: str) -> bool:
+        """Whether the global Pet Comfort entity *suffix* is wanted and missing; it counts as created then."""
+        uid = f"{DOMAIN}_{suffix}"
+        if uid in self._pet_entity_uids or uid not in pet_entity_unique_ids(
+            self.hass.data[DOMAIN]["store"].get_settings()
+        ):
+            return False
+        self._pet_entity_uids.add(uid)
+        return True
+
     def cleanup_orphaned_entities(self) -> None:
         """Remove entities that no longer match any registered entity type.
 
@@ -6522,7 +6736,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             uid = entity_entry.unique_id
             if not isinstance(uid, str) or not uid.startswith(f"{DOMAIN}_"):
                 continue
-            if uid in GLOBAL_ENTITY_UNIQUE_IDS:
+            if uid in GLOBAL_ENTITY_UNIQUE_IDS or uid in pet_entity_unique_ids(store.get_settings()):
                 continue
             # By domain too: a room whose id is "heat_source_choice" has the same uid for its climate
             if entity_entry.domain == "select" and uid in GLOBAL_SELECT_UNIQUE_IDS:

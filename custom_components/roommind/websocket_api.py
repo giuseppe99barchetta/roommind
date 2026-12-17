@@ -29,6 +29,7 @@ from .const import (
     DEFAULT_CONFLICT_RESOLUTION,
     DEFAULT_ECO_COOL,
     DEFAULT_ECO_HEAT,
+    DEFAULT_PET_COMFORT_HEAT,
     DOMAIN,
     HEAT_SOURCE_HYSTERESIS,
     MAX_CO2_THRESHOLD,
@@ -221,6 +222,11 @@ _ROOM_SAVE_FIELDS = (
     "covers_snap_deploy",
     "cover_min_positions",
     "ignore_presence",
+    "pet_comfort_enabled",
+    "pet_comfort_heat",
+    "pet_comfort_cool",
+    "pet_night_heat",
+    "pet_priority",
     "is_outdoor",
     "heat_source_orchestration",
     "heat_source_primary_delta",
@@ -295,6 +301,23 @@ _SETTINGS_SAVE_FIELDS = (
     "presence_persons",
     "presence_away_action",
     "presence_clears_override",
+    "pet_comfort_enabled",
+    "pet_presence_mode",
+    "pet_presence_entities",
+    "pet_presence_fallback",
+    "pet_presence_max_age_hours",
+    "pet_manual_present",
+    "pet_away_delay_minutes",
+    "pet_comfort_heat",
+    "pet_comfort_cool",
+    "pet_night_behavior",
+    "pet_night_heat",
+    "pet_vacation_behavior",
+    "expected_return_entity",
+    "pet_notifications_enabled",
+    "pet_alert_minutes",
+    "pet_alert_deviation",
+    "pet_max_temperature",
     "schedule_off_action",
     "valve_protection_enabled",
     "valve_protection_interval_days",
@@ -495,6 +518,7 @@ async def websocket_list_rooms(
             "confidence": live.get("confidence"),
             "mpc_active": live.get("mpc_active", False),
             "presence_away": live.get("presence_away", False),
+            "target_reason": live.get("target_reason", ""),
             "mold_risk_level": live.get("mold_risk_level", "ok"),
             "mold_surface_rh": live.get("mold_surface_rh"),
             "mold_prevention_active": live.get("mold_prevention_active", False),
@@ -590,6 +614,17 @@ async def websocket_list_rooms(
             "presence_clears_override": settings.get("presence_clears_override", False),
             "schedule_off_action": settings.get("schedule_off_action", "eco"),
             "anyone_home": _compute_anyone_home(hass, settings),
+            # None without Pet Comfort Mode: the panel shows nothing about it
+            "occupancy": (
+                coordinator.occupancy.as_dict() if coordinator and settings.get("pet_comfort_enabled", False) else None
+            ),
+            "pet_comfort": {
+                "enabled": settings.get("pet_comfort_enabled", False),
+                "heat": settings.get("pet_comfort_heat", DEFAULT_PET_COMFORT_HEAT),
+                "cool": settings.get("pet_comfort_cool"),
+                "night_heat": settings.get("pet_night_heat"),
+                "night_behavior": settings.get("pet_night_behavior", "keep"),
+            },
             "valve_protection_enabled": settings.get("valve_protection_enabled", False),
             "compressor_groups": settings.get("compressor_groups", []),
         },
@@ -708,6 +743,11 @@ async def websocket_list_rooms(
         vol.Optional("covers_snap_deploy"): bool,
         vol.Optional("cover_min_positions"): {str: vol.All(vol.Coerce(int), vol.Range(min=0, max=99))},
         vol.Optional("ignore_presence"): bool,
+        vol.Optional("pet_comfort_enabled"): bool,
+        vol.Optional("pet_comfort_heat"): vol.Any(None, _TEMP_C),  # None: the house's value
+        vol.Optional("pet_comfort_cool"): vol.Any(None, _TEMP_C),
+        vol.Optional("pet_night_heat"): vol.Any(None, _TEMP_C),
+        vol.Optional("pet_priority"): bool,
         vol.Optional("is_outdoor"): bool,
         vol.Optional("valve_protection_exclude"): [str],
         vol.Optional("heat_source_orchestration"): bool,
@@ -1130,6 +1170,28 @@ SETTINGS_SAVE_SCHEMA = {
     vol.Optional("presence_persons"): [str],
     vol.Optional("presence_away_action"): vol.In(["eco", "off"]),
     vol.Optional("presence_clears_override"): bool,
+    vol.Optional("pet_comfort_enabled"): bool,
+    vol.Optional("pet_presence_mode"): vol.In(["always", "entities", "manual"]),
+    vol.Optional("pet_presence_entities"): [
+        {
+            vol.Required("entity_id"): cv.entity_id,
+            vol.Optional("states", default=list): [vol.All(str, vol.Length(min=1, max=64))],
+        }
+    ],
+    vol.Optional("pet_presence_fallback"): vol.In(["present", "last_known"]),
+    vol.Optional("pet_presence_max_age_hours"): vol.All(_FLOAT, vol.Range(min=0, max=720)),
+    vol.Optional("pet_manual_present"): bool,
+    vol.Optional("pet_away_delay_minutes"): vol.All(vol.Coerce(int), vol.Range(min=0, max=1440)),
+    vol.Optional("pet_comfort_heat"): _TEMP_C,
+    vol.Optional("pet_comfort_cool"): vol.Any(None, _TEMP_C),
+    vol.Optional("pet_night_behavior"): vol.In(["keep", "schedule", "night_target"]),
+    vol.Optional("pet_night_heat"): vol.Any(None, _TEMP_C),
+    vol.Optional("pet_vacation_behavior"): vol.In(["follow", "home", "away"]),
+    vol.Optional("expected_return_entity"): vol.Any("", cv.entity_domain(["input_datetime", "sensor"])),
+    vol.Optional("pet_notifications_enabled"): bool,
+    vol.Optional("pet_alert_minutes"): vol.All(vol.Coerce(int), vol.Range(min=5, max=1440)),
+    vol.Optional("pet_alert_deviation"): vol.All(_FLOAT, vol.Range(min=0.5, max=10)),
+    vol.Optional("pet_max_temperature"): vol.Any(None, _TEMP_C),
     vol.Optional("schedule_off_action"): vol.In(["eco", "off"]),
     vol.Optional("valve_protection_enabled"): bool,
     vol.Optional("ac_head_offset_enabled"): bool,
@@ -1320,7 +1382,10 @@ async def websocket_save_settings(
     settings = await store.async_save_settings(changes)
     connection.send_result(msg["id"], {"settings": settings})
     coordinator = _get_coordinator(hass)
-    if "climate_control_active" in changes and coordinator:
+    pets_changed = any(key.startswith("pet_") for key in changes)
+    if pets_changed and coordinator:
+        coordinator.async_sync_pet_entities()
+    if coordinator and ("climate_control_active" in changes or pets_changed):
         # Stop or resume control now, which also updates switch.roommind_climate_control (#291).
         await coordinator.async_request_refresh()
 

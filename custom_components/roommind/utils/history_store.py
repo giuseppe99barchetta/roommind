@@ -53,6 +53,7 @@ DETAIL_FIELDS = [
     "room_temp_max",
     "room_temp_min",
     "target_reason",
+    "occupancy_mode",  # People, only pets or nobody at home; blank without Pet Comfort Mode
 ]
 # Inputs the room model learned from over each row's interval (analytics backtest); blank when
 # the interval cannot be replayed (managers/model_inputs.py) and in the archived history
@@ -189,6 +190,7 @@ class HistoryStore:
                     "heat_target": _blank(data.get("heat_target")),
                     "cool_target": _blank(data.get("cool_target")),
                     "target_reason": data.get("target_reason") or "",
+                    "occupancy_mode": data.get("occupancy_mode") or "",
                     **{key: _blank(data.get(key)) for key in MODEL_INPUT_FIELDS},
                 }
             )
@@ -327,6 +329,7 @@ class HistoryStore:
                 "window_open": bucket[0].get("window_open", ""),
                 "device_setpoint": bucket[0].get("device_setpoint", ""),
                 "target_reason": bucket[0].get("target_reason", ""),
+                "occupancy_mode": bucket[0].get("occupancy_mode", ""),
                 "ac_device_power_w_json": bucket[-1].get("ac_device_power_w_json", "{}"),
                 "predicted_device_power_w_json": bucket[-1].get("predicted_device_power_w_json", "{}"),
             }

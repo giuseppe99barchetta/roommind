@@ -6,7 +6,8 @@ import json
 import logging
 import math
 import time
-from typing import Any, cast
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any, cast
 
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
@@ -15,6 +16,7 @@ from ..const import (
     CLIMATE_MODE_COOL_ONLY,
     CLIMATE_MODE_HEAT_ONLY,
     HEATING_SYSTEM_RADIATOR,
+    TargetTemps,
 )
 from ..control.mpc_controller import (
     DEFAULT_OUTDOOR_TEMP_FALLBACK,
@@ -26,8 +28,11 @@ from ..control.residual_heat import learned_afterglow_info
 from ..utils.comfort_insights import energy_suggestions
 from ..utils.device_utils import get_ac_eids, get_trv_eids, is_ac_type, room_has_power_sensor
 from ..utils.history_store import MODEL_INPUT_FIELDS
-from .analytics_stats import compute_period_stats, compute_rhythm, rhythm_window
+from .analytics_stats import compute_occupancy_stats, compute_period_stats, compute_rhythm, rhythm_window
 from .model_backtest import BACKTEST_HORIZON_S, MAX_START_SLACK_S, backtest
+
+if TYPE_CHECKING:
+    from ..managers.occupancy_manager import OccupancyManager
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -233,6 +238,7 @@ def _csv_to_points(rows: list[dict]) -> list[dict]:
                 "heat_target": _safe_float(row.get("heat_target", "")),
                 "cool_target": _safe_float(row.get("cool_target", "")),
                 "target_reason": row.get("target_reason", ""),
+                "occupancy_mode": row.get("occupancy_mode") or "",
                 **{key: _safe_float(row.get(key, "")) for key in MODEL_INPUT_FIELDS},
                 "heat_starts": _safe_int(row.get("heat_starts", "")),
                 "cool_starts": _safe_int(row.get("cool_starts", "")),
@@ -275,6 +281,7 @@ async def _compute_target_forecast(
     hours: float = 3.0,
     interval_minutes: int = 5,
     schedule_blocks_cache: dict[str, dict] | None = None,
+    occupancy: OccupancyManager | None = None,
 ) -> list[dict]:
     """Compute target temperature forecast for the next N hours.
 
@@ -290,12 +297,19 @@ async def _compute_target_forecast(
 
     climate_mode = room.get("climate_mode", "auto")
 
-    presence_away = not room.get("ignore_presence", False) and is_presence_away(hass, room, settings)
+    away = occupancy.is_away(room, settings) if occupancy else is_presence_away(hass, room, settings)
+    presence_away = not room.get("ignore_presence", False) and away
+    pets = occupancy.pet_plan(room, settings) if occupancy else None
 
     entity_id = get_active_schedule_entity(hass, room)
     schedule_blocks = await read_schedule_blocks(hass, entity_id, cache=schedule_blocks_cache) if entity_id else None
 
-    resolve_targets = make_target_resolver(schedule_blocks, room, settings, hass, presence_away)
+    def build(absent: bool) -> Callable[[float], TargetTemps]:
+        return make_target_resolver(schedule_blocks, room, settings, hass, absent, pets)
+
+    resolve_targets = (
+        occupancy.with_expected_return(settings, presence_away, build) if occupancy else build(presence_away)
+    )
 
     # Generate forecast points
     now = time.time()
@@ -375,11 +389,10 @@ async def build_analytics_data(
     # Time on target / too cold / too warm, heating and cooling hours, runs (upstream analytics_stats)
     climate_mode = (store.get_room(area_id) or {}).get("climate_mode", "auto")
     now = time.time()
-    stats = compute_period_stats(
-        sorted(history + detail, key=lambda p: p["ts"]),
-        climate_mode,
-        end_ts=custom_end if custom_start is not None and custom_end is not None else now,
-    )
+    points_by_time = sorted(history + detail, key=lambda p: p["ts"])
+    stats_end = custom_end if custom_start is not None and custom_end is not None else now
+    stats = compute_period_stats(points_by_time, climate_mode, end_ts=stats_end)
+    occupancy_stats = compute_occupancy_stats(points_by_time, climate_mode, end_ts=stats_end)
 
     # The model's error one hour ahead on this range: the past line becomes the backtest (the
     # stored value was the forecast end at record time, which the chart does not draw)
@@ -487,6 +500,7 @@ async def build_analytics_data(
             room_config,
             settings,
             schedule_blocks_cache=getattr(coordinator, "_schedule_blocks_cache", None),
+            occupancy=coordinator.occupancy if settings.get("pet_comfort_enabled", False) and coordinator else None,
         )
     except Exception:
         _LOGGER.warning("Target forecast computation failed for '%s'", area_id, exc_info=True)
@@ -722,5 +736,6 @@ async def build_analytics_data(
         "operation_summary": operation_summary,
         "energy_insights": energy_insights,
         "stats": stats,
+        "occupancy": occupancy_stats,
         "rhythm": rhythm,
     }

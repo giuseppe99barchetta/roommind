@@ -149,6 +149,7 @@ async def test_cover_auto_switch_turn_on_store_raises_keyerror(mock_coordinator)
 async def test_async_setup_entry_creates_entities_for_rooms_with_covers():
     """async_setup_entry creates vacation switch + cover switches for rooms with covers."""
     coordinator = MagicMock()
+    coordinator.new_pet_entity.return_value = False
     coordinator._switch_entity_areas = set()
     coordinator._climate_control_switch_areas = set()
     coordinator._dry_switch_entity_areas = set()
@@ -191,6 +192,7 @@ async def test_async_setup_entry_creates_entities_for_rooms_with_covers():
 async def test_async_setup_entry_no_covers_still_creates_vacation_switch():
     """async_setup_entry always creates the global vacation switch even without covers."""
     coordinator = MagicMock()
+    coordinator.new_pet_entity.return_value = False
     coordinator._switch_entity_areas = set()
     coordinator._climate_control_switch_areas = set()
     coordinator._dry_switch_entity_areas = set()

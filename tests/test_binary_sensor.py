@@ -109,6 +109,7 @@ async def test_async_setup_entry_creates_entities_for_rooms_with_covers():
 async def test_async_setup_entry_no_covers_no_entities():
     """async_setup_entry does not call async_add_entities when no rooms have covers."""
     coordinator = MagicMock()
+    coordinator.new_pet_entity.return_value = False
     coordinator._binary_sensor_entity_areas = set()
 
     store = MagicMock()

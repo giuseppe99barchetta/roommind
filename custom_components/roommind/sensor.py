@@ -54,6 +54,11 @@ def _create_room_entities(
     return entities
 
 
+def create_pet_sensors(coordinator: RoomMindCoordinator) -> list[SensorEntity]:
+    """The occupancy sensor, when Pet Comfort Mode is on and it does not exist yet."""
+    return [RoomMindOccupancyModeSensor(coordinator)] if coordinator.new_pet_entity("occupancy_mode") else []
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -80,6 +85,7 @@ async def async_setup_entry(
             RoomMindBoilerOpenValvesSensor(coordinator),
             RoomMindAvailablePowerSensor(coordinator),
             RoomMindReservedPowerSensor(coordinator),
+            *create_pet_sensors(coordinator),
         ]
     )
     if entities:
@@ -124,6 +130,25 @@ class RoomMindTargetTemperatureSensor(_RoomMindBaseSensor):
 
     def __init__(self, coordinator: RoomMindCoordinator, area_id: str) -> None:
         super().__init__(coordinator, area_id, "target_temp", "Target Temperature")
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """What set the target and the room's pet targets, while Pet Comfort Mode is on."""
+        room = (self.coordinator.data or {}).get("rooms", {}).get(self._area_id) or {}
+        if "pet_heat_target" not in room:
+            return None
+        config = self.coordinator.hass.data[DOMAIN]["store"].get_room(self._area_id) or {}
+        return {
+            "target_reason": room.get("target_reason") or None,
+            "pet_heat_target": room["pet_heat_target"],
+            "pet_cool_target": room.get("pet_cool_target"),
+            "pet_priority": bool(config.get("pet_priority", False)),
+            "pet_comfort_starts": _iso(self.coordinator.occupancy.status.activation_at),
+        }
+
+
+def _iso(timestamp: float | None) -> str | None:
+    return None if timestamp is None else dt_util.utc_from_timestamp(timestamp).isoformat()
 
 
 class RoomMindModeSensor(_RoomMindBaseSensor):
@@ -463,3 +488,38 @@ class RoomMindReservedPowerSensor(_GlobalSensor):
 
     def __init__(self, coordinator: RoomMindCoordinator) -> None:
         super().__init__(coordinator, "reserved_power", "Reserved Power")
+
+
+class RoomMindOccupancyModeSensor(_GlobalSensor):
+    """People at home, only pets, or nobody. Unknown while no person can be read."""
+
+    _attr_translation_key = "occupancy_mode"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ["home", "pets_only", "away"]
+    _attr_icon = "mdi:home-account"
+    # Counts down every cycle
+    _unrecorded_attributes = frozenset({"activation_delay_remaining"})
+
+    def __init__(self, coordinator: RoomMindCoordinator) -> None:
+        super().__init__(coordinator, "occupancy_mode", "")
+        del self._attr_name  # the translation names it
+
+    @property
+    def native_value(self) -> str | None:
+        mode = self.coordinator.occupancy.status.mode
+        return mode if mode in self._attr_options else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        status = self.coordinator.occupancy.status
+        starts = status.activation_at
+        return {
+            "people": status.people,
+            "pets_uncertain": status.pets_uncertain,
+            "vacation": status.vacation,
+            "next_mode": status.next_mode if starts is not None else None,
+            "activation_at": _iso(starts),
+            "activation_delay_remaining": (
+                None if starts is None else max(0, round(starts - dt_util.utcnow().timestamp()))
+            ),
+        }

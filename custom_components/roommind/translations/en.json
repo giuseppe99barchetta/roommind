@@ -103,6 +103,27 @@
       },
       "energy_suspended": {
         "name": "{room} energy suspended"
+      },
+      "pets_present": {
+        "name": "Pets present"
+      },
+      "pet_comfort_active": {
+        "name": "Pet comfort active"
+      }
+    },
+    "sensor": {
+      "occupancy_mode": {
+        "name": "Occupancy mode",
+        "state": {
+          "home": "Home",
+          "pets_only": "Only pets",
+          "away": "Away"
+        }
+      }
+    },
+    "switch": {
+      "pets_home": {
+        "name": "Pets at home"
       }
     }
   },

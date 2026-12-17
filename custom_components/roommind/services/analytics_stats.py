@@ -8,7 +8,13 @@ from math import ceil
 
 from homeassistant.util import dt as dt_util
 
-from ..const import CLIMATE_MODE_COOL_ONLY, CLIMATE_MODE_HEAT_ONLY, MODE_COOLING, MODE_HEATING
+from ..const import (
+    CLIMATE_MODE_COOL_ONLY,
+    CLIMATE_MODE_HEAT_ONLY,
+    MODE_COOLING,
+    MODE_HEATING,
+    TARGET_REASON_PETS,
+)
 
 COMFORT_TOLERANCE_K = 0.5
 # A sample stands for the time until the next one; a gap (HA down) must not count as running time
@@ -261,6 +267,48 @@ def compute_period_stats(points: list[dict], climate_mode: str, end_ts: float | 
             if judged > 0
             else None
         ),
+    }
+
+
+def compute_occupancy_stats(points: list[dict], climate_mode: str, end_ts: float | None = None) -> dict | None:
+    """How the house was occupied and what the room did while only pets were at home.
+
+    None without recorded occupancy (Pet Comfort Mode off, or rows from before it). The energy
+    is what the AC power sensors measured, None without them; gas is not measured per room.
+    """
+    hours: dict[str, float] = {}
+    runs = {MODE_HEATING: 0.0, MODE_COOLING: 0.0}
+    sides = {"below": 0.0, "within": 0.0, "above": 0.0}
+    temps: list[float] = []
+    energy_ws: float | None = None
+    for (point, weight), deviation in zip(_weighted(points, end_ts), _deviations(points, climate_mode), strict=True):
+        occupancy = point.get("occupancy_mode")
+        if not occupancy:
+            continue
+        hours[occupancy] = hours.get(occupancy, 0.0) + weight
+        if occupancy != TARGET_REASON_PETS:
+            continue
+        if point.get("mode") in runs:
+            runs[point["mode"]] += weight
+        for key in ("room_temp_min", "room_temp_max"):
+            temp = point.get(key) if point.get(key) is not None else point.get("room_temp")
+            if temp is not None:
+                temps.append(temp)
+        if point.get("ac_power_w") is not None:
+            energy_ws = (energy_ws or 0.0) + point["ac_power_w"] * weight
+        if deviation is not None and point.get("target_reason") == TARGET_REASON_PETS:
+            sides[_comfort_side(deviation)] += weight
+    if not hours:
+        return None
+    return {
+        "hours": {mode: round(seconds / 3600, 2) for mode, seconds in hours.items()},
+        "heating_hours": round(runs[MODE_HEATING] / 3600, 2),
+        "cooling_hours": round(runs[MODE_COOLING] / 3600, 2),
+        "below_hours": round(sides["below"] / 3600, 2),
+        "above_hours": round(sides["above"] / 3600, 2),
+        "temp_min": min(temps) if temps else None,
+        "temp_max": max(temps) if temps else None,
+        "ac_energy_kwh": None if energy_ws is None else round(energy_ws / 3_600_000, 2),
     }
 
 

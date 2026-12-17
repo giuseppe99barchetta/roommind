@@ -23,6 +23,12 @@ def _create_room_binary_sensors(
     return [RoomMindCoverPausedSensor(coordinator, area_id)]
 
 
+def create_pet_binary_sensors(coordinator: RoomMindCoordinator) -> list[BinarySensorEntity]:
+    """The Pet Comfort sensors that the settings ask for and that do not exist yet."""
+    classes = (RoomMindPetsPresentSensor, RoomMindPetComfortActiveSensor)
+    return [cls(coordinator) for cls in classes if coordinator.new_pet_entity(cls.suffix)]
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -49,6 +55,7 @@ async def async_setup_entry(
             RoomMindBoilerActiveSensor(coordinator),
             RoomMindHydraulicPathSafeSensor(coordinator),
             RoomMindAiringRecommendedSensor(coordinator),
+            *create_pet_binary_sensors(coordinator),
         ]
     )
     if entities:
@@ -104,6 +111,43 @@ class RoomMindHydraulicPathSafeSensor(_GlobalBinarySensor):
 
     def __init__(self, coordinator: RoomMindCoordinator) -> None:
         super().__init__(coordinator, "hydraulic_path_safe", "Hydraulic Path Safe")
+
+
+class _PetBinarySensor(CoordinatorEntity, BinarySensorEntity):
+    _attr_has_entity_name = True
+    suffix: str
+
+    def __init__(self, coordinator: RoomMindCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{DOMAIN}_{self.suffix}"
+        self._attr_translation_key = self.suffix
+        self.entity_id = f"binary_sensor.{DOMAIN}_{self.suffix}"
+
+
+class RoomMindPetsPresentSensor(_PetBinarySensor):
+    """Whether RoomMind counts pets as at home."""
+
+    suffix = "pets_present"
+    _attr_icon = "mdi:paw"
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self.coordinator.occupancy.as_dict()["pets"])
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {"uncertain": self.coordinator.occupancy.status.pets_uncertain}
+
+
+class RoomMindPetComfortActiveSensor(_PetBinarySensor):
+    """Whether the pet targets are in force."""
+
+    suffix = "pet_comfort_active"
+    _attr_icon = "mdi:home-thermometer-outline"
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self.coordinator.occupancy.status.pet_active)
 
 
 class RoomMindAiringRecommendedSensor(CoordinatorEntity, BinarySensorEntity):

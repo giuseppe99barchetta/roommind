@@ -103,6 +103,27 @@
       },
       "energy_suspended": {
         "name": "{room} Energiepause"
+      },
+      "pets_present": {
+        "name": "Haustiere anwesend"
+      },
+      "pet_comfort_active": {
+        "name": "Haustier-Komfort aktiv"
+      }
+    },
+    "sensor": {
+      "occupancy_mode": {
+        "name": "Anwesenheit",
+        "state": {
+          "home": "Zuhause",
+          "pets_only": "Nur Haustiere",
+          "away": "Abwesend"
+        }
+      }
+    },
+    "switch": {
+      "pets_home": {
+        "name": "Haustiere zuhause"
       }
     }
   },

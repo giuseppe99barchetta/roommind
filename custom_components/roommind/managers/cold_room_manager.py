@@ -46,6 +46,15 @@ class ColdRoomManager:
         self._follow(changes, (area_id, NO_READING), enabled and not readable, delay_s, now)
         return changes
 
+    def follow(self, area_id: str, kind: str, condition: bool, delay_s: float) -> bool | None:
+        """Follow any other condition of a room: True send now, False take back, None nothing to do."""
+        changes: dict[str, bool] = {}
+        self._follow(changes, (area_id, kind), condition, delay_s, monotonic())
+        return changes.get(kind)
+
+    def is_active(self, area_id: str, kind: str) -> bool:
+        return (area_id, kind) in self._active
+
     def _follow(
         self, changes: dict[str, bool], key: tuple[str, str], condition: bool, delay_s: float, now: float
     ) -> None:

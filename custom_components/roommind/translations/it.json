@@ -81,6 +81,27 @@
       },
       "energy_suspended": {
         "name": "{room} sospensione energetica"
+      },
+      "pets_present": {
+        "name": "Animali presenti"
+      },
+      "pet_comfort_active": {
+        "name": "Comfort animali attivo"
+      }
+    },
+    "sensor": {
+      "occupancy_mode": {
+        "name": "Presenza in casa",
+        "state": {
+          "home": "In casa",
+          "pets_only": "Solo animali",
+          "away": "Casa vuota"
+        }
+      }
+    },
+    "switch": {
+      "pets_home": {
+        "name": "Animali in casa"
       }
     }
   },
