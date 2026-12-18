@@ -73,6 +73,8 @@ def operative_drop(air: float, outdoor: float | None, surface: float | None = No
 
 def radiant_offset(target: float, outdoor: float | None, surface: float | None, sensitivity: float) -> float:
     """K wanted for walls colder than on a day the target already fits. Never negative."""
+    # shortcut: a measured wall replaces the estimate, so a wall that is always cold raises the
+    # target on mild days too; compare it with its own mild-day reading if users report that.
     drop = operative_drop(target, outdoor, surface)
     usual = operative_drop(target, min(RADIANT_REFERENCE_OUTDOOR, target))
     if drop is None or usual is None:

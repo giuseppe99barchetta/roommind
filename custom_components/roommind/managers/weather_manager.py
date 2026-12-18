@@ -20,7 +20,7 @@ SKY_STALE_SECONDS = 2 * 3600
 IRRADIANCE_STALE_SECONDS = 3600
 FORECAST_ENTRY_MAX_SECONDS = 3 * 3600  # an entry covers the time up to the next one, at most this
 MAX_IRRADIANCE = 1500.0  # W/m²
-_IRRADIANCE_UNITS = {"W/m²": 1.0, "W/m2": 1.0, "kW/m²": 1000.0, "BTU/(h⋅ft²)": 3.1546}
+_IRRADIANCE_UNITS = {"W/m²": 1.0, "W/m2": 1.0, "kW/m²": 1000.0, "kW/m2": 1000.0, "BTU/(h⋅ft²)": 3.1546}
 # Cloud cover guessed from the condition alone, on the clear side. Missing ones (windy, hail,
 # exceptional) say nothing about the sky.
 _CONDITION_CLOUDS = {

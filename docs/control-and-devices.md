@@ -407,6 +407,10 @@ Only while a room is heating towards its comfort temperature (schedule, profile 
 
 Changes are smoothed and move in steps of 0.1 °C. If the weather stops reporting, the increase fades out instead of dropping at once.
 
+- A wall temperature sensor replaces the estimate. A wall that is always cold therefore raises the target on mild days too: lower the room's sensitivity if that happens.
+- In a room with heating and cooling targets closer than 1 °C, the cooling target moves up with the heating one, so the two never cross.
+- With *Pre-heat / pre-cool before schedule blocks* off for a room, predictive control keeps the present increase for its whole horizon instead of following the forecast.
+
 ### What To Expect
 
 The coefficients are starting values, not values validated on real people. As a guide: on a fully overcast December noon an average room gets about +0.4 °C, a clear day nothing. Start with the default maximum and the cold walls part off. Use *Sensitivity* for a room that still feels cold or too warm, and compare the energy used in the analysis page, which shows the base target, the cloud cover and how long the target was raised.

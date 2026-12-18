@@ -2991,6 +2991,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             outdoor=self.outdoor_temp_effective,
             target_reason=target_reason,
             presence_away=presence_away,
+            # shortcut: the window state of the last cycle, so the panel shows a newly opened window
+            # one cycle (30 s) late; control idles on it anyway. Move after the window update if it matters.
             window_paused=self._window_manager.is_paused(area_id),
             mold_prevention=mold_prevention_effective,
             in_comfort_block=self._comfort_block_at(schedule_entity_id, schedule_blocks, schedule_state),
@@ -3000,6 +3002,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         else:
             self.room_comfort[area_id] = comfort
             targets = comfort.apply(base_targets, time.time())
+            # Without pre-conditioning the planner looks at no future target, so the offset of now holds
             if target_resolver is not None:
                 target_resolver = comfort.wrap(target_resolver)
 

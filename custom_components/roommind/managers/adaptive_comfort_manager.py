@@ -151,15 +151,14 @@ class RoomComfort:
         self.confidence = self._confidence(sky)
         self.clear_sky = manager.clear_sky(now)
         self._transmission = self._sky_transmission(sky)
+        self._measured = sky.source == SKY_IRRADIANCE
         self.actual = (
             None
             if sky.source == SKY_NONE
             else (sky.irradiance if sky.irradiance is not None else self.clear_sky * (self._transmission or 0.0))
         )
         self.deficit = (
-            None
-            if self.actual is None
-            else solar_deficit(self.clear_sky, self.actual, measured=sky.source == SKY_IRRADIANCE)
+            None if self.actual is None else solar_deficit(self.clear_sky, self.actual, measured=self._measured)
         )
         solar, ceiling = self._solar(now, self.deficit or 0.0, CONFIDENCE_FACTOR[self.confidence])
         previous, dt = manager.previous(area_id, now)
@@ -227,8 +226,10 @@ class RoomComfort:
         ts = self._now + lead
         hour = self._manager.weather.forecast_hour(ts) if self._config.forecast else None
         transmission, trust = self._transmission, CONFIDENCE_FACTOR[self.confidence]
-        if hour is not None and hour.cloud is not None:
-            transmission = cloud_attenuation(hour.cloud)
+        measured = self._measured
+        # No sky now (missing or too old): the plan fades out like the live offset, forecast or not.
+        if hour is not None and hour.cloud is not None and self.confidence != "none":
+            transmission, measured = cloud_attenuation(hour.cloud), False
             trust = CONFIDENCE_FACTOR["low" if hour.guessed else "medium"]
             trust *= max(0.0, 1.0 - lead / FORECAST_TRUST_S)
         else:
@@ -238,7 +239,7 @@ class RoomComfort:
         deficit = 0.0
         if transmission is not None:
             clear = self._manager.clear_sky(ts)
-            deficit = solar_deficit(clear, clear * transmission)
+            deficit = solar_deficit(clear, clear * transmission, measured=measured)
         solar, ceiling = self._solar(ts, deficit, trust)
         self._path.append(
             step(
@@ -309,7 +310,8 @@ class RoomComfort:
         heat = round(targets.heat + offset * (1.0 - self._night(ts)), 2)
         cool = targets.cool
         if cool is not None:
-            # A gap below the dead band moves along: the planner would split it around its middle
+            # A gap below the dead band moves along: the planner would split it around its middle.
+            # This can raise the cooling target too, by at most the offset; heating is what drives it.
             cool = max(cool, heat + min(cool - targets.heat, SINGLE_POINT_DEADBAND))
         return TargetTemps(heat=heat, cool=cool)
 

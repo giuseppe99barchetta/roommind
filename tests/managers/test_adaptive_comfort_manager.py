@@ -240,6 +240,25 @@ def test_lost_weather_fades_instead_of_jumping():
     assert sky.settle(minutes=115).apply(BASE, sky.now) == BASE
 
 
+def test_a_lost_sky_also_fades_out_of_the_plan_whatever_the_old_forecast_says():
+    sky = Sky(forecast=[100] * 24)
+    sky.settle()
+    del sky.states["weather.home"]
+    sky.now += 2 * HOUR
+    room = sky.settle(minutes=115)
+    assert room.apply(BASE, sky.now) == BASE
+    assert room.apply(BASE, sky.now + HOUR) == BASE
+
+
+def test_a_measured_sky_within_its_tolerance_is_not_missed_in_the_plan_either():
+    june = datetime(2026, 6, 17, 10, 0, tzinfo=UTC).timestamp()  # a high sun makes the gap visible
+    sky = Sky(start=june)
+    sky.states["sensor.sun"] = sensor(str(0.91 * sky.manager.clear_sky(june)), "W/m²")
+    room = sky.settle(settings={"adaptive_comfort_irradiance_sensor": "sensor.sun"})
+    assert room.describe(BASE, BASE, 20)["sky_source"] == "irradiance_sensor"
+    assert [room.apply(BASE, june + i * 900) for i in range(5)] == [BASE] * 5
+
+
 def test_the_radiant_part_is_opt_in_and_knows_a_wall_sensor():
     cold = {"cloud": 0, "outdoor": -8.0}
     assert Sky(**cold).settle().apply(BASE, NOON) == BASE
@@ -323,6 +342,7 @@ def test_the_best_source_wins_and_bad_ones_fall_through():
         "adaptive_comfort_irradiance_sensor": "sensor.sun",
     }
     assert read(states, **chosen)[:3] == ("irradiance_sensor", 200.0, None)
+    assert read({**states, "sensor.sun": sensor("0.2", "kW/m2")}, **chosen)[:3] == ("irradiance_sensor", 200.0, None)
     for bad in (
         sensor("12000", "lx"),
         sensor("200"),
