@@ -182,7 +182,7 @@ class TestRoomMindCoordinator:
 
     @pytest.mark.asyncio
     async def test_async_room_added_creates_entities(self, hass, mock_config_entry):
-        """Test that async_room_added creates all eight room sensor entities."""
+        """Test that async_room_added creates all nine room sensor entities."""
         coordinator = _create_coordinator(hass, mock_config_entry)
         coordinator.async_request_refresh = AsyncMock()
         mock_add_entities = MagicMock()
@@ -193,7 +193,7 @@ class TestRoomMindCoordinator:
 
         mock_add_entities.assert_called_once()
         entities = mock_add_entities.call_args[0][0]
-        assert len(entities) == 8
+        assert len(entities) == 9
 
         # Verify entity types
         from custom_components.roommind.sensor import (

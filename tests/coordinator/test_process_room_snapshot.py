@@ -38,6 +38,8 @@ def _setup_coordinator(hass, mock_config_entry, rooms, settings=None):
 NORMAL_ROOM_KEYS = {
     "dehumidifier",
     "target_reason",
+    "base_heat_target",
+    "adaptive_comfort",
     "area_id",
     "current_temp",
     "current_temp_raw",

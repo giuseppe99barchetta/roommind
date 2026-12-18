@@ -101,6 +101,14 @@ OUTDOOR_GATE_HYSTERESIS = 1.5
 # A schedule block with a single "temperature" is a comfort point, not
 # heat=cool: keep this band around it so dual rooms cannot ping-pong.
 SINGLE_POINT_DEADBAND = 1.0
+
+# Adaptive Thermal Comfort (control/adaptive_comfort.py): starting values, not validated coefficients
+DEFAULT_ADAPTIVE_COMFORT_MAX_OFFSET = 1.0  # K on top of the heating target
+ADAPTIVE_COMFORT_MAX_OFFSET_LIMIT = 1.5
+ADAPTIVE_COMFORT_MAX_SENSITIVITY = 2.0
+DEFAULT_ADAPTIVE_COMFORT_SMOOTHING_MINUTES = 45
+DEFAULT_ADAPTIVE_COMFORT_RATE = 0.5  # K per hour
+DEFAULT_ADAPTIVE_COMFORT_DEADBAND = 0.1  # K
 # A room this far past its target ignores the outdoor gate (comfort rescue):
 # the gate is a season heuristic, not a reason to leave a room cold or hot.
 OUTDOOR_GATE_RESCUE_DELTA = 1.0

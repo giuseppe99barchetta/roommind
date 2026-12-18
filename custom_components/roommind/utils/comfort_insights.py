@@ -176,11 +176,17 @@ def calculate_comfort_score(
     air_bad_reason: str | None = None,
     history: ComfortHistorySummary | None = None,
     data_quality: dict[str, Any] | None = None,
+    base_heat_target: float | None = None,
+    adaptive: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Score a room from 0 to 100 using only available measurements.
 
     ``target`` says whether the setpoint is reached, apart from the comfort estimate;
     ``history`` adds how the last hours went; ``data_quality`` says how far to trust it all.
+
+    With an *adaptive* offset in force ``heat_target`` is the raised target and the one that
+    counts. The estimated operative temperature behind it is only reported: it describes the
+    same shortfall and must not cost points a second time.
     """
     score = 100.0
     factors: dict[str, int] = {}
@@ -264,6 +270,13 @@ def calculate_comfort_score(
     }
     if data_quality is not None:
         result["data_quality"] = data_quality
+    if adaptive is not None and adaptive["active"] and current_temp is not None and base_heat_target is not None:
+        result["adaptive"] = {
+            "offset": adaptive["offset"],
+            "confidence": adaptive["confidence"],
+            "operative_estimate": adaptive["operative_estimate"],
+            "base_target_reached": current_temp >= base_heat_target,
+        }
     return result
 
 

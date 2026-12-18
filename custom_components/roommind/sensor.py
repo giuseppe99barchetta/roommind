@@ -7,7 +7,7 @@ from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfTemperature
+from homeassistant.const import EntityCategory, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -15,6 +15,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .coordinator import RoomMindCoordinator, _get_room_display_name, _room_has_power_sensor
+from .managers.adaptive_comfort_manager import adaptive_target_attributes
 from .utils.area_utils import rooms_with_area
 
 
@@ -48,6 +49,7 @@ def _create_room_entities(
         RoomMindMoldSurfaceHumiditySensor(coordinator, area_id),
         RoomMindMoldExposureSensor(coordinator, area_id),
         RoomMindDehumidifierStatusSensor(coordinator, area_id),
+        RoomMindAdaptiveComfortSensor(coordinator, area_id),
     ]
     if _room_has_power_sensor(room):
         entities.extend(_create_room_energy_entities(coordinator, area_id))
@@ -133,18 +135,20 @@ class RoomMindTargetTemperatureSensor(_RoomMindBaseSensor):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        """What set the target and the room's pet targets, while Pet Comfort Mode is on."""
+        """What set the target and the room's pet targets while Pet Comfort Mode is on, and why
+        Adaptive Thermal Comfort raised it."""
         room = (self.coordinator.data or {}).get("rooms", {}).get(self._area_id) or {}
-        if "pet_heat_target" not in room:
-            return None
-        config = self.coordinator.hass.data[DOMAIN]["store"].get_room(self._area_id) or {}
-        return {
-            "target_reason": room.get("target_reason") or None,
-            "pet_heat_target": room["pet_heat_target"],
-            "pet_cool_target": room.get("pet_cool_target"),
-            "pet_priority": bool(config.get("pet_priority", False)),
-            "pet_comfort_starts": _iso(self.coordinator.occupancy.status.activation_at),
-        }
+        attributes: dict[str, Any] = adaptive_target_attributes(room)
+        if "pet_heat_target" in room:
+            config = self.coordinator.hass.data[DOMAIN]["store"].get_room(self._area_id) or {}
+            attributes |= {
+                "target_reason": room.get("target_reason") or None,
+                "pet_heat_target": room["pet_heat_target"],
+                "pet_cool_target": room.get("pet_cool_target"),
+                "pet_priority": bool(config.get("pet_priority", False)),
+                "pet_comfort_starts": _iso(self.coordinator.occupancy.status.activation_at),
+            }
+        return attributes or None
 
 
 def _iso(timestamp: float | None) -> str | None:
@@ -343,6 +347,31 @@ class RoomMindDehumidifierStatusSensor(_RoomMindBaseSensor):
     def extra_state_attributes(self) -> dict[str, Any] | None:
         status = self._status()
         return status[1] if status else None
+
+
+class RoomMindAdaptiveComfortSensor(_RoomMindBaseSensor):
+    """K the heating target in force holds above the user's own; the estimate as attributes."""
+
+    _attr_entity_registry_enabled_default = False
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_native_unit_of_measurement = UnitOfTemperature.KELVIN
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_icon = "mdi:sun-thermometer-outline"
+
+    def __init__(self, coordinator: RoomMindCoordinator, area_id: str) -> None:
+        super().__init__(coordinator, area_id, "adaptive_comfort", "Adaptive Comfort Adjustment")
+
+    def _estimate(self) -> dict[str, Any]:
+        room = self.coordinator.data.get("rooms", {}).get(self._area_id) or {}
+        return room.get("adaptive_comfort") or {}
+
+    @property
+    def native_value(self) -> float | None:
+        return self._estimate().get("offset")
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {key: value for key, value in self._estimate().items() if key != "offset"}
 
 
 class RoomMindPowerSensor(_RoomMindBaseSensor):

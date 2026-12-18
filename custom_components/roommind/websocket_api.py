@@ -18,6 +18,8 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    ADAPTIVE_COMFORT_MAX_OFFSET_LIMIT,
+    ADAPTIVE_COMFORT_MAX_SENSITIVITY,
     BANGBANG_HEAT_HYSTERESIS,
     CAPACITY_PRIORITIES,
     CLIMATE_MODES,
@@ -40,6 +42,7 @@ from .const import (
     is_override_suppressed,
 )
 from .control.direct_valve import async_release_valve
+from .managers.adaptive_comfort_manager import EXPOSURES
 from .services.analytics_service import (
     _compute_target_forecast,  # noqa: F401 - re-exported for tests
     _csv_to_points,  # noqa: F401 - re-exported for tests
@@ -82,6 +85,7 @@ def _finite(value: float) -> float:
 _FLOAT = vol.All(vol.Coerce(float), _finite)
 # Temperatures arrive in Celsius: the frontend converts with toCelsius().
 _TEMP_C = vol.All(_FLOAT, vol.Range(min=5, max=35))
+_COMFORT_OFFSET = vol.All(_FLOAT, vol.Range(min=0, max=ADAPTIVE_COMFORT_MAX_OFFSET_LIMIT))
 _CLIMATE_ENTITY = cv.entity_domain("climate")
 _COMFORT_PROFILE_SCHEMA = vol.Schema(
     {
@@ -280,6 +284,11 @@ _ROOM_SAVE_FIELDS = (
     "anomaly_target_error_c",
     "cold_alert_temperature",
     "cold_alert_minutes",
+    "adaptive_comfort_mode",
+    "adaptive_comfort_sensitivity",
+    "adaptive_comfort_max_offset",
+    "adaptive_comfort_exposure",
+    "adaptive_comfort_surface_sensor",
 )
 
 _SETTINGS_SAVE_FIELDS = (
@@ -370,6 +379,16 @@ _SETTINGS_SAVE_FIELDS = (
     "power_wait_radiator_minutes",
     "power_overload_shedding",
     "heat_source_choice_minutes",
+    "adaptive_comfort_enabled",
+    "adaptive_comfort_max_offset",
+    "adaptive_comfort_solar_enabled",
+    "adaptive_comfort_radiant_enabled",
+    "adaptive_comfort_forecast_enabled",
+    "adaptive_comfort_cloud_sensor",
+    "adaptive_comfort_irradiance_sensor",
+    "adaptive_comfort_smoothing_minutes",
+    "adaptive_comfort_deadband",
+    "adaptive_comfort_rate",
 )
 
 
@@ -503,6 +522,8 @@ async def websocket_list_rooms(
             "target_temp": live.get("target_temp"),
             "heat_target": live.get("heat_target"),
             "cool_target": live.get("cool_target"),
+            "base_heat_target": live.get("base_heat_target"),
+            "adaptive_comfort": live.get("adaptive_comfort"),
             "schedule_temp_warnings": live.get("schedule_temp_warnings", []),
             "recent_temps": coordinator.recent_temps.get(area_id) if coordinator else [],
             "mode": live.get("mode", "idle"),
@@ -796,6 +817,13 @@ async def websocket_list_rooms(
         vol.Optional("window_smart_recovery_enabled"): bool,
         vol.Optional("window_recovery_ramp_minutes"): vol.All(vol.Coerce(int), vol.Range(min=0, max=120)),
         vol.Optional("preconditioning_enabled"): bool,
+        vol.Optional("adaptive_comfort_mode"): vol.In(["global", "on", "off"]),
+        vol.Optional("adaptive_comfort_sensitivity"): vol.All(
+            _FLOAT, vol.Range(min=0, max=ADAPTIVE_COMFORT_MAX_SENSITIVITY)
+        ),
+        vol.Optional("adaptive_comfort_max_offset"): vol.Any(None, _COMFORT_OFFSET),
+        vol.Optional("adaptive_comfort_exposure"): vol.In(["auto", *EXPOSURES]),
+        vol.Optional("adaptive_comfort_surface_sensor"): str,
         vol.Optional("residual_control_enabled"): bool,
         vol.Optional("humidity_comfort_enabled"): bool,
         vol.Optional("humidity_target"): vol.All(_FLOAT, vol.Range(min=30, max=80)),
@@ -1280,6 +1308,16 @@ SETTINGS_SAVE_SCHEMA = {
     vol.Optional("boiler_efficiency_percent"): vol.All(_FLOAT, vol.Range(min=0, max=110)),
     vol.Optional("heat_pump_cop_warm"): vol.All(_FLOAT, vol.Range(min=0, max=10)),
     vol.Optional("heat_pump_cop_cold"): vol.All(_FLOAT, vol.Range(min=0, max=10)),
+    vol.Optional("adaptive_comfort_enabled"): bool,
+    vol.Optional("adaptive_comfort_max_offset"): _COMFORT_OFFSET,
+    vol.Optional("adaptive_comfort_solar_enabled"): bool,
+    vol.Optional("adaptive_comfort_radiant_enabled"): bool,
+    vol.Optional("adaptive_comfort_forecast_enabled"): bool,
+    vol.Optional("adaptive_comfort_cloud_sensor"): str,
+    vol.Optional("adaptive_comfort_irradiance_sensor"): str,
+    vol.Optional("adaptive_comfort_smoothing_minutes"): vol.All(vol.Coerce(int), vol.Range(min=5, max=240)),
+    vol.Optional("adaptive_comfort_deadband"): vol.All(_FLOAT, vol.Range(min=0.1, max=0.5)),
+    vol.Optional("adaptive_comfort_rate"): vol.All(_FLOAT, vol.Range(min=0.1, max=3)),
 }
 
 

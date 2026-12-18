@@ -119,6 +119,11 @@ def _migrate_room(room: dict) -> dict:
     room.setdefault("window_smart_recovery_enabled", False)
     room.setdefault("window_recovery_ramp_minutes", 15)
     room.setdefault("preconditioning_enabled", True)
+    room.setdefault("adaptive_comfort_mode", "global")
+    room.setdefault("adaptive_comfort_sensitivity", 1.0)
+    room.setdefault("adaptive_comfort_max_offset", None)
+    room.setdefault("adaptive_comfort_exposure", "auto")
+    room.setdefault("adaptive_comfort_surface_sensor", "")
     room.setdefault("humidity_comfort_enabled", False)
     room.setdefault("humidity_target", 55.0)
     room.setdefault("humidity_tolerance", 5.0)
@@ -389,6 +394,11 @@ class RoomMindStore:
             "window_smart_recovery_enabled": config.get("window_smart_recovery_enabled", False),
             "window_recovery_ramp_minutes": config.get("window_recovery_ramp_minutes", 15),
             "preconditioning_enabled": config.get("preconditioning_enabled", True),
+            "adaptive_comfort_mode": config.get("adaptive_comfort_mode", "global"),
+            "adaptive_comfort_sensitivity": config.get("adaptive_comfort_sensitivity", 1.0),
+            "adaptive_comfort_max_offset": config.get("adaptive_comfort_max_offset"),
+            "adaptive_comfort_exposure": config.get("adaptive_comfort_exposure", "auto"),
+            "adaptive_comfort_surface_sensor": config.get("adaptive_comfort_surface_sensor", ""),
             "humidity_comfort_enabled": config.get("humidity_comfort_enabled", False),
             "humidity_target": config.get("humidity_target", 55.0),
             "humidity_tolerance": config.get("humidity_tolerance", 5.0),

@@ -32,6 +32,7 @@ from .const import (
 )
 from .control.mpc_controller import async_turn_off_climate, resolve_hvac_mode
 from .coordinator import RoomMindCoordinator, _get_room_display_name
+from .managers.adaptive_comfort_manager import adaptive_target_attributes
 from .managers.power_budget_manager import read_loads
 from .managers.room_climate import (
     RoomClimateCapabilities,
@@ -548,14 +549,16 @@ class RoomMindClimate(RoomMindOverrideClimate):
         return fan_mode if fan_mode in self._capabilities().fan_modes else None
 
     @property
-    def extra_state_attributes(self) -> dict[str, str]:
-        """Expose a saved fan setting that cannot apply in the current HVAC mode."""
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose a saved fan setting that cannot apply in the current HVAC mode, and why
+        Adaptive Thermal Comfort raised the target (only AUTO shows the live one)."""
+        raised = adaptive_target_attributes(self._live()) if self.hvac_mode == HVACMode.AUTO else {}
         fan_mode = (self._room() or {}).get("room_fan_mode")
         if fan_mode:
             fan_mode = fan_mode_from_physical(self._physical_fan_modes(), fan_mode)
         if fan_mode and fan_mode not in self._capabilities().fan_modes:
-            return {"fan_mode_unavailable": fan_mode}
-        return {}
+            return {"fan_mode_unavailable": fan_mode, **raised}
+        return {**raised}
 
     @property
     def swing_modes(self) -> list[str] | None:

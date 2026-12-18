@@ -25,10 +25,17 @@ from ..control.mpc_controller import (
     is_mpc_active,
 )
 from ..control.residual_heat import learned_afterglow_info
+from ..managers.adaptive_comfort_manager import RoomComfort
 from ..utils.comfort_insights import energy_suggestions
 from ..utils.device_utils import get_ac_eids, get_trv_eids, is_ac_type, room_has_power_sensor
-from ..utils.history_store import MODEL_INPUT_FIELDS
-from .analytics_stats import compute_occupancy_stats, compute_period_stats, compute_rhythm, rhythm_window
+from ..utils.history_store import COMFORT_FIELDS, MODEL_INPUT_FIELDS
+from .analytics_stats import (
+    adaptive_comfort_stats,
+    compute_occupancy_stats,
+    compute_period_stats,
+    compute_rhythm,
+    rhythm_window,
+)
 from .model_backtest import BACKTEST_HORIZON_S, MAX_START_SLACK_S, backtest
 
 if TYPE_CHECKING:
@@ -239,7 +246,7 @@ def _csv_to_points(rows: list[dict]) -> list[dict]:
                 "cool_target": _safe_float(row.get("cool_target", "")),
                 "target_reason": row.get("target_reason", ""),
                 "occupancy_mode": row.get("occupancy_mode") or "",
-                **{key: _safe_float(row.get(key, "")) for key in MODEL_INPUT_FIELDS},
+                **{key: _safe_float(row.get(key, "")) for key in (*MODEL_INPUT_FIELDS, *COMFORT_FIELDS)},
                 "heat_starts": _safe_int(row.get("heat_starts", "")),
                 "cool_starts": _safe_int(row.get("cool_starts", "")),
                 "room_temp_max": _safe_float(row.get("room_temp_max", "")),
@@ -282,11 +289,13 @@ async def _compute_target_forecast(
     interval_minutes: int = 5,
     schedule_blocks_cache: dict[str, dict] | None = None,
     occupancy: OccupancyManager | None = None,
+    comfort: Any = None,
 ) -> list[dict]:
     """Compute target temperature forecast for the next N hours.
 
     Each point contains ``target_temp`` (chart display, mode-aware),
     ``heat_target`` and ``cool_target`` (for MPC simulator).
+    *comfort* is the room's adaptive comfort of the last cycle: the planner's targets hold it too.
     """
     from ..utils.presence_utils import is_presence_away
     from ..utils.schedule_utils import (
@@ -317,7 +326,8 @@ async def _compute_target_forecast(
     result: list[dict] = []
     ts = now
     while ts <= end_ts:
-        targets = resolve_targets(ts)
+        base = resolve_targets(ts)
+        targets = comfort.apply(base, ts) if isinstance(comfort, RoomComfort) else base
         heat_target = targets.heat
         cool_target = targets.cool
 
@@ -339,6 +349,9 @@ async def _compute_target_forecast(
                 "target_temp": target,
                 "heat_target": heat_target,
                 "cool_target": cool_target,
+                "comfort_offset": (
+                    round(targets.heat - base.heat, 1) if targets.heat is not None and base.heat is not None else None
+                ),
             }
         )
         ts += interval_minutes * 60
@@ -393,6 +406,8 @@ async def build_analytics_data(
     stats_end = custom_end if custom_start is not None and custom_end is not None else now
     stats = compute_period_stats(points_by_time, climate_mode, end_ts=stats_end)
     occupancy_stats = compute_occupancy_stats(points_by_time, climate_mode, end_ts=stats_end)
+
+    stats["adaptive_comfort"] = adaptive_comfort_stats(points_by_time, end_ts=stats_end)
 
     # The model's error one hour ahead on this range: the past line becomes the backtest (the
     # stored value was the forecast end at record time, which the chart does not draw)
@@ -501,6 +516,7 @@ async def build_analytics_data(
             settings,
             schedule_blocks_cache=getattr(coordinator, "_schedule_blocks_cache", None),
             occupancy=coordinator.occupancy if settings.get("pet_comfort_enabled", False) and coordinator else None,
+            comfort=coordinator.room_comfort.get(area_id) if hasattr(coordinator, "room_comfort") else None,
         )
     except Exception:
         _LOGGER.warning("Target forecast computation failed for '%s'", area_id, exc_info=True)
@@ -683,6 +699,7 @@ async def build_analytics_data(
                 "room_temp": None,
                 "outdoor_temp": None,
                 "target_temp": tf["target_temp"],
+                "comfort_offset": tf.get("comfort_offset"),
                 "mode": "forecast",
                 "predicted_temp": pred_temps[i] if i < len(pred_temps) else None,
                 "window_open": False,
@@ -715,7 +732,7 @@ async def build_analytics_data(
     latest = (detail or history)[-1] if detail or history else {}
     target_error = None
     if latest.get("room_temp") is not None and latest.get("target_temp") is not None:
-        target_error = float(latest["room_temp"]) - float(latest["target_temp"])
+        target_error = float(latest["room_temp"]) - (float(latest["target_temp"]) - (latest.get("comfort_offset") or 0))
     energy_insights = {
         "suggestions": energy_suggestions(
             heating_minutes=float(cast(float, operation_summary["heating_minutes"])),

@@ -37,6 +37,7 @@ from .const import (
     CLIMATE_MODE_HEAT_ONLY,
     COMFORT_SENSOR_STALE_MINUTES,
     COMPRESSOR_STATE_SETTLE_SECONDS,
+    DEFAULT_ADAPTIVE_COMFORT_MAX_OFFSET,
     DEFAULT_CO2_THRESHOLD,
     DEFAULT_COLD_ALERT_MINUTES,
     DEFAULT_COLD_ALERT_TEMPERATURE,
@@ -136,6 +137,7 @@ from .control.mpc_controller import (
 from .control.residual_heat import residual_tau
 from .control.solar import compute_q_solar_norm
 from .control.thermal_model import RoomModelManager
+from .managers.adaptive_comfort_manager import AdaptiveComfortManager, RoomComfort, comfort_history_sample
 from .managers.air_quality_manager import AirQualityTracker, VentilationController
 from .managers.boiler_manager import DEFAULT_BOILER_MIN_RUN_MINUTES, BoilerManager, BoilerState, bypass_entities
 from .managers.cold_room_manager import COLD, ColdRoomManager
@@ -279,6 +281,8 @@ def _watched_settings(settings: dict, rooms: dict[str, dict]) -> dict[str, Any]:
         "boiler_min_radiator_watts": 0,
         "power_wait_radiator_minutes": 0,
         "power_overload_shedding": True,
+        "adaptive_comfort_enabled": False,
+        "adaptive_comfort_max_offset": DEFAULT_ADAPTIVE_COMFORT_MAX_OFFSET,
     }
     watched: dict[str, Any] = {"version": VERSION}
     watched.update({key: settings.get(key, default) for key, default in defaults.items()})
@@ -356,6 +360,7 @@ ROOM_ENTITY_SUFFIXES = (
     "_dehumidifier_status",
     "_air_quality",
     "_energy_suspended",
+    "_adaptive_comfort",
 )
 # Suffixes only valid when the room has a CO2 or VOC sensor (#267).
 AIR_QUALITY_ENTITY_SUFFIXES = ("_air_quality",)
@@ -512,6 +517,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._prediction_forecasts: dict[str, list[dict]] = {}
         self._weather_manager = WeatherManager(hass)
         self._current_q_solar: float = 0.0
+        self.adaptive_comfort = AdaptiveComfortManager(hass, self._weather_manager)
+        # Each room's offset of the last cycle, for the target forecast of the analytics page
+        self.room_comfort: dict[str, RoomComfort] = {}
         # Valve protection (anti-seize)
         self._valve_manager = ValveManager(hass)
         # Mold risk tracking
@@ -725,6 +733,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             )
             self._head_offsets.load_state(settings.get("ac_head_offsets", {}))
             self._start_power.load_state(settings.get("ac_start_power", {}))
+            self.adaptive_comfort.load_state(settings.get("adaptive_comfort_state"), time.time())
             self._device_holds.load(settings.get("device_holds"), time.time())
             for held_eid in self._device_holds.held_devices():
                 self._compressor_manager.assume_just_stopped(held_eid)
@@ -849,6 +858,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             time.time(),
             cloud_coverage,
         )
+        self.adaptive_comfort.begin_cycle(settings, self.outdoor_temp_effective, time.time())
 
         async with self._dehumidifier_manager.lock:
             rooms = rooms_with_area(self.hass, store.get_rooms())
@@ -1107,6 +1117,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                             "occupancy_mode": (
                                 self.occupancy.status.mode if settings.get("pet_comfort_enabled", False) else ""
                             ),
+                            **comfort_history_sample(rs.get("adaptive_comfort")),
                             **self._model_inputs.take(area_id),
                             **self._dehumidifier_manager.history_sample(area_id),
                         },
@@ -1194,6 +1205,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         if self._head_offsets.dirty and self._thermal_save_count == 0:
             await store.async_save_settings({"ac_head_offsets": self._head_offsets.get_state()})
             self._head_offsets.dirty = False
+        if self._thermal_save_count == 0 and (comfort_state := self.adaptive_comfort.get_state()):
+            await store.async_save_settings({"adaptive_comfort_state": comfort_state})
         if self._start_power.dirty:
             await store.async_save_settings({"ac_start_power": self._start_power.get_state()})
             self._start_power.dirty = False
@@ -1330,7 +1343,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
     @staticmethod
     def _comfort_sample(room: dict, state: dict) -> RoomSample | None:
         """The room's comfort now, None when it is not meant to be at its target."""
-        temp, target = state.get("current_temp"), state.get("heat_target")
+        # Against the user's own target: the adaptive offset must not turn up as missing heat
+        temp, target = state.get("current_temp"), state.get("base_heat_target", state.get("heat_target"))
         if (
             temp is None
             or target is None
@@ -2966,12 +2980,36 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 break
             # unavailable/unknown/off → skip (conservative: no occupancy heat)
 
+        # Adaptive Thermal Comfort: the same object raises the live target and the look-ahead.
+        # base_targets stay what the user's settings ask for.
+        base_targets = targets
+        comfort = self.adaptive_comfort.room(
+            area_id,
+            room,
+            settings,
+            shading=shading_factor,
+            outdoor=self.outdoor_temp_effective,
+            target_reason=target_reason,
+            presence_away=presence_away,
+            window_paused=self._window_manager.is_paused(area_id),
+            mold_prevention=mold_prevention_effective,
+            in_comfort_block=self._comfort_block_at(schedule_entity_id, schedule_blocks, schedule_state),
+        )
+        if comfort is None:
+            self.room_comfort.pop(area_id, None)
+        else:
+            self.room_comfort[area_id] = comfort
+            targets = comfort.apply(base_targets, time.time())
+            if target_resolver is not None:
+                target_resolver = comfort.wrap(target_resolver)
+
         # Determine and apply mode with MPC controller
         control_room = room
         if mold_prevention_effective and effective_requested_hvac_mode != requested_hvac_mode:
             control_room = dict(room)
             control_room["room_hvac_mode"] = effective_requested_hvac_mode
-        gate_rescue = self._outdoor_gate_rescue(area_id, current_temp, targets)
+        # The season gate yields to a cold room, not to a comfort estimate
+        gate_rescue = self._outdoor_gate_rescue(area_id, current_temp, base_targets)
         if gate_rescue:
             # Transient, never persisted: a copy, not the stored room dict.
             control_room = dict(control_room)
@@ -4138,6 +4176,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         room_state["target_reason"] = target_reason
         if (pet_targets := pet_targets_of(room, settings)) is not None:
             room_state["pet_heat_target"], room_state["pet_cool_target"] = pet_targets
+        room_state["base_heat_target"] = base_targets.heat
+        room_state["adaptive_comfort"] = (
+            comfort.describe(base_targets, targets, current_temp) if comfort is not None else None
+        )
         # Wants radiator heat but the boiler is not (yet) running: valves closed.
         # commanded_mode keeps the request (boiler demand); what the room is
         # actually doing, and what history records, is idle.
@@ -4209,7 +4251,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         # A room waiting for the boiler is not running anything: no long-run or
         # target-not-reached alarms for time spent with its valves closed.
         anomalies = self._room_anomalies(
-            area_id, room, current_temp, current_humidity, targets, MODE_IDLE if boiler_wait else mode
+            area_id, room, current_temp, current_humidity, base_targets, MODE_IDLE if boiler_wait else mode
         )
         room_state["anomalies"] = anomalies
         airing = airing_recommended(
@@ -4270,6 +4312,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             air_bad_reason=air_bad_reason,
             history=history,
             data_quality=data_quality,
+            base_heat_target=base_targets.heat,
+            adaptive=room_state["adaptive_comfort"],
         )
         return room_state
 
@@ -6084,6 +6128,24 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         return self._window_manager.peek_open(room.get("area_id", "unknown"), self._read_window_states(room))
 
     @staticmethod
+    def _comfort_block_at(
+        schedule_entity_id: str | None, blocks: dict | None, state: Any
+    ) -> Callable[[float], bool] | None:
+        """Whether a schedule block runs at a time; None for a room without a schedule (always comfort).
+
+        Without readable blocks the schedule's present state stands for every time, and an
+        unavailable one counts as running, like in _resolve_schedule_targets.
+        """
+        from .utils.schedule_utils import find_active_block
+
+        if not schedule_entity_id:
+            return None
+        if blocks is None:
+            running = state is None or state.state in (SCHEDULE_STATE_ON, "unavailable", "unknown")
+            return lambda _ts: running
+        return lambda ts: find_active_block(blocks, ts) is not None
+
+    @staticmethod
     def _lookahead_resolver(
         base_resolver: Callable[[float], TargetTemps],
         room: dict,
@@ -6684,6 +6746,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._strategy_fallback.pop(area_id, None)
         self._boiler_standin_acs.pop(area_id, None)
         self._comfort_history.pop(area_id, None)
+        self.adaptive_comfort.remove_room(area_id)
+        self.room_comfort.pop(area_id, None)
         self._capacity_waiting_since.pop(area_id, None)
         self._capacity_quiet_since.pop(area_id, None)
 

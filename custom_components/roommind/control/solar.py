@@ -145,6 +145,16 @@ def _cloud_attenuation(cloud_coverage: float) -> float:
 # -- Public API --
 
 
+def solar_position(latitude: float, longitude: float, timestamp: float) -> tuple[float, float]:
+    """Public API: solar (elevation, azimuth) in degrees."""
+    return _solar_position(latitude, longitude, timestamp)
+
+
+def cloud_attenuation(cloud_coverage: float) -> float:
+    """Public API: share of the clear-sky GHI left under *cloud_coverage* percent of clouds."""
+    return _cloud_attenuation(cloud_coverage)
+
+
 def estimate_solar_ghi(
     latitude: float,
     longitude: float,

@@ -59,7 +59,8 @@ def _deviations(points: list[dict], climate_mode: str) -> list[float | None]:
         shift = point.get("price_shift") or 0.0
         low = None if climate_mode == CLIMATE_MODE_COOL_ONLY else point.get("heat_target")
         high = None if climate_mode == CLIMATE_MODE_HEAT_ONLY else point.get("cool_target")
-        low = low - shift if low is not None else None
+        # The adaptive comfort offset likewise: the figures keep judging the user's own target
+        low = low - shift - (point.get("comfort_offset") or 0.0) if low is not None else None
         high = high + shift if high is not None else None
         if temp is None or (low is None and high is None) or point.get("window_open"):
             result.append(None)
@@ -309,6 +310,39 @@ def compute_occupancy_stats(points: list[dict], climate_mode: str, end_ts: float
         "temp_min": min(temps) if temps else None,
         "temp_max": max(temps) if temps else None,
         "ac_energy_kwh": None if energy_ws is None else round(energy_ws / 3_600_000, 2),
+    }
+
+
+def adaptive_comfort_stats(points: list[dict], end_ts: float | None = None) -> dict | None:
+    """What Adaptive Thermal Comfort did in the range; None when it was never on.
+
+    The hours, offset and time at the raised target are observed. The extra heat is an estimate:
+    losses grow with the difference to the outside, so it compares the raised difference with
+    the one the user's own target would have had, as if the room held both.
+    """
+    active = offset_sum = judged = reached = difference = 0.0
+    seen = False
+    for point, weight in _weighted(points, end_ts):
+        offset, target = point.get("comfort_offset"), point.get("heat_target")
+        if offset is None:
+            continue
+        seen = True
+        if target is not None and (outdoor := point.get("outdoor_temp")) is not None:
+            difference += max(0.0, target - offset - outdoor) * weight
+        if offset <= 0:
+            continue
+        active += weight
+        offset_sum += offset * weight
+        if target is not None and point.get("room_temp") is not None and not point.get("window_open"):
+            judged += weight
+            reached += weight if point["room_temp"] >= target - COMFORT_TOLERANCE_K else 0.0
+    if not seen:
+        return None
+    return {
+        "active_hours": round(active / 3600, 2),
+        "mean_offset": round(offset_sum / active, 2) if active > 0 else None,
+        "reached_pct": round(100 * reached / judged, 1) if judged > 0 else None,
+        "estimated_extra_heat_pct": round(100 * offset_sum / difference, 1) if difference > 0 else None,
     }
 
 

@@ -59,6 +59,10 @@ DETAIL_FIELDS = [
 # the interval cannot be replayed (managers/model_inputs.py) and in the archived history
 MODEL_INPUT_FIELDS = ("model_power", "model_solar", "model_residual", "model_occupancy")
 DETAIL_FIELDS += MODEL_INPUT_FIELDS
+# Adaptive Thermal Comfort: K the heating target in force (heat_target, target_temp) holds above
+# the user's own, and the cloud cover in percent; blank for rooms without the feature
+COMFORT_FIELDS = ("comfort_offset", "cloud_coverage")
+DETAIL_FIELDS += COMFORT_FIELDS
 START_FIELDS = {"heating": "heat_starts", "cooling": "cool_starts"}
 DETAIL_MAX_AGE = 48 * 3600  # 48 hours
 HISTORY_MAX_AGE = 90 * 24 * 3600  # 90 days
@@ -192,6 +196,7 @@ class HistoryStore:
                     "target_reason": data.get("target_reason") or "",
                     "occupancy_mode": data.get("occupancy_mode") or "",
                     **{key: _blank(data.get(key)) for key in MODEL_INPUT_FIELDS},
+                    **{key: _blank(data.get(key)) for key in (*MODEL_INPUT_FIELDS, *COMFORT_FIELDS)},
                 }
             )
 
@@ -354,6 +359,7 @@ class HistoryStore:
                 "dehumidifier_power_w",
                 "heat_target",
                 "cool_target",
+                *COMFORT_FIELDS,
             ):
                 vals = []
                 for r in bucket:
