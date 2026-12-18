@@ -338,7 +338,7 @@ class RoomMindDehumidifierStatusSensor(_RoomMindBaseSensor):
 
     _attr_icon = "mdi:air-humidifier"
     # Usage counters change every minute of a run: keep them out of the recorder.
-    _unrecorded_attributes = frozenset({"today", "yesterday"})
+    _unrecorded_attributes = frozenset({"today", "yesterday", "overdry_until"})
 
     def __init__(self, coordinator: RoomMindCoordinator, area_id: str) -> None:
         super().__init__(coordinator, area_id, "dehumidifier_status", "Dehumidifier Status")

@@ -92,6 +92,12 @@ def test_pre_night_dries_once_more_before_quiet_hours(ctl):
     assert ctl.cycle(53.5)["requested"]
 
 
+def test_latch_survives_a_paused_mold_request(ctl):
+    ctl.cycle(51.0)
+    ctl.cycle(54.0, molds={})  # prevention paused (e.g. quiet hours)
+    assert not ctl.cycle(54.0)["requested"]  # back, but still within the wait
+
+
 def test_latch_does_not_block_comfort_demand(ctl):
     ctl.cycle(51.0)
     assert ctl.cycle(62.0)["requested"]  # comfort start: target 56 + tolerance 5
@@ -192,7 +198,7 @@ async def test_laundry_overrides_manual_mode_and_hands_back(ctl):
 
 
 @pytest.mark.asyncio
-async def test_user_switching_off_ends_laundry_without_restore(ctl):
+async def test_user_switching_off_ends_laundry_and_gives_back_mode_and_fan(ctl):
     ctl.cycle(40.0, molds={})
     ctl.m.start_laundry("humidifier.dry", 60)
     ctl.cycle(40.0, molds={})
@@ -205,6 +211,42 @@ async def test_user_switching_off_ends_laundry_without_restore(ctl):
     device = ctl.cycle(40.0, molds={})
     assert device["laundry_until"] is None
     assert device["reason"] == "user_off"
+    ctl.states["humidifier.dry"].attributes["mode"] = "clothes_dry"
+    ctl.states["select.fan"].state = "high"
+    ctl.m.hass.services.async_call.reset_mock()
+    await ctl.m.apply(PowerBudgetManager())
+    assert calls(ctl.m, "set_mode") == [{"entity_id": "humidifier.dry", "mode": "auto"}]
+    assert calls(ctl.m, "select_option") == [{"entity_id": "select.fan", "option": "low"}]
+    assert calls(ctl.m, "turn_off") == []  # already off by the user
+
+
+@pytest.mark.asyncio
+async def test_stop_before_the_unit_reports_on_still_switches_it_off(ctl):
+    ctl.cycle(40.0, molds={})
+    ctl.m.start_laundry("humidifier.dry", 60)
+    ctl.cycle(40.0, molds={})
+    await ctl.m.apply(PowerBudgetManager())  # turn_on sent, unit still reports off
+    ctl.m.stop_laundry("humidifier.dry")
+    ctl.cycle(40.0, molds={})
+    ctl.m.hass.services.async_call.reset_mock()
+    await ctl.m.apply(PowerBudgetManager())
+    assert calls(ctl.m, "turn_off") == [{"entity_id": "humidifier.dry"}]
+
+
+@pytest.mark.asyncio
+async def test_failed_restore_is_retried(ctl):
+    ctl.cycle(40.0, molds={})
+    ctl.m.start_laundry("humidifier.dry", 60)
+    ctl.states["humidifier.dry"].attributes["mode"] = "clothes_dry"
+    ctl.m.stop_laundry("humidifier.dry")
+    ctl.cycle(40.0, molds={})
+    ctl.m.hass.services.async_call.side_effect = RuntimeError("rejected")
+    await ctl.m.apply(PowerBudgetManager())
+    assert ctl.m.devices["humidifier.dry"]["reason"] == "error"
+    assert "humidifier.dry" in ctl.m._restore
+    ctl.m.hass.services.async_call.side_effect = None
+    ctl.cycle(40.0, molds={})
+    await ctl.m.apply(PowerBudgetManager())
     assert "humidifier.dry" not in ctl.m._restore
 
 
@@ -261,13 +303,19 @@ def test_measured_power_is_flagged(ctl):
     assert today["energy"] == "measured"
 
 
-def test_usage_persists_and_rolls_over(ctl, monkeypatch):
+def test_usage_persists_and_rolls_over(ctl):
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    yesterday = (dt_util.now().date() - timedelta(days=1)).isoformat()
     ctl.cycle(50.0, molds={})
-    ctl.m.learned["humidifier.dry"]["today"]["date"] = "2000-01-01"
-    ctl.m.learned["humidifier.dry"]["today"]["cycles"] = 7
+    ctl.m.learned["humidifier.dry"]["today"].update(date=yesterday, cycles=7)
     device = ctl.cycle(50.0, molds={})
     assert device["yesterday"]["cycles"] == 7 and device["today"]["cycles"] == 0
     fresh = DehumidifierManager(ctl.m.hass)
     fresh.load_learned(ctl.m.learned | {"humidifier.x": {"k": [0.3] * 3, "k_n": [0] * 3, "today": {"date": 1}}})
     assert fresh.learned["humidifier.dry"]["yesterday"]["cycles"] == 7
     assert "today" not in fresh.learned["humidifier.x"]
+    ctl.m.learned["humidifier.dry"]["today"]["date"] = "1999-01-01"
+    assert ctl.cycle(50.0, molds={})["yesterday"] is None  # a gap of days is not "yesterday"

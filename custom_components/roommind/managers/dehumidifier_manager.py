@@ -6,6 +6,7 @@ import asyncio
 import logging
 import math
 from dataclasses import dataclass, field
+from datetime import timedelta
 from time import monotonic, time
 from typing import Any
 
@@ -196,7 +197,8 @@ class DehumidifierManager:
         else:
             state = self.hass.states.get(entity_id)
             fan = self.hass.states.get(str(device["config"].get("fan_entity") or ""))
-            on = device["state"] == "on"
+            pending = monotonic() - runtime.command_at < 60
+            on = bool(runtime.command) if pending else device["state"] == "on"
             entry = self.laundry[entity_id] = {
                 "until": time() + minutes * 60,
                 "previous": {
@@ -235,8 +237,11 @@ class DehumidifierManager:
         date = dt_util.now().date().isoformat()
         day = entry.get("today")
         if day is None or day["date"] != date:
-            if day is not None:
+            yesterday = (dt_util.now().date() - timedelta(days=1)).isoformat()
+            if day is not None and day["date"] == yesterday:
                 entry["yesterday"] = day
+            else:
+                entry.pop("yesterday", None)  # HA was down for more than a day
             day = entry["today"] = _new_day(date)
             self.dirty = True
         return day
@@ -379,7 +384,8 @@ class DehumidifierManager:
                 elif runtime.command is not False:
                     runtime.stop_reason = "tank_full" if tank_full else "user" if stopped_ours else "device"
                 if stopped_ours and laundry is not None:
-                    self._end_laundry(eid, restore=False)  # the user ended the laundry run by hand
+                    # The user ended the laundry run by hand: keep it off, but give back the mode and fan.
+                    self._end_laundry(eid, restore=True)
                     laundry = None
                 # A physical OFF ends our run. A later manual ON must not
                 # inherit ownership or a still-pending OFF command.
@@ -526,7 +532,8 @@ class DehumidifierManager:
                 elif area_id in self._mold_dry and humidity > floor + 2 and (urgent or now >= self._mold_dry[area_id]):
                     del self._mold_dry[area_id]
                 mold_request = area_id not in self._mold_dry
-            else:
+            elif now >= self._mold_dry.get(area_id, -math.inf):
+                # Kept while it runs: prevention pausing (night, hold expiry) must not skip the wait.
                 self._mold_dry.pop(area_id, None)
             demand = "mold" if mold_request else "comfort" if area_id in self._comfort else None
             if demand is None:
@@ -577,7 +584,11 @@ class DehumidifierManager:
                     )
                 self.runtime[d["entity_id"]].fan_level = min(level, max_fan_level(d["config"]))
             self._learn_and_forecast(d, rooms, humidities, molds, season)
-            latched = [self._mold_dry[a] for a in d["served_area_ids"] if a in self._mold_dry]
+            latched = [
+                self._mold_dry[a]
+                for a in d["served_area_ids"]
+                if a in self._mold_dry and (molds.get(a) or (None,) * 3)[2]
+            ]
             if latched and not d["requested"] and d["reason"] is None:
                 # A mold request waits: the air is already at the over-dry floor.
                 d["reason"] = "overdry"
@@ -807,7 +818,8 @@ class DehumidifierManager:
         reason = device["reason"]
         eid = device["entity_id"]
         if eid in self._restore and device["available"]:
-            await self._restore_after_laundry(device, self.runtime[eid], self._restore.pop(eid))
+            await self._restore_after_laundry(device, self.runtime[eid], self._restore[eid])
+            del self._restore[eid]  # only once it worked: a failed call retries next cycle
             return
         if reason in ("manual", "disabled", "unavailable", "tank_full", "user_off"):
             return
@@ -1025,7 +1037,8 @@ class DehumidifierManager:
         now = monotonic()
         runtime.mode_at = now  # do not re-apply the automatic start mode right over the restored one
         runtime.fan_sent = None
-        if not previous.get("on") and device["state"] == "on":
+        is_on = runtime.command if now - runtime.command_at < 60 else device["state"] == "on"
+        if not previous.get("on") and is_on:
             await self.hass.services.async_call(
                 eid.split(".", 1)[0], "turn_off", {"entity_id": eid}, blocking=True, context=make_roommind_context()
             )
