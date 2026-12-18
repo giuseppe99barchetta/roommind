@@ -2078,7 +2078,7 @@
   "adaptive.sensitivity.normal": "Normale",
   "adaptive.sensitivity.high": "Forte",
   "adaptive.exposure": "Fenêtres vers",
-  "adaptive.exposure_hint": "Auto utilise les orientations des volets, sinon une pièce moyenne.",
+  "adaptive.exposure_hint": "Choisis tous les côtés avec des fenêtres. Auto utilise les orientations des volets, sinon une pièce moyenne.",
   "adaptive.exposure.auto": "Auto",
   "adaptive.exposure.north": "N",
   "adaptive.exposure.north_east": "NE",

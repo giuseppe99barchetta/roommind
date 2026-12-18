@@ -38,6 +38,26 @@ SKY_NONE = "none"
 
 CONFIDENCE_FACTOR = {"high": 1.0, "medium": 0.9, "low": 0.5, "none": 0.0}
 
+EXPOSURES = {
+    "north": 0.0,
+    "north_east": 45.0,
+    "east": 90.0,
+    "south_east": 135.0,
+    "south": 180.0,
+    "south_west": 225.0,
+    "west": 270.0,
+    "north_west": 315.0,
+}
+
+
+def exposure_list(value: object) -> list[str]:
+    """The directions a room's windows face, in compass order; [] for auto.
+
+    Takes the list saved since 1.37.2 and the single direction (or "auto") saved before.
+    """
+    chosen = {value} if isinstance(value, str) else set(value) if isinstance(value, list | tuple) else set()
+    return [name for name in EXPOSURES if name in chosen]
+
 
 def exposure_factor(elevation: float, azimuth: float, orientations: list[float]) -> float:
     """Share of the outdoor irradiance that matters to a room (0-1) at this sun position."""

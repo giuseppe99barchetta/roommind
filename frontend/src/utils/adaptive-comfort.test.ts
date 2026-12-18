@@ -5,6 +5,7 @@ import {
   adaptiveStatus,
   roomAdaptiveSettings,
   signedDelta,
+  toggleExposure,
   type AdaptiveEstimate,
 } from "./adaptive-comfort";
 import { buildCsvString } from "./analytics-export";
@@ -53,6 +54,24 @@ describe("adaptive comfort settings", () => {
       adaptive_comfort_mode: "on",
       adaptive_comfort_max_offset: null,
     });
+  });
+
+  test("window sides: a list, also from the single value saved before", () => {
+    const sides = (value: unknown) =>
+      roomAdaptiveSettings({ adaptive_comfort_exposure: value } as unknown as RoomConfig)
+        .adaptive_comfort_exposure;
+    expect(sides(undefined)).toEqual([]);
+    expect(sides("auto")).toEqual([]);
+    expect(sides("south")).toEqual(["south"]);
+    expect(sides(["west", "up", "east"])).toEqual(["east", "west"]);
+  });
+
+  test("picking sides: on and off, auto clears them, none left is auto", () => {
+    expect(toggleExposure([], "west")).toEqual(["west"]);
+    expect(toggleExposure(["west"], "east")).toEqual(["east", "west"]);
+    expect(toggleExposure(["east", "west"], "west")).toEqual(["east"]);
+    expect(toggleExposure(["east"], "east")).toEqual([]);
+    expect(toggleExposure(["east", "west"], "auto")).toEqual([]);
   });
 });
 

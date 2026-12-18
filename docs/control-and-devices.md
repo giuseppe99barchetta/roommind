@@ -438,10 +438,11 @@ Only while a room is heating towards its comfort temperature (schedule, profile 
 | Smoothing, largest change per hour, smallest step | House, *Advanced* | 45 min, 0.5 °C/h, 0.1 °C |
 | Like the house / on / off | Room | Like the house |
 | Sensitivity | Room | Normal (low 0.5×, high 1.5×) |
-| Windows face | Room | Auto: the cover directions, otherwise an average room |
+| Windows face | Room, one or more sides | Auto: the cover directions, otherwise an average room |
 
 Changes are smoothed and move in steps of 0.1 °C. If the weather stops reporting, the increase fades out instead of dropping at once.
 
+- A room with windows on several sides, such as an open space facing east and west, takes the average of those sides: the morning sun counts on one, the afternoon sun on the other.
 - A wall temperature sensor replaces the estimate. A wall that is always cold therefore raises the target on mild days too: lower the room's sensitivity if that happens.
 - In a room with heating and cooling targets closer than 1 °C, the cooling target moves up with the heating one, so the two never cross.
 - With *Pre-heat / pre-cool before schedule blocks* off for a room, predictive control keeps the present increase for its whole horizon instead of following the forecast.

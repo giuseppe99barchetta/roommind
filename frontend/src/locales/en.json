@@ -2078,7 +2078,7 @@
   "adaptive.sensitivity.normal": "Normal",
   "adaptive.sensitivity.high": "High",
   "adaptive.exposure": "Windows face",
-  "adaptive.exposure_hint": "Auto uses the directions set for the covers, otherwise an average room.",
+  "adaptive.exposure_hint": "Pick every side with windows. Auto uses the directions set for the covers, otherwise an average room.",
   "adaptive.exposure.auto": "Auto",
   "adaptive.exposure.north": "N",
   "adaptive.exposure.north_east": "NE",

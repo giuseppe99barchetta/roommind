@@ -35,7 +35,6 @@ export const ADAPTIVE_DEFAULTS: AdaptiveSettings = {
 };
 
 export const EXPOSURES = [
-  "auto",
   "north",
   "north_east",
   "east",
@@ -47,12 +46,24 @@ export const EXPOSURES = [
 ] as const;
 export type Exposure = (typeof EXPOSURES)[number];
 
+/** The sides with windows in compass order; [] is auto. Also reads the single value saved before 1.37.2. */
+export function exposureList(value: unknown): Exposure[] {
+  const chosen = new Set(Array.isArray(value) ? value : [value]);
+  return EXPOSURES.filter((exposure) => chosen.has(exposure));
+}
+
+/** Auto clears the sides; a side switches on or off, and none left is auto again. */
+export const toggleExposure = (sides: Exposure[], picked: Exposure | "auto"): Exposure[] =>
+  picked === "auto"
+    ? []
+    : exposureList(sides.includes(picked) ? sides.filter((s) => s !== picked) : [...sides, picked]);
+
 /** A room's own values; null max: the house's. */
 export interface RoomAdaptiveSettings {
   adaptive_comfort_mode: "global" | "on" | "off";
   adaptive_comfort_sensitivity: number;
   adaptive_comfort_max_offset: number | null;
-  adaptive_comfort_exposure: Exposure;
+  adaptive_comfort_exposure: Exposure[];
   adaptive_comfort_surface_sensor: string;
 }
 
@@ -60,7 +71,7 @@ export const ROOM_ADAPTIVE_DEFAULTS: RoomAdaptiveSettings = {
   adaptive_comfort_mode: "global",
   adaptive_comfort_sensitivity: 1.0,
   adaptive_comfort_max_offset: null,
-  adaptive_comfort_exposure: "auto",
+  adaptive_comfort_exposure: [],
   adaptive_comfort_surface_sensor: "",
 };
 
@@ -77,6 +88,7 @@ export const roomAdaptiveSettings = (r: RoomConfig | null | undefined): RoomAdap
   ...pick(ROOM_ADAPTIVE_DEFAULTS, r as Partial<RoomAdaptiveSettings> | null),
   // null is a value here (the house's maximum), not a missing key
   adaptive_comfort_max_offset: r?.adaptive_comfort_max_offset ?? null,
+  adaptive_comfort_exposure: exposureList(r?.adaptive_comfort_exposure),
 });
 
 /** The backend's estimate for a room (adaptive_comfort_manager.RoomComfort.describe). */

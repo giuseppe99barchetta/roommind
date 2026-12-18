@@ -31,12 +31,14 @@ from ..const import (
 )
 from ..control.adaptive_comfort import (
     CONFIDENCE_FACTOR,
+    EXPOSURES,
     SKY_CONDITION,
     SKY_IRRADIANCE,
     SKY_NONE,
     OffsetState,
     Stabiliser,
     exposure_factor,
+    exposure_list,
     operative_drop,
     radiant_offset,
     solar_deficit,
@@ -56,17 +58,6 @@ MAX_STEP_S = 3600.0
 STATE_MAX_AGE_S = 3600.0  # a saved state older than this starts from zero
 MIN_CLEAR_SKY = 50.0  # W/m² below which measured / clear says nothing about the sky
 
-EXPOSURES = {
-    "north": 0.0,
-    "north_east": 45.0,
-    "east": 90.0,
-    "south_east": 135.0,
-    "south": 180.0,
-    "south_west": 225.0,
-    "west": 270.0,
-    "north_west": 315.0,
-}
-
 
 def is_enabled(room: dict, settings: dict) -> bool:
     """The room's own choice, else the global switch."""
@@ -81,9 +72,9 @@ def _within(value: Any, default: float, low: float, high: float) -> float:
 
 
 def _orientations(room: dict) -> list[float]:
-    exposure = EXPOSURES.get(room.get("adaptive_comfort_exposure", "auto"))
-    if exposure is not None:
-        return [exposure]
+    chosen = exposure_list(room.get("adaptive_comfort_exposure"))
+    if chosen:
+        return [EXPOSURES[name] for name in chosen]
     return [float(azimuth) for azimuth in (room.get("cover_orientations") or {}).values()]
 
 

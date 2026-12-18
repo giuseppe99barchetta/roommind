@@ -45,12 +45,23 @@ def test_old_rooms_follow_the_global_switch_that_is_off():
     assert (chosen["adaptive_comfort_mode"], chosen["adaptive_comfort_sensitivity"]) == ("on", 1.5)
 
 
+@pytest.mark.parametrize(
+    ("saved", "now"),
+    [(None, []), ("auto", []), ("south", ["south"]), (["west", "east", "west"], ["east", "west"]), (["up"], [])],
+)
+def test_the_window_directions_become_a_list(saved, now):
+    old = {"area_id": "x"} if saved is None else {"area_id": "x", "adaptive_comfort_exposure": saved}
+    assert _migrate_room(old)["adaptive_comfort_exposure"] == now
+
+
 @pytest.mark.asyncio
 async def test_a_room_keeps_its_choices_in_the_store(store):
     await store.async_load()
     await store.async_save_room("x", {"adaptive_comfort_mode": "off", "adaptive_comfort_exposure": "south"})
     saved = store.get_rooms()["x"]
-    assert (saved["adaptive_comfort_mode"], saved["adaptive_comfort_exposure"]) == ("off", "south")
+    assert (saved["adaptive_comfort_mode"], saved["adaptive_comfort_exposure"]) == ("off", ["south"])
+    await store.async_save_room("x", {"adaptive_comfort_exposure": ["west", "east"]})
+    assert store.get_rooms()["x"]["adaptive_comfort_exposure"] == ["east", "west"]
 
 
 @pytest.mark.parametrize(
@@ -59,7 +70,7 @@ async def test_a_room_keeps_its_choices_in_the_store(store):
         (_room, "adaptive_comfort_mode", ["global", "on", "off"], ["auto", True]),
         (_room, "adaptive_comfort_sensitivity", [0, 2], [-0.1, 2.1, "nan"]),
         (_room, "adaptive_comfort_max_offset", [None, 0, 1.5], [1.6, -1, "inf"]),
-        (_room, "adaptive_comfort_exposure", ["auto", "north_west"], ["up"]),
+        (_room, "adaptive_comfort_exposure", ["auto", "north_west", [], ["east", "west"]], ["up", ["up"], [None]]),
         (_settings, "adaptive_comfort_max_offset", [0, 1.5], [None, 1.6, "nan"]),
         (_settings, "adaptive_comfort_smoothing_minutes", [5, 240], [4, 241]),
         (_settings, "adaptive_comfort_deadband", [0.1, 0.5], [0, 0.6]),

@@ -2078,7 +2078,7 @@
   "adaptive.sensitivity.normal": "Normal",
   "adaptive.sensitivity.high": "Hoch",
   "adaptive.exposure": "Fenster nach",
-  "adaptive.exposure_hint": "Auto nutzt die Ausrichtungen der Rollläden, sonst einen durchschnittlichen Raum.",
+  "adaptive.exposure_hint": "Wähle alle Seiten mit Fenstern. Auto nutzt die Ausrichtungen der Rollläden, sonst einen durchschnittlichen Raum.",
   "adaptive.exposure.auto": "Auto",
   "adaptive.exposure.north": "N",
   "adaptive.exposure.north_east": "NO",

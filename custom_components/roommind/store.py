@@ -23,6 +23,7 @@ from .const import (
     DEFAULT_MOLD_F_RSI,
     DOMAIN,
 )
+from .control.adaptive_comfort import exposure_list
 from .utils.device_utils import (
     devices_to_legacy,
     ensure_room_has_devices,
@@ -122,7 +123,7 @@ def _migrate_room(room: dict) -> dict:
     room.setdefault("adaptive_comfort_mode", "global")
     room.setdefault("adaptive_comfort_sensitivity", 1.0)
     room.setdefault("adaptive_comfort_max_offset", None)
-    room.setdefault("adaptive_comfort_exposure", "auto")
+    room["adaptive_comfort_exposure"] = exposure_list(room.get("adaptive_comfort_exposure"))
     room.setdefault("adaptive_comfort_surface_sensor", "")
     room.setdefault("humidity_comfort_enabled", False)
     room.setdefault("humidity_target", 55.0)
@@ -288,6 +289,8 @@ class RoomMindStore:
         for key, value in config.items():
             if key != "area_id":
                 existing[key] = value
+        if "adaptive_comfort_exposure" in config:
+            existing["adaptive_comfort_exposure"] = exposure_list(config["adaptive_comfort_exposure"])
         # Directional device sync
         self._sync_devices(existing, config)
         return existing
@@ -397,7 +400,7 @@ class RoomMindStore:
             "adaptive_comfort_mode": config.get("adaptive_comfort_mode", "global"),
             "adaptive_comfort_sensitivity": config.get("adaptive_comfort_sensitivity", 1.0),
             "adaptive_comfort_max_offset": config.get("adaptive_comfort_max_offset"),
-            "adaptive_comfort_exposure": config.get("adaptive_comfort_exposure", "auto"),
+            "adaptive_comfort_exposure": exposure_list(config.get("adaptive_comfort_exposure")),
             "adaptive_comfort_surface_sensor": config.get("adaptive_comfort_surface_sensor", ""),
             "humidity_comfort_enabled": config.get("humidity_comfort_enabled", False),
             "humidity_target": config.get("humidity_target", 55.0),

@@ -226,6 +226,18 @@ def test_orientation_from_the_room_or_its_covers():
     south = offset(adaptive_comfort_exposure="south")
     assert south == offset(cover_orientations={"cover.a": 180})
     assert south > offset() > offset(adaptive_comfort_exposure="north") > 0
+    assert offset(adaptive_comfort_exposure=["south"]) == south
+
+
+def test_windows_east_and_west_miss_little_sun_at_noon_and_more_in_the_morning():
+    def offset(start, **room):
+        return Sky(start=start).settle(room=room).describe(BASE, BASE, 20)["solar_offset"]
+
+    both = {"adaptive_comfort_exposure": ["east", "west"]}
+    assert offset(NOON, **both) == offset(NOON, cover_orientations={"a": 90, "b": 270})
+    assert offset(NOON, **both) < offset(NOON) < offset(NOON, adaptive_comfort_exposure=["south"])
+    morning = NOON - 2 * HOUR
+    assert offset(morning, **both) > offset(NOON, **both) * offset(morning) / offset(NOON)
 
 
 def test_lost_weather_fades_instead_of_jumping():

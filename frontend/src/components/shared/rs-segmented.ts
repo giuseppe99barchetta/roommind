@@ -20,6 +20,8 @@ export interface RsSegmentOption {
 export class RsSegmented extends LitElement {
   @property({ attribute: false }) public options: RsSegmentOption[] = [];
   @property({ attribute: false }) public value: string | null = null;
+  /** Several choices: the checked values. Each click fires `value-changed` with the option clicked. */
+  @property({ attribute: false }) public values: string[] | null = null;
   /** Accessible name of the group. */
   @property({ type: String }) public label = "";
   @property({ type: String, reflect: true }) public size: "sm" | "md" = "md";
@@ -185,15 +187,20 @@ export class RsSegmented extends LitElement {
       ? this.value
       : (enabled[0]?.value ?? null);
     return html`
-      <div class="seg" role="radiogroup" aria-label=${this.label} @keydown=${this._onKey}>
+      <div
+        class="seg"
+        role=${this.values ? "group" : "radiogroup"}
+        aria-label=${this.label}
+        @keydown=${this._onKey}
+      >
         ${this.options.map((o) => {
-          const checked = o.value === this.value;
+          const checked = this.values ? this.values.includes(o.value) : o.value === this.value;
           return html`<button
             type="button"
-            role="radio"
+            role=${this.values ? "checkbox" : "radio"}
             data-value=${o.value}
             aria-checked=${checked ? "true" : "false"}
-            tabindex=${o.value === focusValue ? "0" : "-1"}
+            tabindex=${this.values || o.value === focusValue ? "0" : "-1"}
             aria-disabled=${o.disabled ? "true" : "false"}
             ?disabled=${this.disabled}
             @click=${() => this._pick(o)}
@@ -207,7 +214,8 @@ export class RsSegmented extends LitElement {
   }
 
   private _pick(o: RsSegmentOption) {
-    if (this.disabled || o.disabled || (o.value === this.value && !this.reselect)) return;
+    if (this.disabled || o.disabled || (!this.values && o.value === this.value && !this.reselect))
+      return;
     this.dispatchEvent(
       new CustomEvent("value-changed", {
         detail: { value: o.value },

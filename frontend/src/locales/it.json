@@ -2078,7 +2078,7 @@
   "adaptive.sensitivity.normal": "Normale",
   "adaptive.sensitivity.high": "Alta",
   "adaptive.exposure": "Finestre verso",
-  "adaptive.exposure_hint": "Auto usa gli orientamenti impostati per le tapparelle, altrimenti una stanza media.",
+  "adaptive.exposure_hint": "Scegli tutti i lati con finestre. Auto usa gli orientamenti impostati per le tapparelle, altrimenti una stanza media.",
   "adaptive.exposure.auto": "Auto",
   "adaptive.exposure.north": "N",
   "adaptive.exposure.north_east": "NE",

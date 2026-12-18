@@ -41,8 +41,8 @@ from .const import (
     build_override_live,
     is_override_suppressed,
 )
+from .control.adaptive_comfort import EXPOSURES
 from .control.direct_valve import async_release_valve
-from .managers.adaptive_comfort_manager import EXPOSURES
 from .services.analytics_service import (
     _compute_target_forecast,  # noqa: F401 - re-exported for tests
     _csv_to_points,  # noqa: F401 - re-exported for tests
@@ -825,7 +825,10 @@ async def websocket_list_rooms(
             _FLOAT, vol.Range(min=0, max=ADAPTIVE_COMFORT_MAX_SENSITIVITY)
         ),
         vol.Optional("adaptive_comfort_max_offset"): vol.Any(None, _COMFORT_OFFSET),
-        vol.Optional("adaptive_comfort_exposure"): vol.In(["auto", *EXPOSURES]),
+        # A list of directions since 1.37.2 ([] = auto); one direction or "auto" from older panels
+        vol.Optional("adaptive_comfort_exposure"): vol.Any(
+            vol.In(["auto", *EXPOSURES]), vol.All([vol.In(list(EXPOSURES))], vol.Length(max=len(EXPOSURES)))
+        ),
         vol.Optional("adaptive_comfort_surface_sensor"): str,
         vol.Optional("residual_control_enabled"): bool,
         vol.Optional("humidity_comfort_enabled"): bool,

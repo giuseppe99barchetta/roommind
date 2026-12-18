@@ -16,6 +16,7 @@ import {
   adaptiveStatus,
   signedDelta,
   suppressionText,
+  toggleExposure,
   type AdaptiveEstimate,
   type Exposure,
   type RoomAdaptiveSettings,
@@ -166,13 +167,16 @@ export class RsAdaptiveComfortSection extends LitElement {
           wrap
           size="sm"
           .label=${localize("adaptive.exposure", l)}
-          .options=${EXPOSURES.map((exposure) => ({
+          .options=${["auto", ...EXPOSURES].map((exposure) => ({
             value: exposure,
-            label: localize(`adaptive.exposure.${exposure}`, l),
+            label: localize(`adaptive.exposure.${exposure}` as TranslationKey, l),
           }))}
-          .value=${s.adaptive_comfort_exposure}
-          @value-changed=${(e: CustomEvent<{ value: Exposure }>) =>
-            this._set("adaptive_comfort_exposure", e.detail.value)}
+          .values=${s.adaptive_comfort_exposure.length ? s.adaptive_comfort_exposure : ["auto"]}
+          @value-changed=${(e: CustomEvent<{ value: Exposure | "auto" }>) =>
+            this._set(
+              "adaptive_comfort_exposure",
+              toggleExposure(s.adaptive_comfort_exposure, e.detail.value),
+            )}
         ></rs-segmented>
       </rs-field>
       <details>
