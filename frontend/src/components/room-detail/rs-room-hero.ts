@@ -18,6 +18,7 @@ import { NO_OVERRIDE, type EffectiveOverride } from "../../utils/override";
 import { boostHoursLeft } from "../../utils/learning";
 import { serverNow } from "../../utils/server-clock";
 import { tokens } from "../../styles/tokens";
+import { signedDelta } from "../../utils/adaptive-comfort";
 import "../shared/rs-hint-chip";
 import "../shared/rs-icon-button";
 import "../shared/rs-info-icon";
@@ -608,6 +609,7 @@ export class RsRoomHero extends LitElement {
       "room_vacant",
       "mold_prevention",
       "not_controlled",
+      "adaptive_comfort",
     ]);
     const hints: RoomHint[] = roomHints(this.config, "controlled", {
       climateControlActive: this.climateControlActive,
@@ -801,6 +803,17 @@ export class RsRoomHero extends LitElement {
           : localize("card.mold_prevention", l),
       );
     }
+    const adaptive = live.adaptive_comfort;
+    // The target shown is the raised one: say what the user's own is and why it differs
+    const raised =
+      !inactive && !useOv && adaptive?.active && adaptive.cause && adaptive.base_heat_target != null
+        ? html`<span class="adj"
+            >${localize(`adaptive.hero.${adaptive.cause}`, l, {
+              base: `${fmt(adaptive.base_heat_target)} ${unit}`,
+              offset: signedDelta(adaptive.offset, this.hass),
+            })}<rs-info-icon .text=${localize("adaptive.hero_info", l)}></rs-info-icon
+          ></span>`
+        : nothing;
     return html`<div class="target">
       <div>
         <div class="lbl">${localize("hero.target", l)}</div>
@@ -811,7 +824,7 @@ export class RsRoomHero extends LitElement {
           ><ha-icon .icon=${reason.icon} aria-hidden="true"></ha-icon
           ><span>${reason.label}</span></b
         >
-        ${reason.detail} ${adjustments.map((a) => html`<span class="adj">${a}</span>`)}
+        ${reason.detail} ${adjustments.map((a) => html`<span class="adj">${a}</span>`)} ${raised}
       </div>
     </div>`;
   }

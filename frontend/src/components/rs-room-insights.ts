@@ -5,7 +5,7 @@ import type { DeviceChainEntry, HomeAssistant, RoomLiveData, RoomReadiness } fro
 import { localize, type TranslationKey } from "../utils/localize";
 import { deviceChainLine } from "../utils/device-chain";
 import { formatNumber } from "../utils/format";
-import { tempUnit, toDisplayDelta } from "../utils/temperature";
+import { tempUnit, toDisplay, toDisplayDelta } from "../utils/temperature";
 import "./shared/rs-list-card";
 import "./shared/rs-list-row";
 
@@ -110,6 +110,37 @@ export class RsRoomInsights extends LitElement {
           distance,
         },
       )}
+    ></rs-list-row>`;
+  }
+
+  /** The user's own target beside the raised one; the felt temperature only as an estimate. */
+  private _renderAdaptive(adaptive: NonNullable<RoomLiveData["comfort_score"]>["adaptive"]) {
+    if (!adaptive) return nothing;
+    const l = this.hass.language;
+    const delta = (k: number) =>
+      `+${formatNumber(toDisplayDelta(k, this.hass), { language: l }, 1, 1)} ${tempUnit(this.hass)}`;
+    const operative =
+      adaptive.operative_estimate == null
+        ? ""
+        : localize("insights.comfort.adaptive_operative", l, {
+            value: `${formatNumber(toDisplay(adaptive.operative_estimate, this.hass), { language: l }, 1, 1)} ${tempUnit(this.hass)}`,
+          });
+    return html`<rs-list-row
+      wrap
+      icon="mdi:weather-cloudy-arrow-right"
+      .iconColor=${adaptive.base_target_reached ? "var(--success-color, #4caf50)" : ""}
+      .heading=${localize(
+        adaptive.base_target_reached
+          ? "insights.comfort.adaptive_base_reached"
+          : "insights.comfort.adaptive_base_below",
+        l,
+      )}
+      .secondary=${[
+        localize("insights.comfort.adaptive_offset", l, { offset: delta(adaptive.offset) }),
+        operative,
+      ]
+        .filter(Boolean)
+        .join(" · ")}
     ></rs-list-row>`;
   }
 
@@ -229,7 +260,8 @@ export class RsRoomInsights extends LitElement {
               .heading=${localize("insights.comfort.total", language)}
               .value=${`${score.score}/100`}
             ></rs-list-row>
-            ${this._renderTarget(score.target)} ${this._renderQuality(score.data_quality)}
+            ${this._renderTarget(score.target)} ${this._renderAdaptive(score.adaptive)}
+            ${this._renderQuality(score.data_quality)}
           </rs-list-card>`
         : nothing}
     `;

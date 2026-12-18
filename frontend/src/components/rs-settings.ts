@@ -34,6 +34,12 @@ import { formatTempLocale, tempUnit, toCelsius } from "../utils/temperature";
 import { DEFAULT_COLD_ALERT_TEMPERATURE, DEFAULT_GAS_KWH_PER_M3 } from "../utils/constants";
 import { learningRoomIds } from "../utils/learning";
 import { PET_DEFAULTS, petSettings, type PetSettings } from "../utils/pet-settings";
+import {
+  ADAPTIVE_DEFAULTS,
+  adaptiveSettings,
+  signedDelta,
+  type AdaptiveSettings,
+} from "../utils/adaptive-comfort";
 import "./shared/rs-list-row";
 import "./shared/rs-badge";
 import "./settings/rs-settings-general";
@@ -41,6 +47,7 @@ import "./settings/rs-settings-sensors";
 import "./settings/rs-settings-control";
 import "./settings/rs-settings-presence";
 import "./settings/rs-settings-pets";
+import "./settings/rs-settings-adaptive-comfort";
 import "./settings/rs-settings-vacation";
 import "./settings/rs-settings-valve";
 import "./settings/rs-settings-head-offset";
@@ -86,6 +93,7 @@ export class RsSettings extends LitElement {
   @state() private _presenceAwayAction: "eco" | "off" = "eco";
   @state() private _presenceClearsOverride = false;
   @state() private _pets: PetSettings = PET_DEFAULTS;
+  @state() private _adaptiveComfort: AdaptiveSettings = ADAPTIVE_DEFAULTS;
   @state() private _scheduleOffAction: "eco" | "off" = "eco";
   @state() private _valveProtectionEnabled = false;
   @state() private _acHeadOffsetEnabled = false;
@@ -198,6 +206,7 @@ export class RsSettings extends LitElement {
       this._presenceAwayAction = s.presence_away_action ?? "eco";
       this._presenceClearsOverride = s.presence_clears_override ?? false;
       this._pets = petSettings(s);
+      this._adaptiveComfort = adaptiveSettings(s);
       this._scheduleOffAction = s.schedule_off_action ?? "eco";
       this._valveProtectionEnabled = s.valve_protection_enabled ?? false;
       this._acHeadOffsetEnabled = s.ac_head_offset_enabled ?? false;
@@ -409,6 +418,14 @@ export class RsSettings extends LitElement {
           .outdoorUnavailableNotify=${this._outdoorUnavailableNotify}
           @setting-changed=${this._onSettingChanged}
         ></rs-settings-sensors>
+      </div>
+      <div class="panel" ?hidden=${show("adaptive_comfort")}>
+        <rs-settings-adaptive-comfort
+          .hass=${this.hass}
+          .settings=${this._adaptiveComfort}
+          .weatherEntity=${this._weatherEntity}
+          @setting-changed=${this._onSettingChanged}
+        ></rs-settings-adaptive-comfort>
       </div>
       <div class="panel" ?hidden=${show("control")}>
         <rs-settings-control
@@ -635,6 +652,15 @@ export class RsSettings extends LitElement {
           text: parts.length ? parts.join(" · ") : localize("settings.summary.not_set_up", l),
         };
       }
+      case "adaptive_comfort":
+        return this._adaptiveComfort.adaptive_comfort_enabled
+          ? {
+              text: localize("settings.summary.adaptive_on", l, {
+                value: signedDelta(this._adaptiveComfort.adaptive_comfort_max_offset, this.hass),
+              }),
+              on: true,
+            }
+          : { text: off, on: false };
       case "heating_system": {
         if (!this._boilerEntity) return { text: localize("settings.summary.not_set_up", l) };
         const name =
@@ -855,6 +881,7 @@ export class RsSettings extends LitElement {
       presence_away_action: this._presenceAwayAction,
       presence_clears_override: this._presenceClearsOverride,
       ...this._pets,
+      ...this._adaptiveComfort,
       schedule_off_action: this._scheduleOffAction,
       valve_protection_enabled: this._valveProtectionEnabled,
       ac_head_offset_enabled: this._acHeadOffsetEnabled,

@@ -71,6 +71,7 @@ export class RsAnalyticsSummary extends LitElement {
                 : nothing}
               ${this.hasWindowSensor || s.window_hours > 0 ? this._windowTile(s) : nothing}
               ${s.price && this.showPrice ? this._priceTiles(s.price) : nothing}
+              ${s.adaptive_comfort?.active_hours ? this._adaptiveTile(s.adaptive_comfort) : nothing}
               ${this.occupancy?.hours.pets_only || this.occupancy?.hours.away
                 ? this._petTile(this.occupancy)
                 : nothing}
@@ -261,6 +262,37 @@ export class RsAnalyticsSummary extends LitElement {
         "rgb(0, 137, 123)",
       )}
     </rs-stat-tile>`;
+  }
+
+  /** Observed hours and offset; the extra heat is an estimate and says so. */
+  private _adaptiveTile(a: NonNullable<AnalyticsStats["adaptive_comfort"]>) {
+    const l = this.language;
+    const parts: string[] = [];
+    if (a.mean_offset != null) {
+      parts.push(
+        localize("analytics.adaptive_mean", l, { value: `+${this._delta(a.mean_offset)}` }),
+      );
+    }
+    if (a.reached_pct != null) {
+      parts.push(
+        localize("analytics.adaptive_reached", l, {
+          value: formatPercent(a.reached_pct, this.hass),
+        }),
+      );
+    }
+    if (a.estimated_extra_heat_pct != null) {
+      parts.push(
+        localize("analytics.adaptive_extra_heat", l, {
+          value: formatPercent(a.estimated_extra_heat_pct, this.hass),
+        }),
+      );
+    }
+    return html`<rs-stat-tile
+      icon="mdi:weather-cloudy-arrow-right"
+      .label=${localize("adaptive.title", l)}
+      .value=${formatHours(a.active_hours, this.language)}
+      .sub=${parts.join(" · ")}
+    ></rs-stat-tile>`;
   }
 
   /** One tile per mode that ran with a price source; the shift goes with the first one. */

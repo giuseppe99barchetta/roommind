@@ -25,14 +25,21 @@ const PANEL_BOTTOM = 24;
  * shows while its series has data and is not hidden in the legend. A new panel = an entry
  * here plus its series tagged with `panel` in buildChartSeries.
  */
-export type SubPanel = "outdoor" | "humidity" | "co2" | "price";
+export type SubPanel = "outdoor" | "humidity" | "co2" | "price" | "clouds";
 export const SUB_PANELS: Record<SubPanel, { height: number; series: string }> = {
   outdoor: { height: 68, series: "outdoor_temp" },
   humidity: { height: 84, series: "humidity" },
   co2: { height: 68, series: "co2" },
   price: { height: 68, series: "price" },
+  clouds: { height: 68, series: "cloud_coverage" },
 };
-export const SUB_PANEL_ORDER: readonly SubPanel[] = ["outdoor", "humidity", "co2", "price"];
+export const SUB_PANEL_ORDER: readonly SubPanel[] = [
+  "outdoor",
+  "clouds",
+  "humidity",
+  "co2",
+  "price",
+];
 // Neutral: the line and area take the level colours (priceVisualMap), gold is the price target
 const PRICE_COLOR = "rgb(128, 128, 128)";
 /** Mirrors COMFORT_TOLERANCE_K (analytics_stats): the summary counts this far outside as on target. */
@@ -146,6 +153,7 @@ const PANEL_TITLE_KEYS: Record<SubPanel | "main", TranslationKey> = {
   humidity: "analytics.humidity",
   co2: "analytics.co2",
   price: "analytics.price",
+  clouds: "analytics.clouds",
 };
 
 /** Heading of a plot, all alike with the unit in brackets. */
@@ -156,7 +164,7 @@ export function panelTitle(
 ): string {
   const title = localize(PANEL_TITLE_KEYS[panel], language);
   const unit =
-    panel === "humidity"
+    panel === "humidity" || panel === "clouds"
       ? "%"
       : panel === "co2"
         ? "ppm"
@@ -308,6 +316,12 @@ export function buildChartSeries(
   const deviceTargetData: Array<[number, number]> = [];
   const humidityData: Array<[number, number]> = [];
   const co2Data: Array<[number, number]> = [];
+  const cloudData: Array<[number, number]> = [];
+  // The user's own heating target where Adaptive Thermal Comfort raised it
+  const ownTarget = (p: AnalyticsDataPoint) => {
+    const target = p.heat_target ?? p.target_temp;
+    return p.comfort_offset && target != null ? d(target - p.comfort_offset) : null;
+  };
   const bandBaseData: Array<[number, number | null]> = [];
   const bandData: Array<[number, number | null]> = [];
   // Outside the judged sides: too cold below the heat side, too warm above the cool side
@@ -345,6 +359,7 @@ export function buildChartSeries(
     if (!isOutdoor && p.device_setpoint != null) deviceTargetData.push([ts, d(p.device_setpoint)]);
     if (p.humidity != null) humidityData.push([ts, p.humidity]);
     if (p.co2 != null) co2Data.push([ts, p.co2]);
+    if (p.cloud_coverage != null) cloudData.push([ts, p.cloud_coverage]);
     if (targetBand && !isOutdoor) pushBand(p);
   }
 
@@ -403,6 +418,24 @@ export function buildChartSeries(
         connectNulls: false,
       });
     }
+  }
+
+  const ownTargetData = isOutdoor ? [] : stretch(points, ownTarget);
+  for (const p of isOutdoor ? [] : (forecast ?? []))
+    ownTargetData.push([p.ts * 1000, ownTarget(p)]);
+  if (hasValue(ownTargetData)) {
+    series.push({
+      id: "base_target",
+      type: "line",
+      name: localize("analytics.base_target", l),
+      color: colors.target,
+      data: ownTargetData,
+      showSymbol: false,
+      step: "end",
+      connectNulls: false,
+      lineStyle: { width: 1.5, type: "dotted" },
+      yAxisIndex: 0,
+    });
   }
 
   if (hasValue(bandData)) {
@@ -482,6 +515,21 @@ export function buildChartSeries(
       smooth: true,
       lineStyle: { width: 1.5 },
       panel: "co2",
+    });
+  }
+
+  if (cloudData.length > 0) {
+    series.push({
+      id: "cloud_coverage",
+      type: "line",
+      name: localize("analytics.clouds", l),
+      color: colors.neutral,
+      data: cloudData,
+      showSymbol: false,
+      step: "end",
+      lineStyle: { width: 1.5 },
+      areaStyle: { color: colors.neutral, opacity: 0.12 },
+      panel: "clouds",
     });
   }
 
@@ -837,6 +885,10 @@ export function buildChartOptions(
             if (level !== "good") value += ` (${localize(`analytics.humidity_${level}`, l)})`;
           }
           if (sid === "co2") value = `${formatNumber(v, hass, 0)} ppm`;
+          if (sid === "cloud_coverage") value = formatPercent(v, hass);
+          if (sid === "base_target" && closest?.comfort_offset) {
+            value += ` (+${formatNumber(toDisplayDelta(closest.comfort_offset, hass), hass, 1, 1)}\u00A0${unit})`;
+          }
           if (sid === "price") {
             value = new Intl.NumberFormat(l, { maximumSignificantDigits: 4 }).format(v);
             if (ctx.priceUnit) value += `\u00A0${ctx.priceUnit}`;
@@ -962,6 +1014,16 @@ function panelAxis(
     return { ...humidityAxis(points, gridIndex), axisLabel: unitLabel("%", hass) };
   if (panel === "outdoor") return outdoorAxis(points, gridIndex, hass);
   if (panel === "co2") return co2Axis(points, gridIndex, hass);
+  if (panel === "clouds") {
+    return {
+      type: "value",
+      gridIndex,
+      min: 0,
+      max: 100,
+      interval: 50,
+      axisLabel: unitLabel("%", hass),
+    };
+  }
   // Price: whatever unit the source uses; bounds from the prices, the level bands reach far above
   const prices = points.map((p) => p.price).filter((v): v is number => v != null);
   const low = prices.length > 0 ? prices.reduce((a, b) => Math.min(a, b)) : 0;

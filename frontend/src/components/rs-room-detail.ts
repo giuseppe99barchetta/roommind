@@ -35,6 +35,12 @@ import {
 } from "../utils/pet-settings";
 import "./rs-presence-section";
 import "./rs-pet-section";
+import "./rs-adaptive-comfort-section";
+import {
+  ROOM_ADAPTIVE_DEFAULTS,
+  roomAdaptiveSettings,
+  type RoomAdaptiveSettings,
+} from "../utils/adaptive-comfort";
 import "./rs-covers-section";
 import "./rs-heat-source-section";
 import "./shared/rs-heat-source-choice";
@@ -161,6 +167,7 @@ export class RsRoomDetail extends LitElement {
   @state() private _coverMinPositions: Record<string, number> = {};
   @state() private _ignorePresence = false;
   @state() private _pets: RoomPetSettings = ROOM_PET_DEFAULTS;
+  @state() private _adaptive: RoomAdaptiveSettings = ROOM_ADAPTIVE_DEFAULTS;
   @state() private _isOutdoor = false;
   @state() private _valveProtectionExclude: Set<string> = new Set();
   @state() private _climateControlEnabled = true;
@@ -586,6 +593,7 @@ export class RsRoomDetail extends LitElement {
       this._coverMinPositions = this.config.cover_min_positions ?? {};
       this._ignorePresence = this.config.ignore_presence ?? false;
       this._pets = roomPetSettings(this.config);
+      this._adaptive = roomAdaptiveSettings(this.config);
       this._isOutdoor = this.config.is_outdoor ?? false;
       this._valveProtectionExclude = new Set(this.config.valve_protection_exclude ?? []);
       this._climateControlEnabled = this.config.climate_control_enabled ?? true;
@@ -659,6 +667,7 @@ export class RsRoomDetail extends LitElement {
       this._coverMinPositions = {};
       this._ignorePresence = false;
       this._pets = ROOM_PET_DEFAULTS;
+      this._adaptive = ROOM_ADAPTIVE_DEFAULTS;
       this._isOutdoor = false;
       this._valveProtectionExclude = new Set();
       this._climateControlEnabled = true;
@@ -979,6 +988,13 @@ export class RsRoomDetail extends LitElement {
             .nightRampMinutes=${this._nightRampMinutes}
             @setting-changed=${this._onComfortSettingChanged}
           ></rs-comfort-section>
+          <rs-adaptive-comfort-section
+            .hass=${this.hass}
+            .settings=${this._adaptive}
+            .estimate=${live?.adaptive_comfort ?? null}
+            .currentTemp=${live?.current_temp ?? null}
+            @adaptive-changed=${this._onAdaptiveChanged}
+          ></rs-adaptive-comfort-section>
         </div>
       </rs-list-card>
 
@@ -1585,6 +1601,11 @@ export class RsRoomDetail extends LitElement {
     this._autoSave();
   }
 
+  private _onAdaptiveChanged(e: CustomEvent<RoomAdaptiveSettings>) {
+    this._adaptive = e.detail;
+    this._autoSave();
+  }
+
   private _onPetsChanged(e: CustomEvent<RoomPetSettings>) {
     this._pets = e.detail;
     this._autoSave();
@@ -1828,6 +1849,7 @@ export class RsRoomDetail extends LitElement {
       cover_min_positions: this._coverMinPositions,
       ignore_presence: this._ignorePresence,
       ...this._pets,
+      ...this._adaptive,
       is_outdoor: this._isOutdoor,
       valve_protection_exclude: [...this._valveProtectionExclude],
       heat_source_orchestration: this._heatSourceOrchestration,

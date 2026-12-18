@@ -174,6 +174,7 @@ export type RoomHintId =
   | "mold_estimate_unreliable"
   | "humidity_problem"
   | "comfort"
+  | "adaptive_comfort"
   | "issues"
   | "preheat"
   | "learning_paused"
@@ -344,6 +345,20 @@ export function roomHints(
       severity: "warn",
       key: "card.humidity_problem",
       params: { hours: String(Math.round(live.mold_exposure_hours_7d ?? 0)) },
+    });
+  }
+  // Small and only while it raises the target: nothing on the card while the offset is zero
+  const adaptive = live.adaptive_comfort;
+  if (adaptive?.active && adaptive.cause) {
+    const delta = ctx.displayDelta(adaptive.offset);
+    hints.push({
+      id: "adaptive_comfort",
+      icon: "mdi:weather-cloudy-arrow-right",
+      severity: "info",
+      key: adaptive.cause === "solar" ? "card.hint.adaptive_solar" : "card.hint.adaptive_radiant",
+      params: {
+        offset: `+${new Intl.NumberFormat(ctx.language, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(delta)}\u00a0${ctx.unit}`,
+      },
     });
   }
   // Fork: comfort score and comfort insights, as the fork's room cards showed them

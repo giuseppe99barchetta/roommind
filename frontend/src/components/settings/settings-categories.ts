@@ -13,6 +13,7 @@ export type SettingsCategoryId =
   | "presence"
   | "control"
   | "sensors"
+  | "adaptive_comfort"
   | "heating_system"
   | "preview"
   | "head_offset"
@@ -85,6 +86,12 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         icon: "mdi:thermometer",
         title: "settings.sensors_title",
         intro: "settings.intro.sensors",
+      },
+      {
+        id: "adaptive_comfort",
+        icon: "mdi:weather-cloudy-clock",
+        title: "adaptive.title",
+        intro: "settings.intro.adaptive_comfort",
       },
       {
         id: "heating_system",

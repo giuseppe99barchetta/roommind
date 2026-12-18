@@ -79,6 +79,7 @@ function settings(extra = {}) {
 test("the categories are the fork's: no price or coil dry, heating system / preview / head offset in", () => {
   const ids = cats.SETTINGS_GROUPS.flatMap((g) => g.categories.map((c) => c.id));
   assert.deepEqual(ids.sort(), [
+    "adaptive_comfort",
     "compressor",
     "control",
     "general",

@@ -17,6 +17,7 @@ const NAMES = [
   "learning",
   "head-offset",
   "heating-system",
+  "adaptive-comfort",
 ];
 before(async () => {
   globalThis.window ??= { addEventListener() {}, removeEventListener() {} };
@@ -87,6 +88,7 @@ function touchEveryPanel() {
       boilerEntity: "climate.boiler",
       bypassEntities: ["switch.b"],
     },
+    "adaptive-comfort": { settings: { adaptive_comfort_enabled: true }, weatherEntity: "weather.home" },
   };
   for (const name of NAMES) {
     const p = new panels[name]();
@@ -166,6 +168,7 @@ test("the fork's own settings are reachable from their panels and land in the pa
     ["copCold", "heat_pump_cop_cold"],
     ["powerWaitMinutes", "power_wait_radiator_minutes"],
     ["overloadShedding", "power_overload_shedding"],
+    ["adaptiveComfort", "adaptive_comfort_enabled"],
   ]) {
     assert.ok(keys.has(field), `${field} emitted (got ${[...keys].join(",")})`);
     assert.ok(payloadKey in s._buildPayload(), payloadKey);

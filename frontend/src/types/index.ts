@@ -1,4 +1,9 @@
 import type { PetSettings } from "../utils/pet-settings";
+import type {
+  AdaptiveEstimate,
+  AdaptiveSettings,
+  RoomAdaptiveSettings,
+} from "../utils/adaptive-comfort";
 /**
  * Core type definitions for RoomMind frontend.
  */
@@ -77,6 +82,10 @@ export interface RoomLiveData {
   boost_applied_at?: number | null;
   dehumidifier?: DehumidifierStatus;
   schedule_temp_warnings?: ScheduleTempWarning[];
+  /** The heating target without Adaptive Thermal Comfort (the user's own). */
+  base_heat_target?: number | null;
+  /** The adaptive comfort estimate; null when the feature is off for the room. */
+  adaptive_comfort?: AdaptiveEstimate | null;
   current_temp: number | null;
   current_humidity: number | null;
   target_temp: number | null;
@@ -147,6 +156,13 @@ export interface RoomLiveData {
     target?: { status: "reached" | "below" | "above" | "unknown"; distance: number | null };
     /** How far the score can be trusted */
     data_quality?: { level: "good" | "limited" | "poor"; reasons: string[] };
+    /** Only while Adaptive Thermal Comfort raises the target. */
+    adaptive?: {
+      offset: number;
+      confidence: AdaptiveEstimate["confidence"];
+      operative_estimate: number | null;
+      base_target_reached: boolean;
+    };
   };
   anomalies?: Array<{ type: string; message: string }>;
   ac_efficiency_status?: "normal" | "possible_issue" | null;
@@ -345,7 +361,7 @@ export interface RoomWithoutArea {
   display_name: string;
 }
 
-export interface RoomConfig {
+export interface RoomConfig extends Partial<RoomAdaptiveSettings> {
   dehumidifier?: DehumidifierConfig | null;
   humidity_comfort_enabled?: boolean;
   humidity_target?: number;
@@ -456,7 +472,7 @@ export interface ComfortProfileTargets {
   humidity_target?: number;
 }
 
-export interface GlobalSettings extends Partial<PetSettings> {
+export interface GlobalSettings extends Partial<PetSettings>, Partial<AdaptiveSettings> {
   outdoor_temp_sensor: string;
   outdoor_humidity_sensor: string;
   outdoor_cooling_min?: number;
@@ -627,6 +643,9 @@ export interface AnalyticsDataPoint {
   price?: number | null;
   price_level?: string;
   price_shift?: number | null;
+  /** K the heating target held above the user's own (Adaptive Thermal Comfort). */
+  comfort_offset?: number | null;
+  cloud_coverage?: number | null;
 }
 
 /** How far past the target the room went after the runs (analytics_stats._run_overshoot). */
@@ -692,6 +711,14 @@ export interface AnalyticsStats {
     heating_hours: Partial<Record<"cheap" | "normal" | "expensive", number>>;
     cooling_hours: Partial<Record<"cheap" | "normal" | "expensive", number>>;
     shifted_hours: number;
+  } | null;
+  /** What Adaptive Thermal Comfort did; null when it was never on. */
+  adaptive_comfort?: {
+    active_hours: number;
+    mean_offset: number | null;
+    reached_pct: number | null;
+    /** An estimate from the temperature difference to the outside, not a measurement. */
+    estimated_extra_heat_pct: number | null;
   } | null;
   comfort: {
     below_pct: number;
