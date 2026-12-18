@@ -187,6 +187,30 @@ def test_swinging_temperature_costs_up_to_ten():
     assert result["factors"]["stability"] == 90
 
 
+def test_saved_rows_restore_the_history_after_a_restart():
+    now = 100_000.0
+    rows = [
+        {"timestamp": str(now - 4 * 3600), "room_temp": "15", "heat_target": "21", "cool_target": ""},  # too old
+        *(
+            {
+                "timestamp": str(now - m * 60),
+                "room_temp": "21",
+                "heat_target": "21",
+                "cool_target": "",
+                "window_open": "",
+            }
+            for m in range(170, 0, -5)
+        ),
+        {"timestamp": str(now - 60), "room_temp": "10", "heat_target": "21", "window_open": "True"},  # window: skipped
+    ]
+    history = ComfortHistory()
+    history.add(now, 21.0, 21.0, None)  # a live sample before the seed: kept, rows from then on dropped
+    history.seed(rows, now)
+    summary = history.summary(now)
+    assert summary.minutes >= 165
+    assert summary.outside_share == 0.0
+
+
 def test_too_little_history_is_unknown_and_costs_nothing():
     history = ComfortHistorySummary(minutes=30, outside_share=1.0, stability_minutes=30, stability_std=3.0)
     result = calculate_comfort_score(mold_risk_level="ok", history=history, **_KW)

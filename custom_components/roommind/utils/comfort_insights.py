@@ -82,6 +82,23 @@ class ComfortHistory:
         while self._samples and self._samples[0][0] < horizon:
             self._samples.popleft()
 
+    def seed(self, rows: list[dict], now: float) -> None:
+        """Fill in from saved history rows (CSV strings, oldest first) so a restart keeps the score's past.
+
+        shortcut: force-off and disabled-climate stretches are not in the rows, so they count here.
+        """
+        horizon = now - COMFORT_HISTORY_MINUTES * 60
+        first_live = self._samples[0][0] if self._samples else math.inf
+        older = []
+        for row in rows:
+            ts, temp = _num(row.get("timestamp")), _num(row.get("room_temp"))
+            if ts is None or temp is None or not horizon <= ts < first_live:
+                continue
+            if row.get("window_open") in ("True", "true", "1"):
+                continue
+            older.append((ts, temp, _num(row.get("heat_target")), _num(row.get("cool_target"))))
+        self._samples.extendleft(reversed(older))
+
     def summary(self, now: float) -> ComfortHistorySummary:
         horizon = now - COMFORT_HISTORY_MINUTES * 60
         samples = [s for s in self._samples if s[0] >= horizon]
@@ -107,6 +124,13 @@ class ComfortHistory:
             mean = sum(w * temp for w, temp in window) / weight_sum
             std = math.sqrt(sum(w * (temp - mean) ** 2 for w, temp in window) / weight_sum)
         return ComfortHistorySummary(total / 60, outside / total if total else 0.0, weight_sum / 60, std)
+
+
+def _num(value: object) -> float | None:
+    try:
+        return float(value) if value not in (None, "") else None  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
 
 
 def _target_moved(

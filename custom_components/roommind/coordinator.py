@@ -6686,6 +6686,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     _LOGGER.debug("Room '%s': reading recent history failed", area_id, exc_info=True)
                     rows = []
                 self.recent_temps.seed(area_id, rows, now)
+                self._comfort_history.setdefault(area_id, ComfortHistory()).seed(rows, now)
             target = self.recent_temps.target_for(
                 area_id, rs.get("mode"), rs.get("heat_target"), rs.get("target_temp"), rs.get("cool_target")
             )
