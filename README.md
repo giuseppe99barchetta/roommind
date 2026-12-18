@@ -35,7 +35,7 @@
 | custom\_components/roommind/managers/compressor\_group\_manager.py |      360 |        8 |     98% |121, 182, 207, 266-267, 331, 339, 453 |
 | custom\_components/roommind/managers/cover\_manager.py             |      197 |        0 |    100% |           |
 | custom\_components/roommind/managers/cover\_orchestrator.py        |      165 |        1 |     99% |       176 |
-| custom\_components/roommind/managers/dehumidifier\_manager.py      |      684 |       17 |     98% |101-102, 104, 193, 216, 224, 325, 479, 488, 490, 505-506, 655-656, 761, 778-779 |
+| custom\_components/roommind/managers/dehumidifier\_manager.py      |      695 |       17 |     98% |105-106, 108, 199, 222, 230, 332, 493, 502, 504, 519-520, 675-676, 781, 798-799 |
 | custom\_components/roommind/managers/device\_hold\_manager.py      |      125 |        0 |    100% |           |
 | custom\_components/roommind/managers/ekf\_training\_manager.py     |       70 |        0 |    100% |           |
 | custom\_components/roommind/managers/energy\_manager.py            |      377 |        5 |     99% |73, 222, 285, 336, 343 |
@@ -87,7 +87,7 @@
 | custom\_components/roommind/utils/sensor\_utils.py                 |       41 |        2 |     95% |    21, 36 |
 | custom\_components/roommind/utils/temp\_utils.py                   |       69 |        9 |     87% |74-75, 86, 113-114, 120-123 |
 | custom\_components/roommind/websocket\_api.py                      |      563 |       20 |     96% |437, 451, 982-985, 1017-1018, 1047-1048, 1387-1392, 1551-1552, 1705-1706, 1755-1756, 1820-1821 |
-| **TOTAL**                                                          | **16946** |  **644** | **96%** |           |
+| **TOTAL**                                                          | **16957** |  **644** | **96%** |           |
 
 
 ## Setup coverage badge
