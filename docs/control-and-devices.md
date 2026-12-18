@@ -373,6 +373,44 @@ They exist only while the mode is on: `sensor.roommind_occupancy_mode` (with the
 
 The analysis page shows how long the pets were alone, how the room was kept and, with a power sensor on the AC, the energy it used. This is comfort control, not a safety device: use a separate alarm if a failure could harm an animal.
 
+## Adaptive Comfort
+
+`Settings → Adaptive comfort` (off by default). The same air temperature can feel colder on a grey day than on a sunny one, and colder still when the outside walls are cold. With this on, RoomMind raises the heating target of a room by a few tenths of a degree when that is likely. It is an estimate from the weather, not a measurement of how you feel, and not PMV/PPD or any certified comfort index.
+
+Your saved targets never change: the room page shows your target, the raised one and why. The target temperature sensor shows `base_heat_target` and `adaptive_comfort_offset` while the target is raised.
+
+### What It Looks At
+
+| Part | On by default | From |
+|---|---|---|
+| Missing sun | Yes | The weather entity of `Settings → Sensors` (cloud cover, or its condition), or an optional cloud cover sensor (%) or irradiance sensor (W/m²) under *Advanced*. The sun position comes from the Home Assistant location. |
+| Cold walls | No | The outdoor temperature, or a wall temperature sensor on the inside of an outside wall (per room). |
+| Forecast | Yes | The hourly forecast of the weather entity, so predictive control plans with the coming clouds. Hours further ahead count less. |
+
+The missing sun counts only while the sun is up, and less with the covers closed. When both parts apply they are not simply added, because they describe partly the same feeling. Without any sky reading the missing-sun part stays at zero.
+
+### When It Applies
+
+Only while a room is heating towards its comfort temperature (schedule, profile or comfort). Never in eco, vacation, away, night setback, with Pet Comfort Mode's pet temperature, with a window open, with a manual override or a manual mode, with the room in cool, dry, fan only or off, or while mold prevention acts. It never cools and never touches the thermal model or the measured temperatures.
+
+### Settings
+
+| Setting | Where | Default |
+|---|---|---|
+| On / off | House | Off |
+| Largest increase | House, optional per room | 1.0 °C (0–1.5) |
+| Missing sun, cold walls, forecast | House | On, off, on |
+| Smoothing, largest change per hour, smallest step | House, *Advanced* | 45 min, 0.5 °C/h, 0.1 °C |
+| Like the house / on / off | Room | Like the house |
+| Sensitivity | Room | Normal (low 0.5×, high 1.5×) |
+| Windows face | Room | Auto: the cover directions, otherwise an average room |
+
+Changes are smoothed and move in steps of 0.1 °C. If the weather stops reporting, the increase fades out instead of dropping at once.
+
+### What To Expect
+
+The coefficients are starting values, not values validated on real people. As a guide: on a fully overcast December noon an average room gets about +0.4 °C, a clear day nothing. Start with the default maximum and the cold walls part off. Use *Sensitivity* for a room that still feels cold or too warm, and compare the energy used in the analysis page, which shows the base target, the cloud cover and how long the target was raised.
+
 ## Cold Room Alert
 
 Each room can send an alert when it stays below a temperature (default 15 °C) for a time (default 30 minutes). It also alerts when the room has no usable reading for that time, or when its sensor has not reported for 6 hours. Set both in the room's sensors; 0 °C turns the alert off.

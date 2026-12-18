@@ -23,6 +23,7 @@
 - **Presence Detection** - Link `person.*`, `device_tracker.*`, `group.*`, `binary_sensor.*`, or `input_boolean.*` entities globally or per room. Eco temperature is used when all assigned persons are away.
 - **Ignore Presence per Room** - Rooms can opt out of presence detection to always follow their schedule.
 - **Pet Comfort Mode** - When everyone is out but your pets are home, rooms keep a temperature for them instead of eco or off, after a delay you choose. Optional; see the [guide](docs/control-and-devices.md#pet-comfort-mode).
+- **Adaptive Comfort** - On grey or very cold days a room can feel colder than its thermometer says. RoomMind can then raise the heating target a little (at most 1 °C by default), only in comfort periods. Your own targets stay as they are. Off by default; see the [guide](docs/control-and-devices.md#adaptive-comfort).
 - **Vacation Mode** - Global setback temperature with end date for all rooms.
 - **Window/Door Pause** - Pauses climate control when windows or doors are open, with configurable open/close delays.
 - **Mold Risk Detection & Prevention** - Surface humidity estimation using the DIN 4108-2 method. Configurable notifications and automatic dehumidification (dedicated dehumidifier or AC DRY) to prevent mold growth; prevention never heats.
