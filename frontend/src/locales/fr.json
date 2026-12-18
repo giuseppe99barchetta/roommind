@@ -2155,7 +2155,7 @@
   "statistics.setting.adaptive_comfort_enabled": "Confort adaptatif",
   "statistics.setting.adaptive_comfort_max_offset": "Confort adaptatif : hausse maximale",
   "dehumidifier.reason_overdry": "En attente : l'air est déjà assez sec",
-  "dehumidifier.overdry_hint": "Le mur est encore humide, mais l'air a atteint sa limite basse. Un nouveau cycle anti-moisissure servirait peu : le suivant attend jusqu'à {time} (plus tôt si le mur est critique ou avant les heures calmes).",
+  "dehumidifier.overdry_hint": "Le mur est encore humide, mais l'air a atteint sa limite basse. Un nouveau cycle anti-moisissure servirait peu : le suivant attend jusqu'à {time} (plus tôt si le mur atteint 75 % ou avant les heures calmes).",
   "dehumidifier.overdry_hint_air": "Le mur est encore humide, mais l'air est à sa limite basse. Le séchage anti-moisissure reprend quand l'air remonte un peu.",
   "dehumidifier.laundry": "Séchage du linge",
   "dehumidifier.laundry_hint": "Le séchage du linge ignore l'humidité de la pièce et les heures calmes, se met en pause si la fenêtre est ouverte ou le réservoir plein, et remet l'appareil comme avant à la fin. Lancez-le ici ou avec l'action roommind.start_laundry.",

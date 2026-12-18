@@ -268,7 +268,7 @@ async def test_midea_five_percent_step_does_not_reissue_commands(control, monkey
 def test_mold_demand_stops_when_air_is_well_below_comfort_target(control):
     manager, rooms, _, clock = control
     rooms["bed"].update(humidity_target=56)
-    molds = {"bed": ("warning", 75, True, "dehumidifier", 45)}
+    molds = {"bed": ("warning", 72, True, "dehumidifier", 45)}
 
     prepare(control, {"bed": 52.0, "bath": 50.0}, molds=molds)
     assert manager.requests.get("bed") == "mold"

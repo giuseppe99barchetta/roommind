@@ -350,7 +350,8 @@ class MoldManager:
         # wall or one that spent many hours near condensation this week.
         # A dedicated dehumidifier follows the same rule; pre-night drying happens in its manager.
         serious = p_level == MOLD_RISK_CRITICAL or (exposure_hours or 0.0) >= MOLD_EXPOSURE_HIGH_HOURS
-        quiet_night = night_phase == "night" and not serious
+        # A quiet dedicated unit may already act on a warning wall; its manager spaces those runs out.
+        quiet_night = night_phase == "night" and not (serious or (can_dehumidifier and p_level == MOLD_RISK_WARNING))
         # An open window ends the session without a retry pause: nothing can
         # be dried meanwhile, so it must not burn the session's runtime cap.
         # Risk timers keep running and prevention resumes once it closes.

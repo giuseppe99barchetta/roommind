@@ -16,6 +16,7 @@ from homeassistant.util import dt as dt_util
 
 from ..const import (
     DEHUMIDIFIER_USER_OFF_MINUTES,
+    MOLD_DEHUMIDIFY_MIN_RH,
     MOLD_PREVENTION_INEFFECTIVE_RETRY_MINUTES,
     MOLD_RISK_CRITICAL,
     MOLD_RISK_WARNING,
@@ -40,6 +41,9 @@ MOLD_OVERDRY_MARGIN = 5.0  # RH points below comfort target where mold drying st
 # (the old 2-point band restarted every 20-30 min). A critical wall or the pre-night window skip the wait.
 MOLD_OVERDRY_LATCH_S = MOLD_PREVENTION_INEFFECTIVE_RETRY_MINUTES * 60
 PREDRY_LEAD_MINUTES = 60  # before quiet hours an early-risk wall may be dried to the floor once more
+# From this wall humidity on the wait is skipped: the wall is a few points from where mold grows.
+MOLD_OVERDRY_LATCH_MAX_SURFACE_RH = 75.0
+MAX_LAUNDRY_PAUSE_S = 24 * 3600  # a laundry run is not kept alive forever by a unit that never comes back
 LEARN_WINDOW_S = 600.0  # measure the drying rate over at least 10 min (sensors are 1% coarse)
 LEARN_ALPHA = 0.3  # weight of a new observation in the learned rate
 SERVED_FACTOR = 0.5  # a served room dries slower than the host until its own rate is learned
@@ -175,8 +179,10 @@ class DehumidifierManager:
             previous = entry.get("previous") if isinstance(entry, dict) else None
             until = entry.get("until") if isinstance(entry, dict) else None
             if isinstance(until, (int, float)) and math.isfinite(until) and isinstance(previous, dict):
+                paused = entry.get("paused")
                 self.laundry[eid] = {
                     "until": float(until),
+                    "paused": float(paused) if isinstance(paused, (int, float)) and math.isfinite(paused) else 0.0,
                     "previous": {
                         "on": bool(previous.get("on")),
                         "owned": bool(previous.get("owned")),
@@ -246,10 +252,11 @@ class DehumidifierManager:
             self.dirty = True
         return day
 
-    def _account(self, eid: str, runtime: DeviceRuntime, config: dict, on: bool, night: bool, now: float) -> None:
+    def _account(
+        self, eid: str, runtime: DeviceRuntime, config: dict, on: bool, night: bool, elapsed: float, now: float
+    ) -> None:
         """Daily runtime, night runtime, cycles and energy (measured or from the nominal power)."""
         day = self._today(eid)
-        elapsed = 0.0 if runtime.tick is None else min(max(now - runtime.tick, 0.0), STATS_MAX_STEP_S)
         runtime.tick = now
         if not on or not elapsed:
             return
@@ -448,7 +455,14 @@ class DehumidifierManager:
                 reason = "min_off"
             quiet = self._media_quiet(config, runtime, now)
             night = night_phase(room, dt_util.now(), 0) == "night"
-            self._account(eid, runtime, config, on, night, now)
+            elapsed = 0.0 if runtime.tick is None else min(max(now - runtime.tick, 0.0), STATS_MAX_STEP_S)
+            if laundry is not None and not on and laundry.get("paused", 0.0) < MAX_LAUNDRY_PAUSE_S:
+                # Paused (window, tank, power budget, unavailable): the laundry time stands still.
+                before = laundry.get("paused", 0.0)
+                laundry["until"] += elapsed
+                laundry["paused"] = before + elapsed
+                self.laundry_dirty |= int(before // 300) != int(laundry["paused"] // 300)  # persist every 5 min
+            self._account(eid, runtime, config, on, night, elapsed, now)
             self.devices[eid] = {
                 "entity_id": eid,
                 "owner_area_id": owner,
@@ -523,9 +537,15 @@ class DehumidifierManager:
             # Stop at -5; resume above -3, and only after the latch unless the wall is critical
             # or quiet hours are about to start.
             if mold_request and target is not None:
+                risk, surface, _, _, wall_target = (*(mold or ()), None, None, None, None, None)[:5]
                 floor = target - MOLD_OVERDRY_MARGIN
-                urgent = (mold or (None,))[0] == MOLD_RISK_CRITICAL or (
-                    night_phase(room, dt_util.now(), PREDRY_LEAD_MINUTES) == "pre_night"
+                if risk == MOLD_RISK_CRITICAL:
+                    # A wall where mold grows outweighs comfort: dry to what the wall needs, never below 45 %.
+                    floor = min(floor, max(MOLD_DEHUMIDIFY_MIN_RH, wall_target or MOLD_DEHUMIDIFY_MIN_RH))
+                urgent = (
+                    risk == MOLD_RISK_CRITICAL
+                    or (surface or 0.0) >= MOLD_OVERDRY_LATCH_MAX_SURFACE_RH
+                    or night_phase(room, dt_util.now(), PREDRY_LEAD_MINUTES) == "pre_night"
                 )
                 if humidity <= floor:
                     self._mold_dry[area_id] = now + MOLD_OVERDRY_LATCH_S

@@ -36,19 +36,21 @@ subject to the minimum off time. Manual runs remain untouched when the device
 is removed or replaced in RoomMind's configuration.
 
 For runs started by RoomMind, the host's window delays and quiet hours apply to
-the entire device. During quiet hours comfort pauses, and mold drying runs only
-for a serious risk: a critical wall (about 80% surface humidity) or many hours
-near condensation this week. This is the same rule the AC's Dry mode follows. In
-the hour before quiet hours start, a wall that still needs drying may be dried
-once more, so the room starts the night drier.
+the entire device. During quiet hours comfort pauses. A dedicated device still
+dries for mold once the wall reaches the warning level (70% surface humidity), at
+its lowest fan speed. Below that it waits for the day, unless this week had many
+hours near condensation. (The AC's Dry mode runs at night only for a critical wall
+or such a week.) In the hour before quiet hours start, a wall that still needs
+drying may be dried once more, so the room starts the night drier.
 
 A mold run never dries the air more than 5 points below the room's comfort
 target. With a dedicated device, prevention already starts with a wall at 65%.
 In a cool room with cold walls the wall can stay above that level even when the
 air is at this lower limit. RoomMind then waits 3 hours before the next mold run,
 because each new run would barely help the wall. The panel shows this wait as
-**Waiting: the air is already dry enough**. A critical wall does not wait. Comfort
-demand never waits either.
+**Waiting: the air is already dry enough**. A wall at 75% or more does not wait,
+and neither does comfort demand. A critical wall (80% or more) also ignores the
+comfort limit: the air may then be dried to what the wall needs, never below 45%.
 
 **Laundry drying.** Start it with the **Dry laundry** button on the device card or
 with the `roommind.start_laundry` action. It runs for the configured duration
@@ -56,7 +58,8 @@ with the `roommind.start_laundry` action. It runs for the configured duration
 card does the same. While it runs, the room's humidity, quiet hours and automatic
 control are ignored. It uses its own native mode (for example `clothes_dry`, if
 the device offers one) and its own fan speed. It pauses for an open window, a full
-tank or the power budget, and resumes by itself. It survives a restart. When it
+tank or the power budget, and resumes by itself. Its time stands still while it is
+paused (for up to 24 hours). It survives a restart. When it
 ends, through the timer or `roommind.stop_laundry`, the device's previous mode,
 fan speed and on/off state come back. A manual run before the laundry stays
 manual. If you switch the device off yourself, the laundry run ends. The timer

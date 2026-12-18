@@ -2155,7 +2155,7 @@
   "statistics.setting.adaptive_comfort_enabled": "Adaptive comfort",
   "statistics.setting.adaptive_comfort_max_offset": "Adaptive comfort: largest increase",
   "dehumidifier.reason_overdry": "Waiting: the air is already dry enough",
-  "dehumidifier.overdry_hint": "The wall is still damp, but the air reached its lower limit. A new mold run would barely help, so the next one waits until {time} (sooner for a critical wall or before quiet hours).",
+  "dehumidifier.overdry_hint": "The wall is still damp, but the air reached its lower limit. A new mold run would barely help, so the next one waits until {time} (sooner once the wall reaches 75% or before quiet hours).",
   "dehumidifier.overdry_hint_air": "The wall is still damp, but the air is at its lower limit. Mold drying resumes once the air rises a little.",
   "dehumidifier.laundry": "Laundry drying",
   "dehumidifier.laundry_hint": "A laundry run ignores the room humidity and quiet hours, pauses for an open window or a full tank, and puts the unit back as it was when it ends. Start it here or with the roommind.start_laundry action.",

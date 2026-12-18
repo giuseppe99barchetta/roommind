@@ -721,14 +721,18 @@ async def test_night_ac_dry_only_when_serious(mm):
             "b", "B", 23.0, 78, 5, settings, can_dry=True, night_phase="night", exposure_hours=30.0
         )
         assert exposed.prevention_strategy == "dry"
-        # A dedicated dehumidifier follows the same rule at night.
+        # A quiet dedicated dehumidifier may already dry a warning wall at night.
         dehum = await mm.evaluate("c", "C", 18.0, 78, 5, settings, can_dehumidifier=True, night_phase="night")
-        assert not dehum.prevention_active
-        dehum = await mm.evaluate(
-            "f", "F", 18.0, 78, 5, settings, can_dehumidifier=True, night_phase="night", exposure_hours=30.0
-        )
         assert dehum.prevention_strategy == "dehumidifier"
-        day = await mm.evaluate("g", "G", 18.0, 78, 5, settings, can_dehumidifier=True)
+    with patch("custom_components.roommind.managers.mold_manager.calculate_mold_risk", return_value=("ok", 67.0)):
+        # An early-risk wall (65-70 %) waits for the day; by day it is dried.
+        early = await mm.evaluate("f", "F", 18.0, 67, 5, settings, can_dehumidifier=True, night_phase="night")
+        assert not early.prevention_active
+        exposed = await mm.evaluate(
+            "i", "I", 18.0, 67, 5, settings, can_dehumidifier=True, night_phase="night", exposure_hours=30.0
+        )
+        assert exposed.prevention_strategy == "dehumidifier"
+        day = await mm.evaluate("g", "G", 18.0, 67, 5, settings, can_dehumidifier=True)
         assert day.prevention_strategy == "dehumidifier"
     with patch("custom_components.roommind.managers.mold_manager.calculate_mold_risk", return_value=("critical", 85.0)):
         critical = await mm.evaluate("d", "D", 23.0, 78, 5, settings, can_dry=True, night_phase="night")

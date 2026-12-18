@@ -2155,7 +2155,7 @@
   "statistics.setting.adaptive_comfort_enabled": "Adaptiver Komfort",
   "statistics.setting.adaptive_comfort_max_offset": "Adaptiver Komfort: größte Anhebung",
   "dehumidifier.reason_overdry": "Wartet: die Luft ist schon trocken genug",
-  "dehumidifier.overdry_hint": "Die Wand ist noch feucht, aber die Luft hat ihre Untergrenze erreicht. Ein neuer Schimmellauf brächte kaum etwas, daher wartet der nächste bis {time} (früher bei kritischer Wand oder vor der Ruhezeit).",
+  "dehumidifier.overdry_hint": "Die Wand ist noch feucht, aber die Luft hat ihre Untergrenze erreicht. Ein neuer Schimmellauf brächte kaum etwas, daher wartet der nächste bis {time} (früher ab 75 % an der Wand oder vor der Ruhezeit).",
   "dehumidifier.overdry_hint_air": "Die Wand ist noch feucht, aber die Luft ist an ihrer Untergrenze. Die Schimmeltrocknung läuft weiter, sobald die Luft etwas ansteigt.",
   "dehumidifier.laundry": "Wäschetrocknung",
   "dehumidifier.laundry_hint": "Die Wäschetrocknung ignoriert Raumfeuchte und Ruhezeit, pausiert bei offenem Fenster oder vollem Tank und stellt am Ende den vorherigen Zustand wieder her. Hier oder mit der Aktion roommind.start_laundry starten.",

@@ -2155,7 +2155,7 @@
   "statistics.setting.adaptive_comfort_enabled": "Comfort adattivo",
   "statistics.setting.adaptive_comfort_max_offset": "Comfort adattivo: aumento massimo",
   "dehumidifier.reason_overdry": "In attesa: l'aria è già abbastanza asciutta",
-  "dehumidifier.overdry_hint": "La parete è ancora umida, ma l'aria ha raggiunto il limite inferiore. Un nuovo ciclo antimuffa servirebbe poco, quindi il prossimo aspetta fino alle {time} (prima se la parete è critica o prima della fascia notte).",
+  "dehumidifier.overdry_hint": "La parete è ancora umida, ma l'aria ha raggiunto il limite inferiore. Un nuovo ciclo antimuffa servirebbe poco, quindi il prossimo aspetta fino alle {time} (prima se la parete arriva al 75% o prima della fascia notte).",
   "dehumidifier.overdry_hint_air": "La parete è ancora umida, ma l'aria è al limite inferiore. L'asciugatura antimuffa riprende quando l'aria risale un poco.",
   "dehumidifier.laundry": "Asciugatura bucato",
   "dehumidifier.laundry_hint": "L'asciugatura ignora l'umidità della stanza e la fascia notte, si ferma con la finestra aperta o il serbatoio pieno e alla fine riporta il deumidificatore com'era. Avviala da qui o con l'azione roommind.start_laundry.",

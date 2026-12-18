@@ -75,15 +75,19 @@ def test_latch_shows_why_the_mold_request_waits(ctl):
     assert not device["requested"]
 
 
-@pytest.mark.parametrize("risk", ["critical"])
-def test_critical_wall_skips_the_latch(ctl, risk):
-    molds = {"bed": (risk, 82, True, "dehumidifier", 45)}
+def test_wall_near_mold_growth_skips_the_wait(ctl):
+    molds = {"bed": ("warning", 76, True, "dehumidifier", 45)}
     ctl.cycle(51.0, molds)
-    assert "bed" not in ctl.m.requests
-    ctl.cycle(52.5, molds)
-    assert "bed" not in ctl.m.requests  # the floor hysteresis still holds
-    ctl.cycle(53.5, molds)
-    assert ctl.m.requests["bed"] == "mold"
+    assert ctl.cycle(53.5, molds)["requested"]
+
+
+def test_critical_wall_dries_below_the_comfort_floor(ctl):
+    critical = {"bed": ("critical", 84, True, "dehumidifier", 44)}
+    assert ctl.cycle(49.0, critical)["requested"]  # below comfort-5 = 51, still drying
+    assert ctl.cycle(45.0, critical)["reason"] == "overdry"  # never below 45 %
+    assert ctl.cycle(47.5, critical)["requested"]  # critical: no 3 h wait
+    warning = {"bed": ("warning", 72, True, "dehumidifier", 45)}
+    assert not ctl.cycle(49.0, warning)["requested"]  # the comfort floor is back
 
 
 def test_pre_night_dries_once_more_before_quiet_hours(ctl):
@@ -155,6 +159,22 @@ async def test_laundry_pauses_and_resumes(ctl, pause):
     ctl.states["binary_sensor.tank"].state = "off"
     device = ctl.cycle(40.0, molds={})
     assert device["requested"] and device["laundry_until"] is not None
+
+
+def test_laundry_time_stands_still_while_paused(ctl):
+    ctl.cycle(40.0, molds={})
+    until = ctl.m.start_laundry("humidifier.dry", 120)
+    for _ in range(10):  # 10 min with the window open: the unit is off
+        ctl.clock[0] += 60
+        ctl.cycle(40.0, molds={}, windows={"bed": True})
+    assert ctl.m.laundry["humidifier.dry"]["until"] == pytest.approx(until + 600, abs=1)
+    ctl.states["humidifier.dry"].state = "on"
+    ctl.m.runtime["humidifier.dry"].command = True
+    ctl.clock[0] += 60
+    ctl.cycle(40.0, molds={})  # running: no more extension
+    assert ctl.m.laundry["humidifier.dry"]["until"] == pytest.approx(until + 600, abs=1)
+    ctl.m.load_laundry({"humidifier.dry": {"until": 5.0, "paused": "x", "previous": {}}})
+    assert ctl.m.laundry["humidifier.dry"]["paused"] == 0.0
 
 
 def test_laundry_extends_when_started_again(ctl):
