@@ -348,7 +348,7 @@ class MoldManager:
             self._prevention_cooldown_until[area_id] = now + retry * 60
         # At night the AC compressor only runs for a serious risk: a critical
         # wall or one that spent many hours near condensation this week.
-        # (A dedicated dehumidifier gets no night_phase and may run anyway.)
+        # A dedicated dehumidifier follows the same rule; pre-night drying happens in its manager.
         serious = p_level == MOLD_RISK_CRITICAL or (exposure_hours or 0.0) >= MOLD_EXPOSURE_HIGH_HOURS
         quiet_night = night_phase == "night" and not serious
         # An open window ends the session without a retry pause: nothing can

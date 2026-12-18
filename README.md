@@ -26,7 +26,7 @@
 - **Adaptive Comfort** - On grey or very cold days a room can feel colder than its thermometer says. RoomMind can then raise the heating target a little (at most 1 °C by default), only in comfort periods. Your own targets stay as they are. Off by default; see the [guide](docs/control-and-devices.md#adaptive-comfort).
 - **Vacation Mode** - Global setback temperature with end date for all rooms.
 - **Window/Door Pause** - Pauses climate control when windows or doors are open, with configurable open/close delays.
-- **Mold Risk Detection & Prevention** - Surface humidity estimation using the DIN 4108-2 method. Configurable notifications and automatic dehumidification (dedicated dehumidifier or AC DRY) to prevent mold growth; prevention never heats.
+- **Mold Risk Detection & Prevention** - Surface humidity estimation using the DIN 4108-2 method. Configurable notifications and automatic dehumidification (dedicated dehumidifier or AC DRY) to prevent mold growth; prevention never heats. Dedicated dehumidifiers wait once the air is dry enough, run at night only for a serious risk, offer a timed laundry drying mode (`roommind.start_laundry`) and show why each run started and stopped.
 - **Automatic Blind/Cover Shading** - Smart cover deployment based on predicted solar overheating. Includes night close, manual override detection, and cover schedules.
 - **Valve Protection** - Periodic cycling of idle TRV valves to prevent seizing and calcification.
 - **Heat Source Orchestration** - Rooms with both TRVs and ACs automatically route heating demand to the most efficient device based on temperature gap and outdoor conditions.

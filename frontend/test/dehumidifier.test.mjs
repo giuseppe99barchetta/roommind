@@ -446,11 +446,11 @@ test("every humidity and protection number is an rs-number-field with the old ra
   const view = section.render();
   assert.equal(bound(view, "<rs-threshold-field", ".value").length, 0);
   assert.equal(bound(view, "<rs-number-field", "@input").length, 0, "no event on input alone");
-  assert.deepEqual(bound(view, "<rs-number-field", ".min"), [30, 0, 30, 30, 30, 30, 0, 0, 0]);
-  assert.deepEqual(bound(view, "<rs-number-field", ".max"), [80, 20, 80, 80, 80, 80, 1440, 1440, 100000]);
-  assert.deepEqual(bound(view, "<rs-number-field", ".step"), [1, 1, 1, 1, 1, 1, 1, 1, 1]);
+  assert.deepEqual(bound(view, "<rs-number-field", ".min"), [30, 0, 30, 30, 30, 30, 0, 0, 0, 1]);
+  assert.deepEqual(bound(view, "<rs-number-field", ".max"), [80, 20, 80, 80, 80, 80, 1440, 1440, 100000, 1440]);
+  assert.deepEqual(bound(view, "<rs-number-field", ".step"), [1, 1, 1, 1, 1, 1, 1, 1, 1, 15]);
   const handlers = bound(view, "<rs-number-field", "@value-changed");
-  [60, 8, 45, 50, 65, 50, 10, 12, 300].forEach((value, i) => handlers[i]({ detail: { value } }));
+  [60, 8, 45, 50, 65, 50, 10, 12, 300, 0].forEach((value, i) => handlers[i]({ detail: { value } }));
   assert.deepEqual(events.map(e => e.detail), [
     { humidity_target: 60 },
     { humidity_tolerance: 8 },
@@ -461,6 +461,7 @@ test("every humidity and protection number is an rs-number-field with the old ra
     { ...config, min_run_minutes: 10 },
     { ...config, min_off_minutes: 12 },
     { ...config, power_watts: 300 },
+    { ...config, laundry_minutes: 1 }, // clamped: a laundry run lasts at least a minute
   ]);
 });
 
@@ -478,4 +479,68 @@ test("the device panel names the device once (field label, no repeated heading)"
   const { section } = editor();
   const values = templates(section.render()).flatMap(t => t.values);
   assert.equal(values.filter(v => v === "Physical device").length, 1);
+});
+
+function liveSection(device) {
+  const section = new Section();
+  const calls = [];
+  section.hass = { language: "en", states: {}, areas: {}, callWS: async (msg) => { calls.push(msg); return {}; } };
+  section.humidity = { humidity_comfort_enabled: true, humidity_target: 56 };
+  section.live = {
+    request: null, assigned_entity_id: null, devices: [{
+      entity_id: "humidifier.bed", owner_area_id: "bed", served_area_ids: ["bed"],
+      state: "off", action: null, available: true, reason: null, commanded: false,
+      requesting_rooms: [], pending_rooms: [], target_humidity: 45, humidity_floor: null, ...device,
+    }],
+  };
+  return { section, calls };
+}
+
+function clickable(view, label) {
+  const t = templates(view).find(t => t.strings.join("").includes("<button") && t.values.includes(label));
+  assert.ok(t, `Missing button: ${label}`);
+  const at = t.values.indexOf(label);
+  return t.values.findLast((_, i) => i < at && t.strings[i].trimEnd().endsWith("@click="));
+}
+
+test("laundry can be started, extended and stopped from the device card", async () => {
+  const { section, calls } = liveSection({});
+  await clickable(section.render(), "Dry laundry")();
+  section.live.devices[0].laundry_until = 1_800_000_000;
+  section.live.devices[0].state = "on";
+  const text = renderedText(section.render());
+  assert.ok(text.includes("Drying laundry until"));
+  assert.ok(text.includes("not judged from the room humidity"));
+  await clickable(section.render(), "+1 h")();
+  await clickable(section.render(), "Stop")();
+  assert.deepEqual(calls.map(c => [c.action, c.minutes]), [["start", undefined], ["start", 60], ["stop", undefined]]);
+});
+
+test("over-dry wait, last decisions and today's usage are explained", () => {
+  const { section } = liveSection({
+    reason: "overdry", overdry_until: 1_800_000_000, start_reason: "mold", stop_reason: "overdry",
+    today: { date: "2026-12-18", run_min: 90, night_min: 0, cycles: 3, energy_wh: 375, energy: "estimated" },
+    yesterday: { date: "2026-12-17", run_min: 600, night_min: 240, cycles: 18, energy_wh: 2500, energy: "estimated" },
+  });
+  const text = renderedText(section.render()).replace(/\s+/g, " ");
+  assert.ok(text.includes("Waiting: the air is already dry enough"));
+  assert.ok(text.includes("A new mold run would barely help"));
+  assert.ok(text.includes("Mold prevention"));
+  assert.ok(text.includes("Air already dry enough"));
+  assert.ok(text.includes("1.5 h"));
+  assert.ok(text.includes("0.38") && text.includes("estimated from nominal power"));
+  assert.ok(text.includes("10.0 h 18 starts"));
+});
+
+test("laundry settings offer the native modes and a fan speed", () => {
+  const { section, events } = editor();
+  section.config = { ...config, mode: "auto", entity_id: "humidifier.bed", fan_entity: "select.fan" };
+  section.hass.states["humidifier.bed"] = { attributes: { available_modes: ["auto", "clothes_dry"] } };
+  const view = section.render();
+  const text = renderedText(view);
+  assert.ok(text.includes("Laundry drying"));
+  assert.ok(text.includes("roommind.start_laundry"));
+  const selects = templates(view).filter(t => t.strings.join("").includes("<ha-select") && t.values.includes("Laundry mode"));
+  assert.equal(selects.length, 1);
+  assert.deepEqual(events, []);
 });

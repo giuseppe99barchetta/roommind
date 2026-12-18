@@ -48,6 +48,9 @@ async def test_registration_defaults_roundtrip_and_old_room_compatibility(regist
         "power_watts": 0,
         "start_mode": "",
         "max_fan_speed": "high",
+        "laundry_mode": "",
+        "laundry_fan_speed": "high",
+        "laundry_minutes": 180,
     }
     assert store.get_room("bath")["dehumidifier"] is None
     await save(registration, display_name="Bedroom")

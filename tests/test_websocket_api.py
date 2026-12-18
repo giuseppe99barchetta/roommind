@@ -17,6 +17,7 @@ from custom_components.roommind.websocket_api import (
     websocket_control_preview,
     websocket_covers_clear_override,
     websocket_dehumidifier_adopt,
+    websocket_dehumidifier_laundry,
     websocket_delete_room,
     websocket_get_analytics,
     websocket_get_analytics_comparison,
@@ -51,6 +52,23 @@ _get_diagnostics = inspect.unwrap(websocket_get_diagnostics)
 _covers_clear_override = inspect.unwrap(websocket_covers_clear_override)
 _control_preview = inspect.unwrap(websocket_control_preview)
 _dehumidifier_adopt = inspect.unwrap(websocket_dehumidifier_adopt)
+_dehumidifier_laundry = inspect.unwrap(websocket_dehumidifier_laundry)
+
+
+@pytest.mark.asyncio
+async def test_dehumidifier_laundry_websocket(ws_hass, connection):
+    from homeassistant.exceptions import ServiceValidationError
+
+    coordinator = MagicMock()
+    coordinator.async_start_laundry = AsyncMock(return_value={"until": "t"})
+    coordinator.async_stop_laundry = AsyncMock(side_effect=ServiceValidationError("nope"))
+    ws_hass.data[DOMAIN]["coordinator"] = coordinator
+    msg = {"id": 1, "type": "roommind/dehumidifier/laundry", "entity_id": "switch.d", "action": "start", "minutes": 30}
+    await _dehumidifier_laundry(ws_hass, connection, msg)
+    coordinator.async_start_laundry.assert_awaited_once_with("switch.d", 30)
+    connection.send_result.assert_called_once_with(1, {"until": "t"})
+    await _dehumidifier_laundry(ws_hass, connection, {**msg, "id": 2, "action": "stop"})
+    connection.send_error.assert_called_once_with(2, "not_found", "nope")
 
 
 @pytest.mark.asyncio
@@ -2113,7 +2131,7 @@ def test_register_websocket_commands(hass):
 
     with patch("custom_components.roommind.websocket_api.websocket_api.async_register_command") as mock_reg:
         async_register_websocket_commands(hass)
-    assert mock_reg.call_count == 19
+    assert mock_reg.call_count == 20
 
 
 # ---------------------------------------------------------------------------

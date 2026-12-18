@@ -246,6 +246,22 @@ export interface DehumidifierConfig {
   power_entity?: string;
   /** Native mode during RoomMind-owned runs; empty keeps it. */
   start_mode?: string;
+  /** Native mode during a laundry run (e.g. clothes drying); empty keeps it. */
+  laundry_mode?: string;
+  /** Fan speed of a laundry run, also at night. */
+  laundry_fan_speed?: "low" | "medium" | "high";
+  /** Default laundry run length in minutes. */
+  laundry_minutes?: number;
+}
+
+/** One day of dehumidifier use; energy is null when no power is known. */
+export interface DehumidifierDayUsage {
+  date: string;
+  run_min: number;
+  night_min: number;
+  cycles: number;
+  energy_wh: number | null;
+  energy: "measured" | "estimated" | null;
 }
 
 export type DehumidifierPauseReason =
@@ -260,6 +276,7 @@ export type DehumidifierPauseReason =
   | "user_off"
   | "min_run"
   | "night"
+  | "overdry"
   | "power_budget"
   | "error";
 
@@ -291,6 +308,14 @@ export interface DehumidifierDeviceStatus {
   measured_power_w?: number | null;
   /** Minutes predicted at the start vs actually taken by the last completed run. */
   last_run?: { predicted: number; actual: number } | null;
+  /** Laundry run end (UTC seconds), null when no laundry runs. */
+  laundry_until?: number | null;
+  /** End of the wait after the air reached the over-dry floor (UTC seconds). */
+  overdry_until?: number | null;
+  start_reason?: string | null;
+  stop_reason?: string | null;
+  today?: DehumidifierDayUsage | null;
+  yesterday?: DehumidifierDayUsage | null;
 }
 
 export interface DehumidifierStatus {

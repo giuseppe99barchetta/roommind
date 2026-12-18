@@ -266,7 +266,7 @@ async def test_midea_five_percent_step_does_not_reissue_commands(control, monkey
 
 
 def test_mold_demand_stops_when_air_is_well_below_comfort_target(control):
-    manager, rooms, _, _ = control
+    manager, rooms, _, clock = control
     rooms["bed"].update(humidity_target=56)
     molds = {"bed": ("warning", 75, True, "dehumidifier", 45)}
 
@@ -279,7 +279,11 @@ def test_mold_demand_stops_when_air_is_well_below_comfort_target(control):
     prepare(control, {"bed": 52.5, "bath": 50.0}, molds=molds)  # hysteresis: still stopped
     assert "bed" not in manager.requests
 
-    prepare(control, {"bed": 53.5, "bath": 50.0}, molds=molds)  # above target - 3: resumes
+    prepare(control, {"bed": 53.5, "bath": 50.0}, molds=molds)  # above target - 3, but the latch waits
+    assert "bed" not in manager.requests
+
+    clock[0] += 3 * 3600
+    prepare(control, {"bed": 53.5, "bath": 50.0}, molds=molds)  # latch over: resumes
     assert manager.requests.get("bed") == "mold"
 
 

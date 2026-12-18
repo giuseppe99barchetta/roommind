@@ -52,6 +52,8 @@ async def test_the_integration_registers_the_services(hass):
         ("roommind", "suspend_device"),
         ("roommind", "resume_device"),
         ("roommind", "set_heat_source"),
+        ("roommind", "start_laundry"),
+        ("roommind", "stop_laundry"),
     }
 
 

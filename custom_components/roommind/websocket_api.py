@@ -723,6 +723,9 @@ async def websocket_list_rooms(
                 vol.Optional("quiet_media_player"): vol.Any("", cv.entity_domain("media_player")),
                 vol.Optional("power_entity"): str,
                 vol.Optional("start_mode", default=""): vol.All(str, vol.Length(max=64)),
+                vol.Optional("laundry_mode", default=""): vol.All(str, vol.Length(max=64)),
+                vol.Optional("laundry_fan_speed", default="high"): vol.In(("low", "medium", "high")),
+                vol.Optional("laundry_minutes", default=180): vol.All(_FLOAT, vol.Range(min=1, max=1440)),
             },
         ),
         vol.Optional("dry_entity_type"): vol.In(["switch", "humidifier"]),
@@ -1020,6 +1023,38 @@ async def websocket_dehumidifier_adopt(
         return
     await coordinator.async_request_refresh()
     connection.send_result(msg["id"], {"success": True})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "roommind/dehumidifier/laundry",
+        vol.Required("entity_id"): str,
+        vol.Required("action"): vol.In(("start", "stop")),
+        # start: run length, or what to add to a running laundry; missing = the device's default
+        vol.Optional("minutes"): vol.All(vol.Coerce(float), vol.Range(min=1, max=1440)),
+    }
+)
+@websocket_api.async_response
+async def websocket_dehumidifier_laundry(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict,
+) -> None:
+    """Start, extend or stop a dehumidifier's laundry run."""
+    coordinator = _get_coordinator(hass)
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_ready", "RoomMind is not ready")
+        return
+    try:
+        if msg["action"] == "start":
+            result = await coordinator.async_start_laundry(msg["entity_id"], msg.get("minutes"))
+        else:
+            result = await coordinator.async_stop_laundry(msg["entity_id"])
+    except ServiceValidationError as err:
+        connection.send_error(msg["id"], "not_found", str(err))
+        return
+    connection.send_result(msg["id"], result)
 
 
 # ---------------------------------------------------------------------------
@@ -1799,6 +1834,7 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, websocket_save_room)
     websocket_api.async_register_command(hass, websocket_delete_room)
     websocket_api.async_register_command(hass, websocket_dehumidifier_adopt)
+    websocket_api.async_register_command(hass, websocket_dehumidifier_laundry)
     websocket_api.async_register_command(hass, websocket_override_set)
     websocket_api.async_register_command(hass, websocket_override_clear)
     websocket_api.async_register_command(hass, websocket_get_settings)

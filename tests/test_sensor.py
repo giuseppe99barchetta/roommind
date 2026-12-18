@@ -392,3 +392,21 @@ def test_comfort_score_sensor_does_not_invent_missing_values(room):
 def test_comfort_score_sensor_zero_is_valid():
     sensor = RoomMindComfortScoreSensor(_make_coordinator({"room_a": {"comfort_score": {"score": 0}}}), "room_a")
     assert sensor.native_value == 0
+
+
+def test_dehumidifier_status_laundry_and_diagnostics():
+    from custom_components.roommind.sensor import RoomMindDehumidifierStatusSensor, dehumidifier_status
+
+    today = {"date": "2026-12-18", "run_min": 30, "night_min": 0, "cycles": 2, "energy_wh": 125, "energy": "estimated"}
+    device = {
+        "entity_id": "humidifier.d",
+        "state": "on",
+        "laundry_until": 5.0,
+        "start_reason": "laundry",
+        "today": today,
+    }
+    state, attributes = dehumidifier_status({"devices": [device]})
+    assert state == "laundry"
+    assert attributes["start_reason"] == "laundry" and attributes["today"] == today
+    assert dehumidifier_status({"devices": [{"state": "off", "reason": "overdry"}]})[0] == "overdry"
+    assert {"today", "yesterday"} <= RoomMindDehumidifierStatusSensor._unrecorded_attributes

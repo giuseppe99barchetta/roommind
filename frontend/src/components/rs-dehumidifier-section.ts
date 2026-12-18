@@ -44,6 +44,7 @@ export class RsDehumidifierSection extends LitElement {
   @property({ type: Boolean }) public roomControlEnabled = true;
   @property({ type: Number }) public currentHumidity: number | null = null;
   @state() private _adopting = false;
+  @state() private _laundryBusy = false;
 
   static styles = [
     inputStyles,
@@ -291,6 +292,12 @@ export class RsDehumidifierSection extends LitElement {
       .configure ha-icon {
         --mdc-icon-size: 18px;
       }
+      .laundry-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 8px;
+      }
       label {
         display: flex;
         align-items: center;
@@ -347,12 +354,207 @@ export class RsDehumidifierSection extends LitElement {
     );
   }
 
-  private _number(key: "min_run_minutes" | "min_off_minutes" | "power_watts", value: number) {
+  private _number(
+    key: "min_run_minutes" | "min_off_minutes" | "power_watts" | "laundry_minutes",
+    value: number,
+  ) {
     if (this.config)
       this._deviceChanged({
         ...this.config,
-        [key]: Math.max(0, Math.min(key === "power_watts" ? 100000 : 1440, value)),
+        [key]: Math.max(
+          key === "laundry_minutes" ? 1 : 0,
+          Math.min(key === "power_watts" ? 100000 : 1440, value),
+        ),
       });
+  }
+
+  private _laundrySettings(config: DehumidifierConfig) {
+    const modes = this._availableModes();
+    return html`<details>
+      <summary>${this._label("dehumidifier.laundry")}</summary>
+      <div class="details-body">
+        <p class="hint">${this._label("dehumidifier.laundry_hint")}</p>
+        ${modes.length
+          ? html`<ha-select
+              .label=${this._label("dehumidifier.laundry_mode")}
+              .value=${config.laundry_mode ?? ""}
+              .options=${[
+                { value: "", label: this._label("dehumidifier.start_mode_keep") },
+                ...modes.map((mode) => ({ value: mode, label: mode })),
+              ]}
+              @selected=${(e: Event) => {
+                const value = getSelectValue(e);
+                if (value !== (config.laundry_mode ?? ""))
+                  this._deviceChanged({ ...config, laundry_mode: value });
+              }}
+              @closed=${(e: Event) => e.stopPropagation()}
+              fixedMenuPosition
+              style="width: 100%;"
+            ></ha-select>`
+          : nothing}
+        ${config.fan_entity
+          ? html`<ha-select
+              .label=${this._label("dehumidifier.laundry_fan_speed")}
+              .value=${config.laundry_fan_speed ?? "high"}
+              .options=${["low", "medium", "high"].map((value) => ({ value, label: value }))}
+              @selected=${(e: Event) => {
+                const value = getSelectValue(e);
+                if (
+                  (value === "low" || value === "medium" || value === "high") &&
+                  value !== (config.laundry_fan_speed ?? "high")
+                )
+                  this._deviceChanged({ ...config, laundry_fan_speed: value });
+              }}
+              @closed=${(e: Event) => e.stopPropagation()}
+              fixedMenuPosition
+              style="width: 100%;"
+            ></ha-select>`
+          : nothing}
+        <div class="numbers">
+          <rs-number-field
+            .label=${this._label("dehumidifier.laundry_minutes")}
+            .value=${config.laundry_minutes ?? 180}
+            .min=${1}
+            .max=${1440}
+            .step=${15}
+            .suffix=${"min"}
+            @value-changed=${(e: CustomEvent<{ value: number }>) =>
+              this._number("laundry_minutes", e.detail.value)}
+          ></rs-number-field>
+        </div>
+      </div>
+    </details>`;
+  }
+
+  private async _laundry(entityId: string, action: "start" | "stop", minutes?: number) {
+    this._laundryBusy = true;
+    try {
+      await this.hass.callWS({
+        type: "roommind/dehumidifier/laundry",
+        entity_id: entityId,
+        action,
+        ...(minutes ? { minutes } : {}),
+      });
+    } catch {
+      /* the next status refresh shows whether the laundry run changed */
+    } finally {
+      this._laundryBusy = false;
+    }
+  }
+
+  private _time(seconds: number) {
+    return new Date(seconds * 1000).toLocaleTimeString(this.hass.language, {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+
+  private _laundryView(device: DehumidifierDeviceStatus) {
+    if (!device.available && device.laundry_until == null) return nothing;
+    if (device.laundry_until == null)
+      return html`<button
+        class="configure"
+        type="button"
+        ?disabled=${this._laundryBusy}
+        @click=${() => this._laundry(device.entity_id, "start")}
+      >
+        <ha-icon icon="mdi:tshirt-crew-outline"></ha-icon>
+        ${this._label("dehumidifier.laundry_start")}
+      </button>`;
+    return html`<div class="notice" role="status">
+      <ha-icon icon="mdi:tshirt-crew-outline"></ha-icon>
+      <div>
+        <strong
+          >${localize("dehumidifier.laundry_until", this.hass.language, {
+            time: this._time(device.laundry_until),
+          })}</strong
+        >
+        <p class="hint">${this._label("dehumidifier.laundry_running_hint")}</p>
+        <div class="laundry-actions">
+          <button
+            class="configure"
+            type="button"
+            ?disabled=${this._laundryBusy}
+            @click=${() => this._laundry(device.entity_id, "start", 60)}
+          >
+            <ha-icon icon="mdi:timer-plus-outline"></ha-icon>
+            ${this._label("dehumidifier.laundry_extend")}
+          </button>
+          <button
+            class="configure"
+            type="button"
+            ?disabled=${this._laundryBusy}
+            @click=${() => this._laundry(device.entity_id, "stop")}
+          >
+            <ha-icon icon="mdi:stop"></ha-icon>
+            ${this._label("dehumidifier.laundry_stop")}
+          </button>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  private _reasonLabel(reason: string | null | undefined) {
+    return reason
+      ? localize(`dehumidifier.why_${reason}` as TranslationKey, this.hass.language)
+      : "–";
+  }
+
+  private _usageView(device: DehumidifierDeviceStatus) {
+    const day = device.today;
+    if (!day && !device.start_reason && !device.stop_reason) return nothing;
+    const hours = (minutes: number) => `${(minutes / 60).toFixed(1)} h`;
+    return html`<details>
+      <summary>${this._label("dehumidifier.usage")}</summary>
+      <div class="details-body">
+        <dl class="facts">
+          <div>
+            <dt>${this._label("dehumidifier.last_start")}</dt>
+            <dd>${this._reasonLabel(device.start_reason)}</dd>
+          </div>
+          <div>
+            <dt>${this._label("dehumidifier.last_stop")}</dt>
+            <dd>${this._reasonLabel(device.stop_reason)}</dd>
+          </div>
+          ${day
+            ? html`<div>
+                  <dt>${this._label("dehumidifier.usage_runtime")}</dt>
+                  <dd>${hours(day.run_min)}</dd>
+                </div>
+                <div>
+                  <dt>${this._label("dehumidifier.usage_night")}</dt>
+                  <dd>${hours(day.night_min)}</dd>
+                </div>
+                <div>
+                  <dt>${this._label("dehumidifier.usage_cycles")}</dt>
+                  <dd>${day.cycles}</dd>
+                </div>
+                ${day.energy && day.energy_wh != null
+                  ? html`<div>
+                      <dt>${this._label("dehumidifier.usage_energy")}</dt>
+                      <dd>
+                        ${(day.energy_wh / 1000).toFixed(2)} kWh
+                        (${this._label(
+                          day.energy === "measured"
+                            ? "dehumidifier.power_measured"
+                            : "dehumidifier.usage_estimated",
+                        )})
+                      </dd>
+                    </div>`
+                  : nothing}`
+            : nothing}
+          ${device.yesterday
+            ? html`<div>
+                <dt>${this._label("dehumidifier.usage_yesterday")}</dt>
+                <dd>
+                  ${hours(device.yesterday.run_min)} · ${device.yesterday.cycles}
+                  ${this._label("dehumidifier.usage_cycles_short")}
+                </dd>
+              </div>`
+            : nothing}
+        </dl>
+      </div>
+    </details>`;
   }
 
   /** Native modes the selected humidifier reports, for the start mode picker. */
@@ -697,27 +899,28 @@ export class RsDehumidifierSection extends LitElement {
       </section>
       ${config
         ? html`<details>
-            <summary>${this._label("dehumidifier.protections")}</summary>
-            <div class="details-body">
-              <p class="hint">${this._label("dehumidifier.timing_hint")}</p>
-              <div class="numbers">
-                ${(["min_run_minutes", "min_off_minutes", "power_watts"] as const).map(
-                  (key) =>
-                    html`<rs-number-field
-                      .label=${this._label(`dehumidifier.${key}`)}
-                      .value=${config[key]}
-                      .min=${0}
-                      .max=${key === "power_watts" ? 100000 : 1440}
-                      .step=${1}
-                      .suffix=${key === "power_watts" ? "W" : "min"}
-                      @value-changed=${(e: CustomEvent<{ value: number }>) =>
-                        this._number(key, e.detail.value)}
-                    ></rs-number-field>`,
-                )}
+              <summary>${this._label("dehumidifier.protections")}</summary>
+              <div class="details-body">
+                <p class="hint">${this._label("dehumidifier.timing_hint")}</p>
+                <div class="numbers">
+                  ${(["min_run_minutes", "min_off_minutes", "power_watts"] as const).map(
+                    (key) =>
+                      html`<rs-number-field
+                        .label=${this._label(`dehumidifier.${key}`)}
+                        .value=${config[key]}
+                        .min=${0}
+                        .max=${key === "power_watts" ? 100000 : 1440}
+                        .step=${1}
+                        .suffix=${key === "power_watts" ? "W" : "min"}
+                        @value-changed=${(e: CustomEvent<{ value: number }>) =>
+                          this._number(key, e.detail.value)}
+                      ></rs-number-field>`,
+                  )}
+                </div>
+                <p class="hint">${this._label("dehumidifier.power_hint")}</p>
               </div>
-              <p class="hint">${this._label("dehumidifier.power_hint")}</p>
-            </div>
-          </details>`
+            </details>
+            ${this._laundrySettings(config)}`
         : nothing}
     </div>`;
   }
@@ -806,19 +1009,27 @@ export class RsDehumidifierSection extends LitElement {
                             ${this._label("dehumidifier.adopt")}
                           </button>`
                         : nothing}`
-                  : device.reason === "user_off" && device.user_off_until != null
+                  : device.reason === "overdry"
                     ? html`<p class="hint">
-                        ${localize("dehumidifier.user_off_hint", this.hass.language, {
-                          time: new Date(device.user_off_until * 1000).toLocaleTimeString(
-                            this.hass.language,
-                            {
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            },
-                          ),
-                        })}
+                        ${device.overdry_until != null
+                          ? localize("dehumidifier.overdry_hint", this.hass.language, {
+                              time: this._time(device.overdry_until),
+                            })
+                          : this._label("dehumidifier.overdry_hint_air")}
                       </p>`
-                    : nothing}
+                    : device.reason === "user_off" && device.user_off_until != null
+                      ? html`<p class="hint">
+                          ${localize("dehumidifier.user_off_hint", this.hass.language, {
+                            time: new Date(device.user_off_until * 1000).toLocaleTimeString(
+                              this.hass.language,
+                              {
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              },
+                            ),
+                          })}
+                        </p>`
+                      : nothing}
               </div>
             </div>`
           : device.state === "off" && !device.requested
@@ -869,6 +1080,7 @@ export class RsDehumidifierSection extends LitElement {
             <div>${this._label("dehumidifier.forecast_unreachable")}</div>
           </div>`
         : nothing}
+      ${this._laundryView(device)} ${this._usageView(device)}
       ${device.last_run
         ? html`<p class="hint">
             ${this._label("dehumidifier.last_run")}: ${Math.round(device.last_run.predicted)} /

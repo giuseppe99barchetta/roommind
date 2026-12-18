@@ -175,6 +175,30 @@
           "description": "Quanto dura la scelta. 0 finché non la cambi; vuoto usa la durata predefinita delle impostazioni."
         }
       }
+    },
+    "start_laundry": {
+      "name": "Avvia asciugatura bucato",
+      "description": "Fa funzionare un deumidificatore di RoomMind per asciugare il bucato: modalità e velocità della lavanderia, a prescindere dall'umidità della stanza. Si ferma con la finestra aperta o il serbatoio pieno e riparte da solo. Richiamarla mentre è attiva la prolunga. Alla fine il deumidificatore torna allo stato precedente.",
+      "fields": {
+        "entity_id": {
+          "name": "Deumidificatore",
+          "description": "Un deumidificatore configurato in una stanza di RoomMind."
+        },
+        "duration": {
+          "name": "Durata",
+          "description": "Quanto deve durare, o quanto aggiungere a un bucato in corso. Vuoto usa la durata lavanderia del dispositivo."
+        }
+      }
+    },
+    "stop_laundry": {
+      "name": "Ferma asciugatura bucato",
+      "description": "Termina subito l'asciugatura e riporta il deumidificatore allo stato di prima.",
+      "fields": {
+        "entity_id": {
+          "name": "Deumidificatore",
+          "description": "Un deumidificatore configurato in una stanza di RoomMind."
+        }
+      }
     }
   }
 }

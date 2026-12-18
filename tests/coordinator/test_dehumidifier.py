@@ -132,3 +132,29 @@ async def test_running_unit_owned_before_a_restart_stays_roommind_controlled(has
     result = await coordinator._async_update_data()
     assert result["rooms"][room["area_id"]]["dehumidifier"]["devices"][0]["reason"] == reason
     assert _owned_saves(store) == []  # unchanged ownership: nothing to write
+
+
+@pytest.mark.asyncio
+async def test_laundry_start_persists_and_runs_on_a_dry_room(hass, mock_config_entry):
+    coordinator, store, _ = setup_control(hass, mock_config_entry, manual=True)
+    await coordinator._async_update_data()
+    coordinator.async_request_refresh = AsyncMock()
+    result = await coordinator.async_start_laundry("switch.dryer", 90)
+    assert result["until"] is not None
+    saved = store.async_save_settings.call_args.args[0]["dehumidifier_laundry"]
+    assert saved["switch.dryer"]["previous"] == {"on": False, "owned": False, "mode": None, "fan": None}
+    hass.services.async_call.reset_mock()
+    await coordinator._async_update_data()
+    assert any(c.args[:2] == ("switch", "turn_on") for c in hass.services.async_call.call_args_list)
+    assert (await coordinator.async_stop_laundry("switch.dryer"))["stopped"] is True
+    assert store.async_save_settings.call_args.args[0]["dehumidifier_laundry"] == {}
+
+
+@pytest.mark.asyncio
+async def test_laundry_on_unknown_device_is_refused(hass, mock_config_entry):
+    from homeassistant.exceptions import ServiceValidationError
+
+    coordinator, _, _ = setup_control(hass, mock_config_entry)
+    await coordinator._async_update_data()
+    with pytest.raises(ServiceValidationError):
+        await coordinator.async_start_laundry("switch.other", 60)

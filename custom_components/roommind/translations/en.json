@@ -197,6 +197,30 @@
           "description": "How long the choice lasts. 0 keeps it until changed; empty uses the default from the settings."
         }
       }
+    },
+    "start_laundry": {
+      "name": "Start laundry drying",
+      "description": "Run a RoomMind dehumidifier for drying laundry: its laundry mode and fan speed, regardless of the room humidity. Pauses for an open window or a full tank and resumes by itself. Calling it again while it runs extends it. Afterwards the unit goes back to its previous state.",
+      "fields": {
+        "entity_id": {
+          "name": "Dehumidifier",
+          "description": "A dehumidifier configured in a RoomMind room."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "How long to run, or how much to add to a running laundry. Empty uses the device's laundry duration."
+        }
+      }
+    },
+    "stop_laundry": {
+      "name": "Stop laundry drying",
+      "description": "End the laundry run now and put the dehumidifier back as it was before.",
+      "fields": {
+        "entity_id": {
+          "name": "Dehumidifier",
+          "description": "A dehumidifier configured in a RoomMind room."
+        }
+      }
     }
   }
 }

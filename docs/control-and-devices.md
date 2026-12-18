@@ -36,8 +36,40 @@ subject to the minimum off time. Manual runs remain untouched when the device
 is removed or replaced in RoomMind's configuration.
 
 For runs started by RoomMind, the host's window delays and quiet hours apply to
-the entire device. During quiet hours comfort pauses; significant mold risk may
-still request operation.
+the entire device. During quiet hours comfort pauses, and mold drying runs only
+for a serious risk: a critical wall (about 80% surface humidity) or many hours
+near condensation this week. This is the same rule the AC's Dry mode follows. In
+the hour before quiet hours start, a wall that still needs drying may be dried
+once more, so the room starts the night drier.
+
+A mold run never dries the air more than 5 points below the room's comfort
+target. With a dedicated device, prevention already starts with a wall at 65%.
+In a cool room with cold walls the wall can stay above that level even when the
+air is at this lower limit. RoomMind then waits 3 hours before the next mold run,
+because each new run would barely help the wall. The panel shows this wait as
+**Waiting: the air is already dry enough**. A critical wall does not wait. Comfort
+demand never waits either.
+
+**Laundry drying.** Start it with the **Dry laundry** button on the device card or
+with the `roommind.start_laundry` action. It runs for the configured duration
+(default 3 hours). Calling it again while it runs extends it, and **+1 h** on the
+card does the same. While it runs, the room's humidity, quiet hours and automatic
+control are ignored. It uses its own native mode (for example `clothes_dry`, if
+the device offers one) and its own fan speed. It pauses for an open window, a full
+tank or the power budget, and resumes by itself. It survives a restart. When it
+ends, through the timer or `roommind.stop_laundry`, the device's previous mode,
+fan speed and on/off state come back. A manual run before the laundry stays
+manual. If you switch the device off yourself, the laundry run ends. The timer
+decides when it ends. RoomMind never judges dry clothes from the room humidity,
+and laundry runs do not train the learned drying rate.
+
+**Today and last decisions** on the device card shows why the last run started
+and stopped, and today's and yesterday's runtime, night runtime and number of
+starts. It also shows energy: measured if a power sensor is set, otherwise
+estimated from the nominal power. The **Dehumidifier Status** sensor carries the
+same data as attributes (`start_reason`, `stop_reason`, `today`, `yesterday`,
+`laundry_until`, `overdry_until`), so a decision can be rebuilt from history
+without debug logging. The daily counters are not written to the recorder.
 
 Shared devices pause when the host reaches 45% humidity and resume from 50%.
 Native device limits can raise this effective floor, which is shown in the panel.

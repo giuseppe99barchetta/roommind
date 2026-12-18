@@ -296,10 +296,11 @@ class RoomMindMoldExposureSensor(_RoomMindBaseSensor):
 def dehumidifier_status(status: dict | None) -> tuple[str, dict[str, Any]]:
     """Summarise why the room's dehumidifier runs or not, in one state.
 
-    States: ``no_device``, ``running``, ``starting``, ``idle`` or the pause
-    reason RoomMind already tracks (``manual``, ``window``, ``night``,
-    ``power_budget``, ``min_off``, ``min_run``, ``humidity_floor``, ``sensor``,
-    ``unavailable``, ``disabled``, ``error``).
+    States: ``no_device``, ``running``, ``laundry``, ``starting``, ``idle`` or the
+    pause reason RoomMind already tracks (``manual``, ``window``, ``night``,
+    ``overdry``, ``power_budget``, ``min_off``, ``min_run``, ``humidity_floor``,
+    ``sensor``, ``unavailable``, ``disabled``, ``error``). The attributes carry
+    why the last run started and stopped and today's usage, to rebuild decisions.
     """
     status = status or {}
     devices = status.get("devices") or []
@@ -310,7 +311,7 @@ def dehumidifier_status(status: dict | None) -> tuple[str, dict[str, Any]]:
     device = next((d for d in devices if d.get("entity_id") == assigned), devices[0])
     reason = device.get("reason")
     if device.get("state") == "on":
-        state = "manual" if reason == "manual" else "running"
+        state = "manual" if reason == "manual" else "laundry" if device.get("laundry_until") else "running"
     elif request and device.get("commanded"):
         state = "starting"
     elif reason:
@@ -323,6 +324,12 @@ def dehumidifier_status(status: dict | None) -> tuple[str, dict[str, Any]]:
         "reason": reason,
         "target_humidity": device.get("target_humidity"),
         "requesting_rooms": device.get("requesting_rooms", []),
+        "start_reason": device.get("start_reason"),
+        "stop_reason": device.get("stop_reason"),
+        "laundry_until": device.get("laundry_until"),
+        "overdry_until": device.get("overdry_until"),
+        "today": device.get("today"),
+        "yesterday": device.get("yesterday"),
     }
 
 
@@ -330,6 +337,8 @@ class RoomMindDehumidifierStatusSensor(_RoomMindBaseSensor):
     """What the room's dehumidifier is doing, and why it is not running."""
 
     _attr_icon = "mdi:air-humidifier"
+    # Usage counters change every minute of a run: keep them out of the recorder.
+    _unrecorded_attributes = frozenset({"today", "yesterday"})
 
     def __init__(self, coordinator: RoomMindCoordinator, area_id: str) -> None:
         super().__init__(coordinator, area_id, "dehumidifier_status", "Dehumidifier Status")

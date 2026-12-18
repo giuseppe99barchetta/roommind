@@ -148,7 +148,7 @@ from .managers.compressor_group_manager import (
     resolve_master_action,
 )
 from .managers.cover_orchestrator import CoverOrchestrator, CoverResult
-from .managers.dehumidifier_manager import DehumidifierManager
+from .managers.dehumidifier_manager import DEFAULT_LAUNDRY_MINUTES, DehumidifierManager
 from .managers.device_hold_manager import DeviceHoldManager
 from .managers.ekf_training_manager import EkfTrainingManager
 from .managers.energy_manager import EnergyManager
@@ -731,6 +731,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             self._dehumidifier_owned_saved = self._dehumidifier_manager.load_owned(
                 settings.get("dehumidifier_owned", [])
             )
+            self._dehumidifier_manager.load_laundry(settings.get("dehumidifier_laundry", {}))
             self._head_offsets.load_state(settings.get("ac_head_offsets", {}))
             self._start_power.load_state(settings.get("ac_start_power", {}))
             self.adaptive_comfort.load_state(settings.get("adaptive_comfort_state"), time.time())
@@ -890,6 +891,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         if owned != self._dehumidifier_owned_saved:
             await store.async_save_settings({"dehumidifier_owned": owned})
             self._dehumidifier_owned_saved = owned
+        await self._async_save_laundry()
 
         await self._async_process_pending_shutdowns()
 
@@ -1515,8 +1517,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             settings,
             can_dry="dry" in ac_modes,
             can_dehumidifier=dedicated,
-            # A dedicated dehumidifier may run at night; the AC only if serious.
-            night_phase=None if dedicated else night_phase(room, dt_util.now(), 0),
+            # Quiet hours: mold drying (AC or dedicated unit) only for a serious risk.
+            night_phase=night_phase(room, dt_util.now(), 0),
             # Raw contact state: an open window makes DRY pointless at once,
             # independent of the climate-pause delays.
             window_open=False if dedicated else self._is_window_open(room),
@@ -2532,6 +2534,35 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             if entity_id in get_ac_eids(room.get("devices", [])):
                 return str(area_id)
         return None
+
+    async def _async_save_laundry(self) -> None:
+        """Persist laundry runs whenever they changed, so they survive a restart."""
+        manager = self._dehumidifier_manager
+        if manager.laundry_dirty:
+            manager.laundry_dirty = False
+            laundry = {eid: {**entry, "previous": dict(entry["previous"])} for eid, entry in manager.laundry.items()}
+            await self.hass.data[DOMAIN]["store"].async_save_settings({"dehumidifier_laundry": laundry})
+
+    async def async_start_laundry(self, entity_id: str, minutes: float | None = None) -> dict[str, Any]:
+        """Start a laundry run on a configured dehumidifier, or extend the running one."""
+        manager = self._dehumidifier_manager
+        async with manager.lock:
+            device = manager.devices.get(entity_id)
+            if device is None:
+                raise ServiceValidationError(f"{entity_id} is not a dehumidifier configured in RoomMind")
+            minutes = minutes or float(device["config"].get("laundry_minutes") or DEFAULT_LAUNDRY_MINUTES)
+            until = manager.start_laundry(entity_id, minutes)
+        await self._async_save_laundry()
+        await self.async_request_refresh()
+        return {"entity_id": entity_id, "until": dt_util.utc_from_timestamp(until).isoformat() if until else None}
+
+    async def async_stop_laundry(self, entity_id: str) -> dict[str, Any]:
+        """End a laundry run now; the unit goes back to its previous state."""
+        async with self._dehumidifier_manager.lock:
+            stopped = self._dehumidifier_manager.stop_laundry(entity_id)
+        await self._async_save_laundry()
+        await self.async_request_refresh()
+        return {"entity_id": entity_id, "stopped": stopped}
 
     async def async_suspend_device(
         self,

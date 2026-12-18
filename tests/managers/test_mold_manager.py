@@ -721,12 +721,20 @@ async def test_night_ac_dry_only_when_serious(mm):
             "b", "B", 23.0, 78, 5, settings, can_dry=True, night_phase="night", exposure_hours=30.0
         )
         assert exposed.prevention_strategy == "dry"
-        # A dedicated dehumidifier gets no night phase from the coordinator.
-        dehum = await mm.evaluate("c", "C", 18.0, 78, 5, settings, can_dehumidifier=True)
+        # A dedicated dehumidifier follows the same rule at night.
+        dehum = await mm.evaluate("c", "C", 18.0, 78, 5, settings, can_dehumidifier=True, night_phase="night")
+        assert not dehum.prevention_active
+        dehum = await mm.evaluate(
+            "f", "F", 18.0, 78, 5, settings, can_dehumidifier=True, night_phase="night", exposure_hours=30.0
+        )
         assert dehum.prevention_strategy == "dehumidifier"
+        day = await mm.evaluate("g", "G", 18.0, 78, 5, settings, can_dehumidifier=True)
+        assert day.prevention_strategy == "dehumidifier"
     with patch("custom_components.roommind.managers.mold_manager.calculate_mold_risk", return_value=("critical", 85.0)):
         critical = await mm.evaluate("d", "D", 23.0, 78, 5, settings, can_dry=True, night_phase="night")
         assert critical.prevention_strategy == "dry"
+        dehum = await mm.evaluate("h", "H", 18.0, 78, 5, settings, can_dehumidifier=True, night_phase="night")
+        assert dehum.prevention_strategy == "dehumidifier"
         # Even when critical, a room too cold for DRY is not heated at night.
         cold = await mm.evaluate("e", "E", 20.0, 78, 5, settings, can_dry=True, night_phase="night")
         assert not cold.prevention_active

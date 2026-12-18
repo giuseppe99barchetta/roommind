@@ -27,6 +27,7 @@ from .control.direct_valve import async_release_all_valves, clear_valve_cache
 from .coordinator import RoomMindCoordinator
 from .device_hold_services import async_register_device_hold_services
 from .heat_source_services import async_register_heat_source_services
+from .laundry_services import async_register_laundry_services
 from .store import RoomMindStore
 from .utils.area_utils import rooms_with_area
 from .utils.climate_commands import clear_sent
@@ -46,6 +47,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async_register_websocket_commands(hass)
     async_register_device_hold_services(hass)
     async_register_heat_source_services(hass)
+    async_register_laundry_services(hass)
     return True
 
 

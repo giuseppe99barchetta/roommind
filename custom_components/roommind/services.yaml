@@ -71,3 +71,27 @@ set_heat_source:
       example: "02:00:00"
       selector:
         duration:
+
+start_laundry:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          domain:
+            - humidifier
+            - switch
+    duration:
+      example: "03:00:00"
+      selector:
+        duration:
+
+stop_laundry:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          domain:
+            - humidifier
+            - switch

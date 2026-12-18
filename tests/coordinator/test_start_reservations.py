@@ -224,6 +224,8 @@ async def test_a_started_dehumidifier_is_reserved():
         "state": "off",
         "config": {"power_watts": 250},
         "target_humidity": None,
+        "laundry_until": None,
+        "requesting_rooms": [],
     }
     budget = MagicMock()
     budget.request_heat_pump.return_value = True

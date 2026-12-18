@@ -15,6 +15,7 @@ from homeassistant.util import dt as dt_util
 
 from ..const import (
     DEHUMIDIFIER_USER_OFF_MINUTES,
+    MOLD_PREVENTION_INEFFECTIVE_RETRY_MINUTES,
     MOLD_RISK_CRITICAL,
     MOLD_RISK_WARNING,
     MOLD_SURFACE_RH_EARLY,
@@ -34,6 +35,10 @@ FAN_LEVELS = ("low", "medium", "high")
 FAN_STEPS = (4.0, 9.0)  # gap that raises the level to medium / high
 FAN_HYSTERESIS = 2.0  # points the gap must fall below a step before the level drops
 MOLD_OVERDRY_MARGIN = 5.0  # RH points below comfort target where mold drying stops
+# Once the air reached that floor, a new mold run barely helps the wall: wait before the next one
+# (the old 2-point band restarted every 20-30 min). A critical wall or the pre-night window skip the wait.
+MOLD_OVERDRY_LATCH_S = MOLD_PREVENTION_INEFFECTIVE_RETRY_MINUTES * 60
+PREDRY_LEAD_MINUTES = 60  # before quiet hours an early-risk wall may be dried to the floor once more
 LEARN_WINDOW_S = 600.0  # measure the drying rate over at least 10 min (sensors are 1% coarse)
 LEARN_ALPHA = 0.3  # weight of a new observation in the learned rate
 SERVED_FACTOR = 0.5  # a served room dries slower than the host until its own rate is learned
@@ -41,6 +46,8 @@ LATENT_HEAT_RATIO = 0.8  # condensing water returns ~0.7-1.4 kWh per kWh drawn; 
 COMFORT_STOP_MARGIN = 2.0  # comfort demand clears this many RH points above target
 QUIET_HOLD_S = 60.0  # keep the media limit through short stops, track changes and dropouts
 RUN_HISTORY = 10  # completed runs kept for the predicted-vs-actual readout
+STATS_MAX_STEP_S = 120.0  # a longer gap between cycles (HA paused) is not counted as runtime
+DEFAULT_LAUNDRY_MINUTES = 180
 
 
 def served_areas(owner: str, config: dict) -> set[str]:
@@ -78,6 +85,37 @@ def _new_learning() -> dict:
     return {"k": list(DEFAULT_K), "k_n": [0] * len(DEFAULT_K), "areas": {}, "runs": []}
 
 
+def _new_day(date: str) -> dict:
+    # energy: "measured" (power sensor only), "estimated" (nominal power used) or None (no power known)
+    return {"date": date, "run_min": 0.0, "night_min": 0.0, "cycles": 0, "energy_wh": 0.0, "energy": None}
+
+
+def _valid_day(raw: Any) -> dict | None:
+    """A persisted daily usage record, or None when malformed."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("date"), str):
+        return None
+    try:
+        day = {k: float(raw[k]) for k in ("run_min", "night_min", "energy_wh")}
+        day["cycles"] = int(raw["cycles"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    if not all(math.isfinite(v) and v >= 0 for v in day.values()):
+        return None
+    energy = raw.get("energy")
+    return {"date": raw["date"], **day, "energy": energy if energy in ("measured", "estimated") else None}
+
+
+def _rounded_day(day: dict | None) -> dict | None:
+    if day is None:
+        return None
+    return {
+        **day,
+        "run_min": round(day["run_min"]),
+        "night_min": round(day["night_min"]),
+        "energy_wh": round(day["energy_wh"]) if day["energy"] else None,
+    }
+
+
 @dataclass
 class DeviceRuntime:
     observed_on: bool
@@ -100,6 +138,9 @@ class DeviceRuntime:
     anchors: dict[str, tuple[float, float, int]] = field(default_factory=dict)  # area -> (RH, time, level)
     run: dict | None = None  # drying run being timed: area, target, start, predicted, quiet
     quiet_until: float = -math.inf  # the media limit stays on until then
+    start_reason: str | None = None  # why the current/last run started: mold, comfort, laundry, manual
+    stop_reason: str | None = None  # why the last run stopped: a pause reason, demand_met, user, tank_full, device
+    tick: float | None = None  # last usage accounting time
 
 
 class DehumidifierManager:
@@ -116,11 +157,108 @@ class DehumidifierManager:
         self.assignments: dict[str, str] = {}
         self.requests: dict[str, str] = {}
         self._comfort: set[str] = set()
-        self._mold_dry: set[str] = set()
+        self._mold_dry: dict[str, float] = {}  # area -> monotonic time the over-dry wait ends
         self._windows = WindowManager()
         self._previous_requests: dict[str, list[str]] = {}
         # Devices RoomMind was running before a restart; honoured on the first prepare() only.
         self._owned_restored: set[str] = set()
+        # Laundry runs: entity -> {"until": UTC timestamp, "previous": state to restore}; persisted.
+        self.laundry: dict[str, dict] = {}
+        self.laundry_dirty = False
+        self._restore: dict[str, dict] = {}  # ended laundry runs whose previous state is still to apply
+
+    def load_laundry(self, data: Any) -> None:
+        """Restore laundry runs that outlived a restart, ignoring garbage."""
+        self.laundry = {}
+        for eid, entry in (data if isinstance(data, dict) else {}).items():
+            previous = entry.get("previous") if isinstance(entry, dict) else None
+            until = entry.get("until") if isinstance(entry, dict) else None
+            if isinstance(until, (int, float)) and math.isfinite(until) and isinstance(previous, dict):
+                self.laundry[eid] = {
+                    "until": float(until),
+                    "previous": {
+                        "on": bool(previous.get("on")),
+                        "owned": bool(previous.get("owned")),
+                        "mode": previous.get("mode") if isinstance(previous.get("mode"), str) else None,
+                        "fan": previous.get("fan") if isinstance(previous.get("fan"), str) else None,
+                    },
+                }
+
+    def start_laundry(self, entity_id: str, minutes: float) -> float | None:
+        """Start a laundry run, or extend a running one by ``minutes``. Returns the end (UTC timestamp)."""
+        device = self.devices.get(entity_id)
+        runtime = self.runtime.get(entity_id)
+        if device is None or runtime is None:
+            return None
+        entry = self.laundry.get(entity_id)
+        if entry is not None:
+            entry["until"] = max(entry["until"], time()) + minutes * 60
+        else:
+            state = self.hass.states.get(entity_id)
+            fan = self.hass.states.get(str(device["config"].get("fan_entity") or ""))
+            on = device["state"] == "on"
+            entry = self.laundry[entity_id] = {
+                "until": time() + minutes * 60,
+                "previous": {
+                    "on": on,
+                    "owned": runtime.owned_on,
+                    "mode": state.attributes.get("mode") if state is not None else None,
+                    "fan": fan.state if fan is not None and fan.state not in ("unknown", "unavailable") else None,
+                },
+            }
+            runtime.owned_on = runtime.owned_on or on  # a laundry run is RoomMind's, even on a running unit
+            runtime.user_off_until = -math.inf
+            runtime.mode_at = -math.inf
+            runtime.fan_sent = None
+            if on:
+                runtime.start_reason = "laundry"
+        self._restore.pop(entity_id, None)
+        self.laundry_dirty = True
+        return float(entry["until"])
+
+    def stop_laundry(self, entity_id: str) -> bool:
+        """End a laundry run now; the previous state is restored on the next cycle."""
+        if entity_id not in self.laundry:
+            return False
+        self._end_laundry(entity_id, restore=True)
+        return True
+
+    def _end_laundry(self, entity_id: str, *, restore: bool) -> None:
+        entry = self.laundry.pop(entity_id)
+        if restore:
+            self._restore[entity_id] = entry["previous"]
+        self.laundry_dirty = True
+
+    def _today(self, eid: str) -> dict:
+        """Today's usage record; yesterday's is kept for one day."""
+        entry = self.learned[eid]
+        date = dt_util.now().date().isoformat()
+        day = entry.get("today")
+        if day is None or day["date"] != date:
+            if day is not None:
+                entry["yesterday"] = day
+            day = entry["today"] = _new_day(date)
+            self.dirty = True
+        return day
+
+    def _account(self, eid: str, runtime: DeviceRuntime, config: dict, on: bool, night: bool, now: float) -> None:
+        """Daily runtime, night runtime, cycles and energy (measured or from the nominal power)."""
+        day = self._today(eid)
+        elapsed = 0.0 if runtime.tick is None else min(max(now - runtime.tick, 0.0), STATS_MAX_STEP_S)
+        runtime.tick = now
+        if not on or not elapsed:
+            return
+        day["run_min"] += elapsed / 60
+        if night:
+            day["night_min"] += elapsed / 60
+        measured = self._power_w(config)
+        nominal = float(config.get("power_watts", 0) or 0)
+        if measured is not None:
+            day["energy_wh"] += measured * elapsed / 3600
+            day["energy"] = day["energy"] or "measured"
+        elif nominal > 0:
+            day["energy_wh"] += nominal * elapsed / 3600
+            day["energy"] = "estimated"
 
     def load_owned(self, data: Any) -> list[str]:
         """Restore the devices whose run RoomMind owned before a restart, ignoring garbage."""
@@ -175,6 +313,9 @@ class DehumidifierManager:
                 if isinstance(r, dict) and number(r.get("predicted")) and number(r.get("actual"))
             ][-RUN_HISTORY:]
             self.learned[eid] = {**own, "areas": areas, "runs": runs}
+            for key in ("today", "yesterday"):
+                if (day := _valid_day(entry.get(key))) is not None:
+                    self.learned[eid][key] = day
             if eid in self.runtime:
                 self.runtime[eid].k, self.runtime[eid].k_n = own["k"], own["k_n"]
 
@@ -191,6 +332,10 @@ class DehumidifierManager:
             if not config:
                 continue
             eid = config["entity_id"]
+            laundry = self.laundry.get(eid)
+            if laundry is not None and time() >= laundry["until"]:
+                self._end_laundry(eid, restore=True)
+                laundry = None
             state = self.hass.states.get(eid)
             available = (
                 state is not None
@@ -227,6 +372,15 @@ class DehumidifierManager:
                     not on and was_available and not tank_full and runtime.owned_on and runtime.command is not False
                 )
                 runtime.user_off_until = now + DEHUMIDIFIER_USER_OFF_MINUTES * 60 if stopped_ours else -math.inf
+                if on:
+                    self._today(eid)["cycles"] += 1
+                    if runtime.command is not True:
+                        runtime.start_reason = "manual"
+                elif runtime.command is not False:
+                    runtime.stop_reason = "tank_full" if tank_full else "user" if stopped_ours else "device"
+                if stopped_ours and laundry is not None:
+                    self._end_laundry(eid, restore=False)  # the user ended the laundry run by hand
+                    laundry = None
                 # A physical OFF ends our run. A later manual ON must not
                 # inherit ownership or a still-pending OFF command.
                 if not on or runtime.command is not True:
@@ -259,12 +413,12 @@ class DehumidifierManager:
             elif len(areas) <= 1:
                 runtime.floor_paused = False
             reason = None
-            if config.get("mode", "auto") == "manual":
+            if config.get("mode", "auto") == "manual" and laundry is None:
                 runtime.owned_on = False
                 runtime.command = None
                 runtime.command_at = -math.inf
                 reason = "manual"
-            elif on and not runtime.owned_on:
+            elif on and not runtime.owned_on and laundry is None:
                 reason = "manual"
             elif (
                 not settings.get("climate_control_active", True)
@@ -278,15 +432,17 @@ class DehumidifierManager:
                 reason = "tank_full"
             elif now < runtime.user_off_until:
                 reason = "user_off"
-            elif humidity is None:
+            elif humidity is None and laundry is None:
                 reason = "sensor"
             elif paused:
                 reason = "window"
-            elif runtime.floor_paused:
+            elif runtime.floor_paused and laundry is None:
                 reason = "humidity_floor"
             elif not effective_on and now - runtime.off_since < config.get("min_off_minutes", 5) * 60:
                 reason = "min_off"
             quiet = self._media_quiet(config, runtime, now)
+            night = night_phase(room, dt_util.now(), 0) == "night"
+            self._account(eid, runtime, config, on, night, now)
             self.devices[eid] = {
                 "entity_id": eid,
                 "owner_area_id": owner,
@@ -302,7 +458,9 @@ class DehumidifierManager:
                 "target_humidity": target,
                 "humidity_floor": floor if len(areas) > 1 else None,
                 "user_off_until": time() + runtime.user_off_until - now if reason == "user_off" else None,
-                "night": night_phase(room, dt_util.now(), 0) == "night",
+                "night": night,
+                "laundry_until": laundry["until"] if laundry is not None else None,
+                "overdry_until": None,
                 "fan_speed": self._fan_speed(config),
                 "quiet": quiet,
                 "fan_cap": 0 if quiet else max_fan_level(config),
@@ -311,7 +469,8 @@ class DehumidifierManager:
         # Restored ownership is valid only for the first reconciliation after boot.
         self._owned_restored.clear()
         self._comfort.intersection_update(rooms)
-        self._mold_dry.intersection_update(rooms)
+        for area in set(self._mold_dry) - rooms.keys():
+            del self._mold_dry[area]
         for owner in previous_owners - {d["owner_area_id"] for d in self.devices.values()}:
             self._windows.remove_room(owner)
         for eid in set(self.runtime) - self.devices.keys():
@@ -319,6 +478,10 @@ class DehumidifierManager:
         for eid in set(self.learned) - self.devices.keys():
             self.learned.pop(eid)  # device no longer configured anywhere
             self.dirty = True
+        for eid in set(self.laundry) - self.devices.keys():
+            self._end_laundry(eid, restore=False)
+        for eid in set(self._restore) - self.devices.keys():
+            del self._restore[eid]
 
     def suppress_ac_dry(self, area_id: str) -> bool:
         """Only physical unavailability of every associated device permits fallback."""
@@ -330,6 +493,7 @@ class DehumidifierManager:
     def collect(self, rooms: dict, humidities: dict, molds: dict) -> None:
         """Allocate each demand once; stable ordering makes overlaps deterministic."""
         season = current_season(self.hass)
+        now = monotonic()
         for area_id, room in sorted(rooms.items()):
             if room.get("is_outdoor") or not room.get("climate_control_enabled", True):
                 self._comfort.discard(area_id)
@@ -350,15 +514,20 @@ class DehumidifierManager:
             mold = molds.get(area_id)
             mold_request = bool(mold and mold[2] and mold[3] == "dehumidifier")
             # Air already well below comfort: a still-humid wall must not over-dry the room.
-            # Hysteresis (stop at -5, resume above -3) avoids on/off chatter.
+            # Stop at -5; resume above -3, and only after the latch unless the wall is critical
+            # or quiet hours are about to start.
             if mold_request and target is not None:
-                if humidity <= target - MOLD_OVERDRY_MARGIN:
-                    self._mold_dry.add(area_id)
-                elif humidity > target - MOLD_OVERDRY_MARGIN + 2:
-                    self._mold_dry.discard(area_id)
+                floor = target - MOLD_OVERDRY_MARGIN
+                urgent = (mold or (None,))[0] == MOLD_RISK_CRITICAL or (
+                    night_phase(room, dt_util.now(), PREDRY_LEAD_MINUTES) == "pre_night"
+                )
+                if humidity <= floor:
+                    self._mold_dry[area_id] = now + MOLD_OVERDRY_LATCH_S
+                elif area_id in self._mold_dry and humidity > floor + 2 and (urgent or now >= self._mold_dry[area_id]):
+                    del self._mold_dry[area_id]
                 mold_request = area_id not in self._mold_dry
             else:
-                self._mold_dry.discard(area_id)
+                self._mold_dry.pop(area_id, None)
             demand = "mold" if mold_request else "comfort" if area_id in self._comfort else None
             if demand is None:
                 continue
@@ -377,6 +546,8 @@ class DehumidifierManager:
                 chosen["requesting_rooms"].append(area_id)
                 chosen["requested"] = True
         for d in self.devices.values():
+            if d["laundry_until"] is not None and d["reason"] is None:
+                d["requested"] = True  # laundry runs on its timer, not on a room's humidity
             if d["reason"] == "user_off" and not any(
                 a in self.requests or humidities.get(a) is None for a in d["served_area_ids"]
             ):
@@ -406,6 +577,11 @@ class DehumidifierManager:
                     )
                 self.runtime[d["entity_id"]].fan_level = min(level, max_fan_level(d["config"]))
             self._learn_and_forecast(d, rooms, humidities, molds, season)
+            latched = [self._mold_dry[a] for a in d["served_area_ids"] if a in self._mold_dry]
+            if latched and not d["requested"] and d["reason"] is None:
+                # A mold request waits: the air is already at the over-dry floor.
+                d["reason"] = "overdry"
+                d["overdry_until"] = time() + max(latched) - now if max(latched) > now else None
             if d["night"] and not d["requested"] and d["reason"] is None:
                 d["reason"] = "night"
             if len(d["served_area_ids"]) == 1:
@@ -416,6 +592,15 @@ class DehumidifierManager:
                     # The wall needs drier air than comfort asks for.
                     target = min(target, mold[4])
                 d["target_humidity"] = self._native_target(d["entity_id"], target)
+            if d["laundry_until"] is not None:
+                d["target_humidity"] = self._native_target(d["entity_id"], 0.0)  # the device minimum: keep drying
+            runtime = self.runtime[d["entity_id"]]
+            d.update(
+                start_reason=runtime.start_reason,
+                stop_reason=runtime.stop_reason,
+                today=_rounded_day(self.learned[d["entity_id"]].get("today")),
+                yesterday=_rounded_day(self.learned[d["entity_id"]].get("yesterday")),
+            )
 
     def _area_target(self, area: str, rooms: dict, molds: dict, season: str | None) -> float:
         target = humidity_target(rooms[area], season) or 55.0
@@ -487,7 +672,8 @@ class DehumidifierManager:
         # Forecast at the speed the unit is about to run at, not the one it still reads back.
         plan_level = 0 if not d["config"].get("fan_entity") or d["night"] else min(runtime.fan_level, d["fan_cap"])
         now = monotonic()
-        running = d["state"] == "on" and d["reason"] is None and d["requested"]
+        # Evaporating laundry is not the room: no drying-rate learning or forecast during it.
+        running = d["state"] == "on" and d["reason"] is None and d["requested"] and d["laundry_until"] is None
         for area in d["served_area_ids"]:
             rh = humidities.get(area)
             if not running or rh is None or not (area == d["owner_area_id"] or area in d["requesting_rooms"]):
@@ -505,7 +691,7 @@ class DehumidifierManager:
                     runtime.anchors[area] = (rh, now, level)
         self._track_run(d, runtime, entry, rooms, humidities, molds, season, plan_level, running, now)
         d["last_run"] = entry["runs"][-1] if entry["runs"] else None
-        if d["reason"] is not None or not (d["requested"] or d["state"] == "on"):
+        if d["reason"] is not None or not (d["requested"] or d["state"] == "on") or d["laundry_until"] is not None:
             return
         minutes: dict[str, float | None] = {}
         learned = True
@@ -550,7 +736,9 @@ class DehumidifierManager:
         if run is not None and (not running or run["area"] not in d["requesting_rooms"]):
             rh = humidities.get(run["area"])
             # Only a run whose own demand ended normally counts: a window, user-off or tank stop does not.
-            if d["reason"] is None and rh is not None and rh <= run["target"] + 2.0:  # comfort stops 2 above target
+            if (
+                d["reason"] is None and d["laundry_until"] is None and rh is not None and rh <= run["target"] + 2.0
+            ):  # comfort stops 2 above target
                 done = {"predicted": run["predicted"], "actual": round((now - run["start"]) / 60)}
                 entry["runs"] = [*entry["runs"], done][-RUN_HISTORY:]
                 self.dirty = True
@@ -617,9 +805,12 @@ class DehumidifierManager:
 
     async def _apply_device(self, device: dict, budget: PowerBudgetManager) -> None:
         reason = device["reason"]
+        eid = device["entity_id"]
+        if eid in self._restore and device["available"]:
+            await self._restore_after_laundry(device, self.runtime[eid], self._restore.pop(eid))
+            return
         if reason in ("manual", "disabled", "unavailable", "tank_full", "user_off"):
             return
-        eid = device["entity_id"]
         runtime = self.runtime[eid]
         now = monotonic()
         desired = device["requested"]
@@ -670,13 +861,23 @@ class DehumidifierManager:
             runtime.command = desired
             runtime.command_at = now
             if desired:
+                runtime.start_reason = (
+                    "laundry"
+                    if device["laundry_until"] is not None
+                    else "mold"
+                    if any(self.requests.get(a) == "mold" for a in device["requesting_rooms"])
+                    else "comfort"
+                )
+                runtime.stop_reason = None
                 runtime.owned_on = True
                 runtime.fan_sent = None
                 runtime.mode_at = now
                 runtime.on_since = now
                 await self._apply_start_mode(device)
             else:
+                runtime.stop_reason = device["reason"] or "demand_met"
                 runtime.off_since = now
+            device["start_reason"], device["stop_reason"] = runtime.start_reason, runtime.stop_reason
         # Only once the unit reports "on": Midea's fan write sends the whole cached
         # state, so right after turn_on it would switch the unit straight back off.
         if desired and device["state"] == "on":
@@ -724,12 +925,15 @@ class DehumidifierManager:
         """Quiet fan at night, by day sized to the humidity gap and wall risk, via the fan select."""
         fan = str(device["config"].get("fan_entity") or "")
         state = self.hass.states.get(fan) if fan.startswith("select.") else None
-        cap = device["fan_cap"]
-        level = 0 if device["night"] else min(runtime.fan_level, cap)
-        speed = FAN_NIGHT if device["night"] else FAN_LEVELS[level]
+        laundry = device["laundry_until"] is not None
+        # A laundry run is the user's explicit choice: its own speed, also at night or with media on.
+        cap = FAN_LEVELS.index(device["config"].get("laundry_fan_speed", "high")) if laundry else device["fan_cap"]
+        night = device["night"] and not laundry
+        level = cap if laundry else 0 if night else min(runtime.fan_level, cap)
+        speed = FAN_NIGHT if night else FAN_LEVELS[level]
         options = state.attributes.get("options") or [] if state is not None else []
         # Some dehumidifiers expose a speed below low. Prefer it at night only.
-        if device["night"] and "lowest" in options:
+        if night and "lowest" in options:
             speed = "lowest"
         # With an explicit cap, try a supported lower speed, never a higher one.
         if cap < len(FAN_LEVELS) - 1 and speed not in options:
@@ -740,7 +944,7 @@ class DehumidifierManager:
             and cap < len(FAN_LEVELS) - 1
         )
         # A new media limit does not wait for the spacing; repeats of the same command do.
-        new_limit = device["quiet"] and runtime.fan_sent is not None and runtime.fan_sent[0] != speed
+        new_limit = device["quiet"] and not laundry and runtime.fan_sent is not None and runtime.fan_sent[0] != speed
         if (
             state is None
             or state.state == speed
@@ -767,7 +971,8 @@ class DehumidifierManager:
         Manual runs keep their mode; an unsupported mode is ignored.
         Return whether a command was sent.
         """
-        mode = str(device["config"].get("start_mode") or "")
+        key = "laundry_mode" if device["laundry_until"] is not None else "start_mode"
+        mode = str(device["config"].get(key) or "")
         eid = device["entity_id"]
         state = self.hass.states.get(eid)
         if not mode or not eid.startswith("humidifier.") or state is None:
@@ -782,6 +987,55 @@ class DehumidifierManager:
             context=make_roommind_context(),
         )
         return True
+
+    async def _restore_after_laundry(self, device: dict, runtime: DeviceRuntime, previous: dict) -> None:
+        """Put the unit back as it was before the laundry run: mode and fan first, then on/off."""
+        eid = device["entity_id"]
+        state = self.hass.states.get(eid)
+        mode = previous.get("mode")
+        if (
+            mode
+            and eid.startswith("humidifier.")
+            and state is not None
+            and state.attributes.get("mode") != mode
+            and mode in (state.attributes.get("available_modes") or [])
+        ):
+            await self.hass.services.async_call(
+                "humidifier",
+                "set_mode",
+                {"entity_id": eid, "mode": mode},
+                blocking=True,
+                context=make_roommind_context(),
+            )
+        fan = str(device["config"].get("fan_entity") or "")
+        fan_state = self.hass.states.get(fan) if fan.startswith("select.") else None
+        if (
+            previous.get("fan")
+            and fan_state is not None
+            and fan_state.state != previous["fan"]
+            and previous["fan"] in (fan_state.attributes.get("options") or [])
+        ):
+            await self.hass.services.async_call(
+                "select",
+                "select_option",
+                {"entity_id": fan, "option": previous["fan"]},
+                blocking=True,
+                context=make_roommind_context(),
+            )
+        now = monotonic()
+        runtime.mode_at = now  # do not re-apply the automatic start mode right over the restored one
+        runtime.fan_sent = None
+        if not previous.get("on") and device["state"] == "on":
+            await self.hass.services.async_call(
+                eid.split(".", 1)[0], "turn_off", {"entity_id": eid}, blocking=True, context=make_roommind_context()
+            )
+            runtime.command = False
+            runtime.command_at = now
+            runtime.off_since = now
+            runtime.stop_reason = "laundry_end"
+        # A manual run before the laundry is the user's again; an automatic one stays RoomMind's.
+        runtime.owned_on = bool(previous.get("on") and previous.get("owned"))
+        device["commanded"] = bool(previous.get("on"))
 
     def room_status(self, area_id: str) -> dict:
         """Public data never confuses a command with an observed action."""

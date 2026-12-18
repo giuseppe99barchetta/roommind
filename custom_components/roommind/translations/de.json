@@ -197,6 +197,30 @@
           "description": "Wie lange die Wahl gilt. 0 bis zur nächsten Änderung; leer nimmt die Standarddauer aus den Einstellungen."
         }
       }
+    },
+    "start_laundry": {
+      "name": "Wäschetrocknung starten",
+      "description": "Lässt einen RoomMind-Luftentfeuchter Wäsche trocknen: mit Wäschemodus und Lüfterstufe, unabhängig von der Raumfeuchte. Pausiert bei offenem Fenster oder vollem Tank und läuft danach von selbst weiter. Ein erneuter Aufruf während des Laufs verlängert ihn. Danach kehrt das Gerät in seinen vorherigen Zustand zurück.",
+      "fields": {
+        "entity_id": {
+          "name": "Luftentfeuchter",
+          "description": "Ein in einem RoomMind-Raum eingerichteter Luftentfeuchter."
+        },
+        "duration": {
+          "name": "Dauer",
+          "description": "Wie lange er läuft oder wie viel zu einer laufenden Trocknung hinzukommt. Leer nutzt die Wäschedauer des Geräts."
+        }
+      }
+    },
+    "stop_laundry": {
+      "name": "Wäschetrocknung beenden",
+      "description": "Beendet die Wäschetrocknung sofort und stellt den vorherigen Zustand des Luftentfeuchters wieder her.",
+      "fields": {
+        "entity_id": {
+          "name": "Luftentfeuchter",
+          "description": "Ein in einem RoomMind-Raum eingerichteter Luftentfeuchter."
+        }
+      }
     }
   }
 }
