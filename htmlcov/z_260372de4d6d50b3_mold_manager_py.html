@@ -65,7 +65,7 @@
             <a id="nextFileLink" class="nav" href="z_260372de4d6d50b3_occupancy_manager_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-18 08:35 +0000
+            created at 2026-12-18 09:09 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -430,7 +430,7 @@
     <p class="run"><span class="n"><a id="t348" href="#t348">348</a></span><span class="t">            <span class="nam">self</span><span class="op">.</span><span class="nam">_prevention_cooldown_until</span><span class="op">[</span><span class="nam">area_id</span><span class="op">]</span> <span class="op">=</span> <span class="nam">now</span> <span class="op">+</span> <span class="nam">retry</span> <span class="op">*</span> <span class="num">60</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t349" href="#t349">349</a></span><span class="t">        <span class="com"># At night the AC compressor only runs for a serious risk: a critical</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t350" href="#t350">350</a></span><span class="t">        <span class="com"># wall or one that spent many hours near condensation this week.</span>&nbsp;</span><span class="r"></span></p>
-    <p class="pln"><span class="n"><a id="t351" href="#t351">351</a></span><span class="t">        <span class="com"># (A dedicated dehumidifier gets no night_phase and may run anyway.)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="pln"><span class="n"><a id="t351" href="#t351">351</a></span><span class="t">        <span class="com"># A dedicated dehumidifier follows the same rule; pre-night drying happens in its manager.</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t352" href="#t352">352</a></span><span class="t">        <span class="nam">serious</span> <span class="op">=</span> <span class="nam">p_level</span> <span class="op">==</span> <span class="nam">MOLD_RISK_CRITICAL</span> <span class="key">or</span> <span class="op">(</span><span class="nam">exposure_hours</span> <span class="key">or</span> <span class="num">0.0</span><span class="op">)</span> <span class="op">&gt;=</span> <span class="nam">MOLD_EXPOSURE_HIGH_HOURS</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t353" href="#t353">353</a></span><span class="t">        <span class="nam">quiet_night</span> <span class="op">=</span> <span class="nam">night_phase</span> <span class="op">==</span> <span class="str">&quot;night&quot;</span> <span class="key">and</span> <span class="key">not</span> <span class="nam">serious</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t354" href="#t354">354</a></span><span class="t">        <span class="com"># An open window ends the session without a retry pause: nothing can</span>&nbsp;</span><span class="r"></span></p>
@@ -613,7 +613,7 @@
             <a class="nav" href="z_260372de4d6d50b3_occupancy_manager_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-18 08:35 +0000
+            created at 2026-12-18 09:09 +0000
         </p>
     </div>
 </footer>
