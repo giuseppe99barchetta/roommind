@@ -1875,10 +1875,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         return entry
 
     async def _async_shed_overload(self, rooms: dict[str, dict], settings: dict) -> None:
-        """Above the supply limit for two readings in a row: switch off the AC that started last.
+        """Above the supply limit for two readings in a row: switch off the AC or automatic dehumidifier
+        that started last.
 
         The budget only admits starts, and the meter or a device can show a start late, so the
-        house can still end up above the limit. One AC per confirmed overload, then new readings
+        house can still end up above the limit. One load per confirmed overload, then new readings
         are needed. It is held off for a few minutes even within its minimum run: a tripped
         meter switches off everything.
         """
@@ -1890,30 +1891,22 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         ):
             return
         running = [
-            eid
+            (self.hass.states.get(eid).last_changed.timestamp(), eid)
             for room in rooms.values()
             for eid in get_ac_eids(room.get("devices", []))
             if not is_held(eid) and is_compressor_active(self.hass.states.get(eid))
         ]
+        running += self._dehumidifier_manager.sheddable()  # automatic dehumidifier runs, also mold ones
         if not running:
             return
-        newest = max(running, key=lambda eid: self.hass.states.get(eid).last_changed.timestamp())
+        newest = max(running)[1]
         budget.note_shed()
         _LOGGER.warning("House above its power limit (%s W): switching off %s", budget.house_load, newest)
-        self._device_holds.suspend(
-            newest,
-            "roommind",
-            "overload",
-            min_duration=OVERLOAD_HOLD_SECONDS,
-            expires_in=OVERLOAD_HOLD_SECONDS,
-            urgent=True,
-            allow_fallback=False,
-            heat_source=self._heat_source_states.get(self._ac_area(newest) or ""),
-            now=time.time(),
-        )
-        self._hold_stops[newest] = _HoldStop()
-        await self._async_save_holds()
-        await self._async_stop_held(newest, urgent=True)
+        if newest in self._dehumidifier_manager.devices:
+            async with self._dehumidifier_manager.lock:
+                await self._dehumidifier_manager.shed(newest, OVERLOAD_HOLD_SECONDS)
+        else:
+            await self._async_hold_for_overload(newest)
         state = self.hass.states.get(newest)
         name = (state.attributes.get("friendly_name") if state is not None else None) or newest
         italian = str(self.hass.config.language or "").startswith("it")
@@ -1935,6 +1928,23 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             )
         except Exception:
             _LOGGER.warning("Sending the overload notice failed", exc_info=True)
+
+    async def _async_hold_for_overload(self, newest: str) -> None:
+        """Hold an AC off for a few minutes, even within its minimum run."""
+        self._device_holds.suspend(
+            newest,
+            "roommind",
+            "overload",
+            min_duration=OVERLOAD_HOLD_SECONDS,
+            expires_in=OVERLOAD_HOLD_SECONDS,
+            urgent=True,
+            allow_fallback=False,
+            heat_source=self._heat_source_states.get(self._ac_area(newest) or ""),
+            now=time.time(),
+        )
+        self._hold_stops[newest] = _HoldStop()
+        await self._async_save_holds()
+        await self._async_stop_held(newest, urgent=True)
 
     def _apply_power_wait_fallback(
         self,

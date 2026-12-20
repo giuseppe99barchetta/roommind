@@ -165,6 +165,7 @@ class MoldManager:
         self._prevention_active: dict[str, bool] = {}
         self._surface_risk_since: dict[str, float] = {}
         self._early_risk_since: dict[str, float] = {}
+        self._night_risk_since: dict[str, float] = {}  # wall at or above the configured night start
         self._critical_risk_since: dict[str, float] = {}
         self._prevention_started: dict[str, float] = {}
         self._prevention_cooldown_until: dict[str, float] = {}
@@ -302,6 +303,11 @@ class MoldManager:
             self._early_risk_since.setdefault(area_id, now)
         else:
             self._early_risk_since.pop(area_id, None)
+        night_start, night_stop = night_dehumidify_band(settings)
+        if p_srh >= night_start:
+            self._night_risk_since.setdefault(area_id, now)
+        else:
+            self._night_risk_since.pop(area_id, None)
 
         activated = self._prevention_active.get(area_id, False)
         dehumidification_enabled = settings.get("mold_prevention_dehumidification_enabled", True)
@@ -320,13 +326,25 @@ class MoldManager:
                 now - self._surface_risk_since[area_id] >= sustained
                 or (p_level == MOLD_RISK_CRITICAL and now - self._critical_risk_since[area_id] >= critical_sustained)
             )
-        ) or (use_dehumidifier and p_flags["early_risk"] and now - self._early_risk_since[area_id] >= sustained)
+        ) or (
+            use_dehumidifier
+            and (
+                (p_flags["early_risk"] and now - self._early_risk_since[area_id] >= sustained)
+                # At night a dedicated unit's request matures at the configured night start (may be below 65 %).
+                or (
+                    night_phase == "night"
+                    and area_id in self._night_risk_since
+                    and now - self._night_risk_since[area_id] >= sustained
+                )
+            )
+        )
         # Once active, hold for at least ten minutes (unless the room gets
         # too cold); later stop when the surface is clearly below the start zone.
         start_zone = MOLD_SURFACE_RH_EARLY if use_dehumidifier else MOLD_SURFACE_RH_WARNING
         held = activated and (
             p_srh >= start_zone - MOLD_HYSTERESIS
             or now - self._prevention_started.get(area_id, now) < MOLD_PREVENTION_MIN_RUN_MINUTES * 60
+            or (use_dehumidifier and night_phase == "night" and p_srh > night_stop)
         )
         # Earlier RoomMind settings allowed DRY as low as 20°C. Respect any
         # *higher* user threshold, but enforce the new 22°C safety minimum.
@@ -354,7 +372,6 @@ class MoldManager:
         if use_dehumidifier:
             # A quiet dedicated unit starts from the night threshold (also with a high exposure) and a
             # started run holds until the wall is down to the stop threshold; its manager keeps the minimum run.
-            night_start, night_stop = night_dehumidify_band(settings)
             quiet_night = night_phase == "night" and not (p_srh >= night_start or (activated and p_srh > night_stop))
         else:
             quiet_night = night_phase == "night" and not (
@@ -461,6 +478,7 @@ class MoldManager:
         self._prevention_active.pop(area_id, None)
         self._surface_risk_since.pop(area_id, None)
         self._early_risk_since.pop(area_id, None)
+        self._night_risk_since.pop(area_id, None)
         self._critical_risk_since.pop(area_id, None)
         self._prevention_started.pop(area_id, None)
         self._prevention_cooldown_until.pop(area_id, None)
@@ -505,8 +523,10 @@ class MoldManager:
             if t_out is not None:
                 smoothed, smoothed_ts = smooth_outdoor(smoothed, smoothed_ts, t_out, ts), ts
             # The notification timer follows the shown estimate, prevention's timers what prevention acts on
+            _, p_srh, p_flags = _prevention_flags(t, rh, smoothed, threshold, f_rsi)
             flags = {
-                **_prevention_flags(t, rh, smoothed, threshold, f_rsi)[2],
+                **p_flags,
+                "night_risk": p_srh >= night_dehumidify_band(settings)[0],
                 "risk": _risk_flags(t, rh, smoothed, threshold, f_rsi)[2]["risk"],
             }
             for name, active in flags.items():
@@ -519,6 +539,7 @@ class MoldManager:
         timers = {
             "risk": self._risk_since,
             "early_risk": self._early_risk_since,
+            "night_risk": self._night_risk_since,
             "surface_risk": self._surface_risk_since,
             "critical_risk": self._critical_risk_since,
         }

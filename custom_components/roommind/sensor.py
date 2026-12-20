@@ -299,7 +299,7 @@ def dehumidifier_status(status: dict | None) -> tuple[str, dict[str, Any]]:
     States: ``no_device``, ``running``, ``laundry``, ``starting``, ``idle`` or the
     pause reason RoomMind already tracks (``manual``, ``window``, ``night``,
     ``overdry``, ``power_budget``, ``min_off``, ``min_run``, ``humidity_floor``,
-    ``sensor``, ``unavailable``, ``disabled``, ``error``). The attributes carry
+    ``sensor``, ``unavailable``, ``disabled``, ``power_shed``, ``night_no_quiet_speed``, ``error``). The attributes carry
     why the last run started and stopped and today's usage, to rebuild decisions.
     """
     status = status or {}
@@ -332,6 +332,7 @@ def dehumidifier_status(status: dict | None) -> tuple[str, dict[str, Any]]:
         "min_run_until": device.get("min_run_until"),
         "min_off_until": device.get("min_off_until"),
         "mold_persistent": device.get("mold_persistent", False),
+        "night_fan_unavailable": device.get("night_fan_unavailable", False),
         "night_fan_unverified": device.get("night_fan_unverified", False),
         "today": device.get("today"),
         "yesterday": device.get("yesterday"),

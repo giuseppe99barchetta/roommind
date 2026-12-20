@@ -278,6 +278,8 @@ export type DehumidifierPauseReason =
   | "night"
   | "overdry"
   | "power_budget"
+  | "power_shed"
+  | "night_no_quiet_speed"
   | "error";
 
 export interface DehumidifierDeviceStatus {

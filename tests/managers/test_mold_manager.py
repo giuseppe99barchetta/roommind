@@ -1099,3 +1099,18 @@ async def test_after_restart_a_night_run_resumes_only_at_70(hass):
     ):
         fresh = MoldManager(hass)
         assert await _night_run(fresh, clock, risk, [(0, "ok", 68.0), (60, "warning", 70.5)]) == [False, True]
+
+
+@pytest.mark.asyncio
+async def test_night_request_matures_at_a_configured_start_below_65(mm):
+    with (
+        patch("custom_components.roommind.managers.mold_manager.calculate_mold_risk") as risk,
+        patch("custom_components.roommind.managers.mold_manager.time") as clock,
+        patch("custom_components.roommind.managers.mold_manager.dismiss_mold_notification"),
+    ):
+        band = {"mold_night_start_rh": 62.0}
+        steps = [(0, "ok", 62.0), (60, "ok", 60.0), (120, "ok", 57.1), (180, "ok", 57.0)]
+        assert await _night_run(mm, clock, risk, steps, extra=band) == [True, True, True, False]
+        # By day the dedicated unit still starts at 65 %.
+        day = MoldManager(mm.hass)
+        assert await _night_run(day, clock, risk, [(0, "ok", 62.0)], phases={0: None}, extra=band) == [False]

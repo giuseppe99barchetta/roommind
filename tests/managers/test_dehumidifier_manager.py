@@ -1604,7 +1604,7 @@ def test_night_follows_any_served_room_and_flags_a_missing_fan_select(control, m
         lambda room, *args: "night" if room.get("night_mode_enabled") else None,
     )
     device = mold_cycle(control, {"bed": 60.0, "bath": 60.0}, {}).devices["switch.dryer"]
-    assert device["night"] and device["night_fan_unverified"]
+    assert device["night"] and device["night_fan_unavailable"]
 
 
 @pytest.mark.asyncio
@@ -1651,3 +1651,118 @@ async def test_comfort_run_becomes_a_mold_run_at_night_without_an_off(control, m
     monkeypatch.setattr("custom_components.roommind.managers.dehumidifier_manager.night_phase", lambda *args: "day")
     device = await _step(control, {"bed": 55.0, "bath": 65.0}, {"bed": ended(60.0)}, 30 * 60)
     assert _services(manager) == [] and device["requesting_rooms"] == ["bath"] and not device["mold_night"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["window", "unserved"])
+async def test_held_secondary_room_with_open_window_or_no_longer_served_stops_the_run(control, monkeypatch, change):
+    manager, rooms, _, _ = control
+    manager, humidity = await _night_mold_start(control, monkeypatch, {"bath": MOLD_70})
+    if change == "unserved":
+        rooms["bed"]["dehumidifier"]["served_area_ids"] = []
+    windows = {"bath": True} if change == "window" else {}
+    device = await _step(control, humidity, {"bath": ended(68.0)}, 90, windows=windows)
+    assert _services(manager) == ["turn_off"] and device["requesting_rooms"] == []
+    assert device["stop_reason"] == ("window" if change == "window" else "disabled")
+
+
+@pytest.mark.asyncio
+async def test_a_held_room_stays_next_to_an_asking_room_also_after_a_reload(control, monkeypatch):
+    manager, rooms, states, _ = control
+    both = {"bed": MOLD_70, "bath": MOLD_70}
+    manager, humidity = await _night_mold_start(control, monkeypatch, both)
+    molds = {"bed": MOLD_70, "bath": ended(68.0)}  # bath's request ended, its wall is still above 65 %
+    device = await _step(control, humidity, molds, 60)
+    assert device["requesting_rooms"] == ["bed", "bath"]
+    saved = manager.owned_state()
+    assert saved[0]["mold_rooms"] == ["bath", "bed"]
+    fresh = DehumidifierManager(manager.hass)
+    fresh.load_owned(saved)
+    fresh.prepare(rooms, MOLD_SETTINGS, humidity, {})
+    fresh.collect(rooms, humidity, molds)
+    assert sorted(fresh.devices["switch.dryer"]["requesting_rooms"]) == ["bath", "bed"]
+    assert fresh.owned_state() == saved
+
+
+@pytest.mark.asyncio
+async def test_power_shed_stops_a_mold_run_within_its_minimum_and_blocks_the_restart(control, monkeypatch):
+    manager, humidity = await _night_mold_start(control, monkeypatch)
+    assert manager.sheddable() == [(manager.runtime["switch.dryer"].on_wall, "switch.dryer")]
+    await manager.shed("switch.dryer", 300)
+    assert _services(manager) == ["turn_off"]
+    control[2]["switch.dryer"].state = "off"
+    manager.hass.services.async_call.reset_mock()
+    device = await _step(control, humidity, {"bed": MOLD_70}, 299)
+    assert _services(manager) == [] and device["reason"] == "power_shed" and device["stop_reason"] == "power_shed"
+    assert manager.sheddable() == []
+    device = await _step(control, humidity, {"bed": MOLD_70}, 2)
+    assert _services(manager) == [] and device["reason"] == "min_off"  # min_off from the OFF seen at +299 s
+    await _step(control, humidity, {"bed": MOLD_70}, 300)
+    assert _services(manager) == ["turn_on"]
+
+
+def test_manual_and_laundry_runs_are_not_shed(control):
+    manager, _, states, _ = control
+    states["switch.dryer"].state = "on"  # the user's own run
+    prepare(control)
+    assert manager.sheddable() == []
+    manager.start_laundry("switch.dryer", 60)
+    prepare(control)
+    assert manager.sheddable() == []
+
+
+@pytest.mark.asyncio
+async def test_without_a_quiet_speed_no_night_mold_run_and_it_is_shown(control, monkeypatch):
+    manager, rooms, states, _ = control
+    rooms["bed"]["dehumidifier"]["fan_entity"] = "select.fan"
+    states["select.fan"] = SimpleNamespace(state="high", attributes={"options": ["high", "auto"]})
+    monkeypatch.setattr("custom_components.roommind.managers.dehumidifier_manager.night_phase", lambda *args: "night")
+    device = await _step(control, {"bed": 60.8, "bath": 55.0}, {"bed": MOLD_70}, 0)
+    assert _services(manager) == []
+    assert device["reason"] == "night_no_quiet_speed" and device["night_fan_unavailable"]
+
+
+@pytest.mark.asyncio
+async def test_a_running_night_run_stops_when_no_quiet_speed_is_left(control, monkeypatch):
+    manager, rooms, states, _ = control
+    rooms["bed"]["dehumidifier"]["fan_entity"] = "select.fan"
+    states["select.fan"] = SimpleNamespace(state="low", attributes={"options": ["low", "high", "auto"]})
+    manager, humidity = await _night_mold_start(control, monkeypatch)
+    states["select.fan"] = SimpleNamespace(state="high", attributes={"options": ["high", "auto"]})  # quiet gone
+    device = await _step(control, humidity, {"bed": MOLD_70}, 0)
+    assert _services(manager) == ["turn_off"] and device["reason"] == "night_no_quiet_speed"
+
+
+@pytest.mark.asyncio
+async def test_loud_speed_is_lowered_at_once_when_the_night_starts(control, monkeypatch):
+    manager, rooms, states, clock = control
+    rooms["bed"]["dehumidifier"]["fan_entity"] = "select.fan"
+    states["select.fan"] = SimpleNamespace(state="low", attributes={"options": ["low", "high", "auto"]})
+    await start_automatic_run(control)
+    await _step(control, {"bed": 70.0, "bath": 70.0}, {"bed": MOLD_70}, 0)
+    states["select.fan"].state = "high"  # set by day
+    manager.hass.services.async_call.reset_mock()
+    monkeypatch.setattr("custom_components.roommind.managers.dehumidifier_manager.night_phase", lambda *args: "night")
+    device = await _step(control, {"bed": 70.0, "bath": 70.0}, {"bed": MOLD_70}, 5)  # well inside the 60 s spacing
+    assert _fan_calls(manager) == [("select", "select_option", {"entity_id": "select.fan", "option": "low"})]
+    assert device["night_fan_unverified"]  # until the select reads low back
+
+
+@pytest.mark.asyncio
+async def test_laundry_handover_at_night_lowers_the_fan_in_the_same_cycle(control, monkeypatch):
+    manager, rooms, states, clock = control
+    rooms["bed"]["dehumidifier"]["fan_entity"] = "select.fan"
+    states["select.fan"] = SimpleNamespace(state="low", attributes={"options": ["low", "high"]})
+    humidity = {"bed": 60.8, "bath": 55.0}
+    mold_cycle(control, humidity, {})
+    manager.start_laundry("switch.dryer", 60)
+    mold_cycle(control, humidity, {})
+    await manager.apply(PowerBudgetManager())
+    states["switch.dryer"].state = "on"
+    states["select.fan"].state = "high"
+    monkeypatch.setattr("custom_components.roommind.managers.dehumidifier_manager.night_phase", lambda *args: "night")
+    manager.stop_laundry("switch.dryer")
+    manager.hass.services.async_call.reset_mock()
+    await _step(control, humidity, {"bed": MOLD_70}, 30)
+    assert "turn_off" not in _services(manager)
+    assert _fan_calls(manager) == [("select", "select_option", {"entity_id": "select.fan", "option": "low"})]
