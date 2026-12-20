@@ -1896,16 +1896,18 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             for eid in get_ac_eids(room.get("devices", []))
             if not is_held(eid) and is_compressor_active(self.hass.states.get(eid))
         ]
-        running += self._dehumidifier_manager.sheddable()  # automatic dehumidifier runs, also mold ones
-        if not running:
-            return
-        newest = max(running)[1]
-        budget.note_shed()
-        _LOGGER.warning("House above its power limit (%s W): switching off %s", budget.house_load, newest)
-        if newest in self._dehumidifier_manager.devices:
-            async with self._dehumidifier_manager.lock:
+        # Automatic dehumidifier runs (mold ones too), chosen and stopped under the lock with the current
+        # HA state: no laundry run may start in between, and the last cycle's state may be stale.
+        async with self._dehumidifier_manager.lock:
+            running += self._dehumidifier_manager.sheddable()
+            if not running:
+                return
+            newest = max(running)[1]
+            budget.note_shed()
+            _LOGGER.warning("House above its power limit (%s W): switching off %s", budget.house_load, newest)
+            if newest in self._dehumidifier_manager.devices:
                 await self._dehumidifier_manager.shed(newest, OVERLOAD_HOLD_SECONDS)
-        else:
+        if newest not in self._dehumidifier_manager.devices:
             await self._async_hold_for_overload(newest)
         state = self.hass.states.get(newest)
         name = (state.attributes.get("friendly_name") if state is not None else None) or newest

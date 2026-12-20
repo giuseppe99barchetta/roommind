@@ -35,6 +35,8 @@ _LOGGER = logging.getLogger(__name__)
 
 FAN_NIGHT = "low"
 QUIET_SPEEDS = ("lowest", FAN_NIGHT)  # speeds acceptable at night
+FAN_SELECTS = ("select.", "input_select.")  # fan speed entities RoomMind can command
+NIGHT_FAN_TRIES = 3  # quiet-speed commands (60 s apart) before a loud read-back stops the night run
 # Day fan speed from how far the air is above its target (RH points) and from wall risk.
 FAN_LEVELS = ("low", "medium", "high")
 FAN_STEPS = (4.0, 9.0)  # gap that raises the level to medium / high
@@ -141,6 +143,7 @@ class DeviceRuntime:
     fan_at: float = -math.inf
     fan_sent: tuple[str, str] | None = None  # (option sent, state read back right after)
     fan_level: int = 1
+    fan_tries: int = 0  # quiet-speed commands sent at night while the select still read a loud speed
     k: list[float] = field(default_factory=lambda: list(DEFAULT_K))  # learned drying rate per fan level
     k_n: list[int] = field(default_factory=lambda: [0, 0, 0])
     anchors: dict[str, tuple[float, float, int]] = field(default_factory=dict)  # area -> (RH, time, level)
@@ -513,12 +516,22 @@ class DehumidifierManager:
             quiet = self._media_quiet(config, runtime, now)
             # Quiet as soon as any served room is in its night hours: the unit is heard there.
             night = any(night_phase(rooms[a], dt_util.now(), 0) == "night" for a in areas)
-            fan_state = self.hass.states.get(str(config.get("fan_entity") or ""))
-            fan_ok = fan_state is not None and fan_state.state not in ("unknown", "unavailable")
-            quiet_speed = fan_ok and any(o in QUIET_SPEEDS for o in fan_state.attributes.get("options") or [])
-            if reason is None and night and laundry is None and config.get("fan_entity"):
-                # A select without a readable quiet speed could run loud all night: no automatic night run.
-                reason = None if quiet_speed else "night_no_quiet_speed"
+            fan = str(config.get("fan_entity") or "")
+            fan_state = self.hass.states.get(fan) if fan.startswith(FAN_SELECTS) else None
+            fan_now: str | None = None
+            fan_options: list = []
+            if fan_state is not None and fan_state.state not in ("unknown", "unavailable"):
+                fan_now, fan_options = fan_state.state, fan_state.attributes.get("options") or []
+            quiet_speed = any(o in QUIET_SPEEDS for o in fan_options)
+            if not night or fan_now in QUIET_SPEEDS:
+                runtime.fan_tries = 0
+            if reason is None and night and fan:
+                # No night run (laundry included) that could stay loud: no quiet speed to choose,
+                # or the select kept reading a loud speed after its retries.
+                if not quiet_speed:
+                    reason = "night_no_quiet_speed"
+                elif runtime.fan_tries >= NIGHT_FAN_TRIES:
+                    reason = "night_fan_stuck"
             elapsed = 0.0 if runtime.tick is None else min(max(now - runtime.tick, 0.0), STATS_MAX_STEP_S)
             if laundry is not None and not on and laundry.get("paused", 0.0) < MAX_LAUNDRY_PAUSE_S:
                 # Paused (window, tank, power budget, unavailable): the laundry time stands still.
@@ -549,7 +562,7 @@ class DehumidifierManager:
                 # No quiet speed to choose (no select, unreadable, or no low/lowest option).
                 "night_fan_unavailable": night and not quiet_speed,
                 # Running at night and the select does not (yet) read back a quiet speed.
-                "night_fan_unverified": night and on and not (fan_ok and fan_state.state in QUIET_SPEEDS),
+                "night_fan_unverified": night and on and fan_now not in QUIET_SPEEDS,
                 "quiet": quiet,
                 "fan_cap": 0 if quiet else max_fan_level(config),
                 "config": config,
@@ -573,15 +586,18 @@ class DehumidifierManager:
             del self._restore[eid]
 
     def sheddable(self) -> list[tuple[float, str]]:
-        """Automatic runs RoomMind may switch off for a power overload: (UTC start, entity)."""
+        """Automatic runs RoomMind may switch off for a power overload now: (UTC start, entity).
+
+        Reads the current HA state and laundry runs (call under ``lock``): the last cycle may be stale.
+        """
         return [
             (self.runtime[eid].on_wall, eid)
             for eid, d in self.devices.items()
             if eid in self.runtime
             and self.runtime[eid].owned_on
             and self.runtime[eid].command is not False
-            and d["state"] == "on"
-            and d["laundry_until"] is None
+            and getattr(self.hass.states.get(eid), "state", None) == "on"
+            and eid not in self.laundry
             and d["mode"] != "manual"
         ]
 
@@ -663,7 +679,11 @@ class DehumidifierManager:
             candidates = [
                 d
                 for d in self.devices.values()
-                if area_id in d["served_area_ids"] and d["reason"] is None and (not d["night"] or demand == "mold")
+                if area_id in d["served_area_ids"]
+                and d["reason"] is None
+                and (not d["night"] or demand == "mold")
+                # A served room's open window makes its mold drying pointless (the host's own pauses the unit).
+                and not (demand == "mold" and area_id != d["owner_area_id"] and self._windows_open.get(area_id))
             ]
             candidates.sort(key=lambda d: (d["owner_area_id"] != area_id, d["state"] != "on", d["entity_id"]))
             if candidates:
@@ -1099,7 +1119,7 @@ class DehumidifierManager:
 
     def _fan_speed(self, config: dict) -> str | None:
         fan = str(config.get("fan_entity") or "")
-        state = self.hass.states.get(fan) if fan.startswith("select.") else None
+        state = self.hass.states.get(fan) if fan.startswith(FAN_SELECTS) else None
         return state.state if state is not None and state.state not in ("unknown", "unavailable") else None
 
     def _media_quiet(self, config: dict, runtime: DeviceRuntime, now: float) -> bool:
@@ -1131,7 +1151,7 @@ class DehumidifierManager:
     async def _apply_fan(self, device: dict, runtime: DeviceRuntime, now: float) -> None:
         """Quiet fan at night, by day sized to the humidity gap and wall risk, via the fan select."""
         fan = str(device["config"].get("fan_entity") or "")
-        state = self.hass.states.get(fan) if fan.startswith("select.") else None
+        state = self.hass.states.get(fan) if fan.startswith(FAN_SELECTS) else None
         laundry = device["laundry_until"] is not None
         # A laundry run is the user's explicit choice: its own speed, also with media on, but quiet at night.
         cap = FAN_LEVELS.index(device["config"].get("laundry_fan_speed", "high")) if laundry else device["fan_cap"]
@@ -1152,19 +1172,22 @@ class DehumidifierManager:
         )
         # A new media limit does not wait for the spacing; repeats of the same command do.
         new_limit = device["quiet"] and not laundry and runtime.fan_sent is not None and runtime.fan_sent[0] != speed
-        loud_at_night = night and state is not None and state.state not in QUIET_SPEEDS  # reduce at once
+        # A loud speed at night is lowered at once, then retried 60 s apart a few times.
+        loud_at_night = night and state is not None and state.state not in QUIET_SPEEDS
         if (
             state is None
             or state.state == speed
             or speed not in (state.attributes.get("options") or [])
-            or (now - runtime.fan_at < 60 and not new_limit and not loud_at_night)
+            or (loud_at_night and runtime.fan_tries >= NIGHT_FAN_TRIES)
+            or (now - runtime.fan_at < 60 and not new_limit and not (loud_at_night and runtime.fan_tries == 0))
             # Midea reads "auto" back as "high": don't resend while the readback is what we got last time.
-            or (not above_cap and runtime.fan_sent == (speed, state.state))
+            or (not above_cap and not loud_at_night and runtime.fan_sent == (speed, state.state))
         ):
             return
         runtime.fan_at = now
+        runtime.fan_tries += loud_at_night
         await self.hass.services.async_call(
-            "select",
+            fan.split(".", 1)[0],
             "select_option",
             {"entity_id": fan, "option": speed},
             blocking=True,
@@ -1216,7 +1239,7 @@ class DehumidifierManager:
                 context=make_roommind_context(),
             )
         fan = str(device["config"].get("fan_entity") or "")
-        fan_state = self.hass.states.get(fan) if fan.startswith("select.") else None
+        fan_state = self.hass.states.get(fan) if fan.startswith(FAN_SELECTS) else None
         if (
             previous.get("fan")
             and not device["night"]  # at night the quiet speed is applied below instead
@@ -1225,7 +1248,7 @@ class DehumidifierManager:
             and previous["fan"] in (fan_state.attributes.get("options") or [])
         ):
             await self.hass.services.async_call(
-                "select",
+                fan.split(".", 1)[0],
                 "select_option",
                 {"entity_id": fan, "option": previous["fan"]},
                 blocking=True,

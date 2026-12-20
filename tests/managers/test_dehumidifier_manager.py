@@ -1653,17 +1653,32 @@ async def test_comfort_run_becomes_a_mold_run_at_night_without_an_off(control, m
     assert _services(manager) == [] and device["requesting_rooms"] == ["bath"] and not device["mold_night"]
 
 
+ACTIVE_68 = ("ok", 68.0, True, "dehumidifier", None)  # prevention still active below the start, wall at 68 %
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", ["window", "unserved"])
-async def test_held_secondary_room_with_open_window_or_no_longer_served_stops_the_run(control, monkeypatch, change):
+@pytest.mark.parametrize(
+    ("change", "bath"),
+    [("window", MOLD_70), ("window", ACTIVE_68), ("window", ended(68.0)), ("unserved", ended(68.0))],
+)
+async def test_secondary_room_with_open_window_or_no_longer_served_stops_the_run(control, monkeypatch, change, bath):
+    """Only bath asks: its open window (request still active or ended) or its removal stops the unit at once."""
     manager, rooms, _, _ = control
     manager, humidity = await _night_mold_start(control, monkeypatch, {"bath": MOLD_70})
     if change == "unserved":
         rooms["bed"]["dehumidifier"]["served_area_ids"] = []
     windows = {"bath": True} if change == "window" else {}
-    device = await _step(control, humidity, {"bath": ended(68.0)}, 90, windows=windows)
+    device = await _step(control, humidity, {"bath": bath}, 90, windows=windows)
     assert _services(manager) == ["turn_off"] and device["requesting_rooms"] == []
     assert device["stop_reason"] == ("window" if change == "window" else "disabled")
+
+
+@pytest.mark.asyncio
+async def test_secondary_open_window_drops_only_that_room(control, monkeypatch):
+    both = {"bed": MOLD_70, "bath": MOLD_70}
+    manager, humidity = await _night_mold_start(control, monkeypatch, both)
+    device = await _step(control, humidity, both, 90, windows={"bath": True})
+    assert _services(manager) == [] and device["requesting_rooms"] == ["bed"] and device["reason"] is None
 
 
 @pytest.mark.asyncio
@@ -1766,3 +1781,76 @@ async def test_laundry_handover_at_night_lowers_the_fan_in_the_same_cycle(contro
     await _step(control, humidity, {"bed": MOLD_70}, 30)
     assert "turn_off" not in _services(manager)
     assert _fan_calls(manager) == [("select", "select_option", {"entity_id": "select.fan", "option": "low"})]
+
+
+def test_a_laundry_run_just_started_is_not_shed_before_the_next_cycle(control):
+    manager, _, states, _ = control
+    states["switch.dryer"].state = "on"
+    manager.runtime.clear()
+    manager.load_owned(["switch.dryer"])
+    prepare(control)
+    assert [eid for _, eid in manager.sheddable()] == ["switch.dryer"]
+    manager.start_laundry("switch.dryer", 60)  # no prepare() in between
+    assert manager.sheddable() == []
+
+
+def test_shed_candidates_follow_the_current_ha_state(control):
+    """The last cycle saw the unit off; HA reports it on now (our command took effect)."""
+    manager, _, states, _ = control
+    prepare(control)
+    manager.runtime["switch.dryer"].owned_on = True
+    manager.runtime["switch.dryer"].command = True
+    assert manager.devices["switch.dryer"]["state"] == "off"
+    states["switch.dryer"].state = "on"
+    assert [eid for _, eid in manager.sheddable()] == ["switch.dryer"]
+
+
+@pytest.mark.asyncio
+async def test_select_stuck_on_high_is_retried_then_the_night_run_stops(control, monkeypatch):
+    """Four cycles 90 s apart: LOW three times while it reads HIGH, then the run stops."""
+    manager, rooms, states, _ = control
+    rooms["bed"]["dehumidifier"]["fan_entity"] = "select.fan"
+    states["select.fan"] = SimpleNamespace(state="high", attributes={"options": ["low", "high", "auto"]})
+    monkeypatch.setattr("custom_components.roommind.managers.dehumidifier_manager.night_phase", lambda *args: "night")
+    humidity = {"bed": 60.8, "bath": 55.0}
+    await _step(control, humidity, {"bed": MOLD_70}, 0)
+    assert _services(manager) == ["turn_on"]
+    states["switch.dryer"].state = "on"
+    low = ("select", "select_option", {"entity_id": "select.fan", "option": "low"})
+    sent = []
+    for _ in range(4):
+        manager.hass.services.async_call.reset_mock()
+        device = await _step(control, humidity, {"bed": MOLD_70}, 90)
+        sent.append((_fan_calls(manager), _services(manager)[-1:]))
+    assert sent[:3] == [([low], ["select_option"])] * 3
+    assert sent[3] == ([], ["turn_off"]) and device["reason"] == "night_fan_stuck"
+    assert device["night_fan_unverified"]
+    # The select reads low again (fixed by hand): night runs are allowed again.
+    states["select.fan"].state = "low"
+    states["switch.dryer"].state = "off"
+    device = await _step(control, humidity, {"bed": MOLD_70}, 400)
+    assert device["reason"] is None
+
+
+@pytest.mark.asyncio
+async def test_laundry_without_a_quiet_speed_does_not_start_at_night(control, monkeypatch):
+    manager, rooms, states, _ = control
+    rooms["bed"]["dehumidifier"]["fan_entity"] = "select.fan"
+    states["select.fan"] = SimpleNamespace(state="high", attributes={"options": ["high", "auto"]})
+    monkeypatch.setattr("custom_components.roommind.managers.dehumidifier_manager.night_phase", lambda *args: "night")
+    mold_cycle(control, {"bed": 50.0, "bath": 50.0}, {})
+    manager.start_laundry("switch.dryer", 60)
+    device = await _step(control, {"bed": 50.0, "bath": 50.0}, {}, 30)
+    assert _services(manager) == [] and device["reason"] == "night_no_quiet_speed"
+
+
+@pytest.mark.asyncio
+async def test_input_select_fan_is_commanded_at_night(control, monkeypatch):
+    manager, rooms, states, _ = control
+    rooms["bed"]["dehumidifier"]["fan_entity"] = "input_select.fan"
+    states["input_select.fan"] = SimpleNamespace(state="low", attributes={"options": ["low", "high"]})
+    manager, humidity = await _night_mold_start(control, monkeypatch)
+    states["input_select.fan"].state = "high"  # changed by hand
+    await _step(control, humidity, {"bed": MOLD_70}, 30)
+    calls = [c.args[:3] for c in manager.hass.services.async_call.call_args_list if c.args[0] == "input_select"]
+    assert calls == [("input_select", "select_option", {"entity_id": "input_select.fan", "option": "low"})]

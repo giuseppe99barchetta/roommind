@@ -275,3 +275,47 @@ async def test_overload_sheds_the_only_running_mold_dehumidifier_within_its_mini
     assert services() == [] and device["reason"] == "power_shed"
     device = await cycle(280)  # hold over, min_off from the OFF seen 280 s ago
     assert services() == [] and device["reason"] == "min_off"
+
+
+@pytest.mark.asyncio
+async def test_overload_sheds_a_unit_ha_reports_on_before_the_coordinator_saw_it(hass, mock_config_entry, monkeypatch):
+    """Only automatic load; HA reports it ON 30 s after the start, the overload is confirmed in that same cycle."""
+    from unittest.mock import patch
+
+    clock = [10_000.0]
+    monkeypatch.setattr("custom_components.roommind.managers.dehumidifier_manager.monotonic", lambda: clock[0])
+    monkeypatch.setattr("custom_components.roommind.managers.dehumidifier_manager.time", lambda: clock[0])
+    settings = {"mold_prevention_enabled": True, "mold_prevention_sustained_minutes": 0}
+    coordinator, store, room = setup_control(hass, mock_config_entry, mode="off", settings=settings)
+    room["humidity_comfort_enabled"] = False
+    area = room["area_id"]
+    overload = [False]
+    monkeypatch.setattr(coordinator._power_budget_manager, "overload_confirmed", lambda: overload[0])
+
+    def unit(state):
+        hass.states.get = MagicMock(
+            side_effect=make_mock_states_get(
+                temp="19.0", humidity="61", outdoor_temp="10", extra={"switch.dryer": (state, {})}
+            )
+        )
+
+    async def cycle(seconds):
+        clock[0] += seconds
+        with (
+            patch(
+                "custom_components.roommind.managers.mold_manager.calculate_mold_risk", return_value=("warning", 72.0)
+            ),
+            patch("custom_components.roommind.coordinator.async_send_mold_notification", AsyncMock()),
+        ):
+            return (await coordinator._async_update_data())["rooms"][area]["dehumidifier"]["devices"][0]
+
+    unit("off")
+    await cycle(0)
+    assert [c.args[1] for c in hass.services.async_call.call_args_list if c.args[0] == "switch"] == ["turn_on"]
+    hass.services.async_call.reset_mock()
+    unit("on")
+    store.get_settings.return_value = {**store.get_settings.return_value, "power_budget_enabled": True}
+    overload[0] = True
+    device = await cycle(30)
+    assert [c.args[1] for c in hass.services.async_call.call_args_list if c.args[0] == "switch"] == ["turn_off"]
+    assert device["stop_reason"] == "power_shed"
