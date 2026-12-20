@@ -351,7 +351,18 @@ class MoldManager:
         # A dedicated dehumidifier follows the same rule; pre-night drying happens in its manager.
         serious = p_level == MOLD_RISK_CRITICAL or (exposure_hours or 0.0) >= MOLD_EXPOSURE_HIGH_HOURS
         # A quiet dedicated unit may already act on a warning wall; its manager spaces those runs out.
-        quiet_night = night_phase == "night" and not (serious or (can_dehumidifier and p_level == MOLD_RISK_WARNING))
+        # A started dehumidifier run is not cut by the night: it holds its minimum run, then down to 65 %.
+        night_held = (
+            can_dehumidifier
+            and activated
+            and (
+                p_srh >= MOLD_SURFACE_RH_WARNING - MOLD_HYSTERESIS
+                or now - self._prevention_started.get(area_id, now) < MOLD_PREVENTION_MIN_RUN_MINUTES * 60
+            )
+        )
+        quiet_night = night_phase == "night" and not (
+            serious or night_held or (can_dehumidifier and p_level == MOLD_RISK_WARNING)
+        )
         # An open window ends the session without a retry pause: nothing can
         # be dried meanwhile, so it must not burn the session's runtime cap.
         # Risk timers keep running and prevention resumes once it closes.

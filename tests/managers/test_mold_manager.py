@@ -985,3 +985,100 @@ async def test_with_an_outdoor_temperature_decisions_are_unchanged(hass, temp, r
                 out.append((r.risk_level, r.surface_rh, r.prevention_active, r.prevention_strategy))
             results.append(out)
     assert results[0] == results[1]
+
+
+async def _night_run(mm, clock, risk, steps, phases=None):
+    """Feed (seconds, risk_level, surface_rh) steps at night with a dedicated dehumidifier."""
+    settings = {"mold_prevention_enabled": True, "mold_prevention_sustained_minutes": 0}
+    out = []
+    for t, level, srh in steps:
+        clock.time.return_value = 1000 + t
+        risk.return_value = (level, srh)
+        night = (phases or {}).get(t, "night")
+        r = await mm.evaluate("bed", "Bed", 19.0, 60.8, 5, settings, can_dehumidifier=True, night_phase=night)
+        out.append(r.prevention_active)
+    return out
+
+
+@pytest.mark.asyncio
+async def test_night_mold_run_of_0052_is_not_cut_after_three_minutes(mm):
+    """Real case: wall 70 % at 00:52 started a night run, 69.x % at 00:55 must not stop it."""
+    with (
+        patch("custom_components.roommind.managers.mold_manager.calculate_mold_risk") as risk,
+        patch("custom_components.roommind.managers.mold_manager.time") as clock,
+        patch("custom_components.roommind.managers.mold_manager.dismiss_mold_notification"),
+    ):
+        steps = [(0, "warning", 70.0), (180, "ok", 69.4), (1500, "ok", 66.0), (2400, "ok", 65.0), (2580, "ok", 64.9)]
+        assert await _night_run(mm, clock, risk, steps) == [True, True, True, True, False]
+
+
+@pytest.mark.asyncio
+async def test_night_mold_run_keeps_minimum_run_then_stops_below_65(mm):
+    with (
+        patch("custom_components.roommind.managers.mold_manager.calculate_mold_risk") as risk,
+        patch("custom_components.roommind.managers.mold_manager.time") as clock,
+        patch("custom_components.roommind.managers.mold_manager.dismiss_mold_notification"),
+    ):
+        steps = [(0, "warning", 70.0), (120, "ok", 63.0), (599, "ok", 63.0), (600, "ok", 63.0)]
+        assert await _night_run(mm, clock, risk, steps) == [True, True, True, False]
+
+
+@pytest.mark.asyncio
+async def test_night_mold_oscillating_around_70_does_not_restart_below_it(mm):
+    with (
+        patch("custom_components.roommind.managers.mold_manager.calculate_mold_risk") as risk,
+        patch("custom_components.roommind.managers.mold_manager.time") as clock,
+        patch("custom_components.roommind.managers.mold_manager.dismiss_mold_notification"),
+    ):
+        steps = [
+            (0, "warning", 70.0),
+            (700, "ok", 64.0),  # stopped at the lower threshold
+            (900, "ok", 69.9),  # back near 70: no new run
+            (1100, "ok", 67.0),
+            (1300, "warning", 70.0),  # a new run only at 70
+        ]
+        assert await _night_run(mm, clock, risk, steps) == [True, False, False, False, True]
+
+
+@pytest.mark.asyncio
+async def test_day_mold_run_continues_into_the_night_until_65(mm):
+    with (
+        patch("custom_components.roommind.managers.mold_manager.calculate_mold_risk") as risk,
+        patch("custom_components.roommind.managers.mold_manager.time") as clock,
+        patch("custom_components.roommind.managers.mold_manager.dismiss_mold_notification"),
+    ):
+        phases = {0: None, 900: "night", 1200: "night"}
+        steps = [(0, "ok", 67.0), (900, "ok", 66.0), (1200, "ok", 64.0)]
+        assert await _night_run(mm, clock, risk, steps, phases=phases) == [True, True, False]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stop", ["window_open", "automation_off", "no_reading"])
+async def test_night_mold_run_safety_stops_before_minimum_run(mm, stop):
+    settings = {"mold_prevention_enabled": True, "mold_prevention_sustained_minutes": 0}
+    with (
+        patch("custom_components.roommind.managers.mold_manager.calculate_mold_risk", return_value=("warning", 72.0)),
+        patch("custom_components.roommind.managers.mold_manager.time") as clock,
+        patch("custom_components.roommind.managers.mold_manager.dismiss_mold_notification"),
+    ):
+        clock.time.return_value = 1000
+        r = await mm.evaluate("bed", "Bed", 19.0, 62, 5, settings, can_dehumidifier=True, night_phase="night")
+        assert r.prevention_active
+        clock.time.return_value = 1060
+        kwargs = {"window_open": stop == "window_open", "automation_enabled": stop != "automation_off"}
+        humidity = None if stop == "no_reading" else 62
+        r = await mm.evaluate(
+            "bed", "Bed", 19.0, humidity, 5, settings, can_dehumidifier=True, night_phase="night", **kwargs
+        )
+        assert not r.prevention_active
+
+
+@pytest.mark.asyncio
+async def test_after_restart_a_night_run_resumes_only_at_70(hass):
+    """Prevention state is not persisted: a fresh manager at night waits for the start threshold."""
+    with (
+        patch("custom_components.roommind.managers.mold_manager.calculate_mold_risk") as risk,
+        patch("custom_components.roommind.managers.mold_manager.time") as clock,
+    ):
+        fresh = MoldManager(hass)
+        assert await _night_run(fresh, clock, risk, [(0, "ok", 68.0), (60, "warning", 70.5)]) == [False, True]

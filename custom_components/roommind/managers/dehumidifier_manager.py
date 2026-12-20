@@ -851,7 +851,7 @@ class DehumidifierManager:
         if (
             not desired
             and on
-            and reason is None
+            and reason in (None, "night")  # quiet hours finish a started run; safety reasons stop it
             and now - runtime.on_since < device["config"].get("min_run_minutes", 5) * 60
         ):
             desired = True

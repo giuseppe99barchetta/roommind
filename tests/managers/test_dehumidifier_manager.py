@@ -1384,3 +1384,95 @@ async def test_owned_state_tracks_manual_mode_and_release(control):
     assert manager.owned_state() == ["switch.dryer"]
     await manager.release(rooms["bed"]["dehumidifier"], None, True)
     assert manager.owned_state() == []
+
+
+MOLD_70 = ("warning", 70.0, True, "dehumidifier", None)
+
+
+async def _night_mold_start(control, monkeypatch, molds=None, min_run=20):
+    """At night start a mold run for the host (real case of 00:52) and acknowledge the ON."""
+    manager, rooms, states, clock = control
+    monkeypatch.setattr("custom_components.roommind.managers.dehumidifier_manager.night_phase", lambda *args: "night")
+    rooms["bed"]["dehumidifier"]["min_run_minutes"] = min_run
+    humidity = {"bed": 60.8, "bath": 55.0}
+    prepare(control, humidity, molds or {"bed": MOLD_70})
+    await manager.apply(PowerBudgetManager())
+    assert manager.hass.services.async_call.call_args.args[1] == "turn_on"
+    assert manager.devices["switch.dryer"]["start_reason"] == "mold"
+    states["switch.dryer"].state = "on"
+    rooms["bed"]["dehumidifier"]["min_off_minutes"] = 5
+    manager.hass.services.async_call.reset_mock()
+    return manager, humidity
+
+
+@pytest.mark.asyncio
+async def test_night_mold_run_ending_its_request_keeps_the_minimum_run(control, monkeypatch):
+    """00:55 case: the request ends after 3 minutes; the run lasts min_run, then stops for the night."""
+    manager, humidity = await _night_mold_start(control, monkeypatch)
+    clock = control[3]
+    clock[0] += 180
+    prepare(control, humidity)
+    await manager.apply(PowerBudgetManager())
+    manager.hass.services.async_call.assert_not_awaited()
+    assert manager.devices["switch.dryer"]["reason"] == "min_run"
+    clock[0] += 20 * 60  # min_run counts from the ON seen at +180 s
+    prepare(control, humidity)
+    await manager.apply(PowerBudgetManager())
+    assert manager.hass.services.async_call.call_args.args[1] == "turn_off"
+    assert manager.devices["switch.dryer"]["stop_reason"] == "night"
+
+
+@pytest.mark.asyncio
+async def test_night_mold_run_window_stops_before_minimum_run_then_min_off(control, monkeypatch):
+    manager, humidity = await _night_mold_start(control, monkeypatch)
+    states, clock = control[2], control[3]
+    clock[0] += 120
+    prepare(control, humidity, {"bed": MOLD_70}, windows={"bed": True})
+    await manager.apply(PowerBudgetManager())
+    assert manager.hass.services.async_call.call_args.args[1] == "turn_off"
+    assert manager.devices["switch.dryer"]["stop_reason"] == "window"
+    states["switch.dryer"].state = "off"
+    manager.hass.services.async_call.reset_mock()
+    clock[0] += 61
+    prepare(control, humidity, {"bed": MOLD_70})
+    await manager.apply(PowerBudgetManager())
+    manager.hass.services.async_call.assert_not_awaited()
+    assert manager.devices["switch.dryer"]["reason"] == "min_off"
+
+
+@pytest.mark.asyncio
+async def test_night_mold_run_stops_at_once_when_the_sensor_is_lost(control, monkeypatch):
+    manager, _ = await _night_mold_start(control, monkeypatch)
+    control[3][0] += 120
+    prepare(control, {"bed": None, "bath": 55.0})
+    await manager.apply(PowerBudgetManager())
+    assert manager.hass.services.async_call.call_args.args[1] == "turn_off"
+    assert manager.devices["switch.dryer"]["stop_reason"] == "sensor"
+
+
+@pytest.mark.asyncio
+async def test_night_mold_requests_from_two_rooms_share_one_device(control, monkeypatch):
+    molds = {"bed": MOLD_70, "bath": MOLD_70}
+    manager, humidity = await _night_mold_start(control, monkeypatch, molds)
+    assert manager.devices["switch.dryer"]["requesting_rooms"] == ["bath", "bed"]
+    # One room is done: the other's valid request keeps the device running, past min_run too.
+    control[3][0] += 30 * 60
+    prepare(control, humidity, {"bath": MOLD_70})
+    await manager.apply(PowerBudgetManager())
+    manager.hass.services.async_call.assert_not_awaited()
+    assert manager.devices["switch.dryer"]["requesting_rooms"] == ["bath"]
+    assert manager.devices["switch.dryer"]["reason"] is None
+
+
+@pytest.mark.asyncio
+async def test_night_manual_run_and_user_off_are_respected(control, monkeypatch):
+    manager, humidity = await _night_mold_start(control, monkeypatch)
+    states, clock = control[2], control[3]
+    clock[0] += 61
+    prepare(control, humidity, {"bed": MOLD_70})  # the ON is seen
+    clock[0] += 60
+    states["switch.dryer"].state = "off"  # the user switches our night run off
+    prepare(control, humidity, {"bed": MOLD_70})
+    await manager.apply(PowerBudgetManager())
+    manager.hass.services.async_call.assert_not_awaited()
+    assert manager.devices["switch.dryer"]["reason"] == "user_off"
