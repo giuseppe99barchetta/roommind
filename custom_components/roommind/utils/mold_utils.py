@@ -19,6 +19,7 @@ from ..const import (
     AIRING_MIN_INDOOR_RH,
     DEFAULT_MOLD_F_RSI,
     DEFAULT_MOLD_PREVENTION_DRY_MIN_TEMPERATURE,
+    MOLD_HYSTERESIS,
     MOLD_OUTDOOR_TAU_SECONDS,
     MOLD_RISK_CRITICAL,
     MOLD_RISK_OK,
@@ -229,3 +230,9 @@ def dry_start_temperature(settings: dict) -> float:
         DEFAULT_MOLD_PREVENTION_DRY_MIN_TEMPERATURE,
         float(settings.get("mold_prevention_dry_min_temperature", DEFAULT_MOLD_PREVENTION_DRY_MIN_TEMPERATURE)),
     )
+
+
+def night_dehumidify_band(settings: dict) -> tuple[float, float]:
+    """Wall RH (%) that starts a dedicated dehumidifier's mold run at night, and the RH it stops at."""
+    start = float(settings.get("mold_night_start_rh", MOLD_SURFACE_RH_WARNING))
+    return start, start - float(settings.get("mold_night_hysteresis", MOLD_HYSTERESIS))

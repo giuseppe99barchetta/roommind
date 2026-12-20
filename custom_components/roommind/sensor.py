@@ -328,6 +328,11 @@ def dehumidifier_status(status: dict | None) -> tuple[str, dict[str, Any]]:
         "stop_reason": device.get("stop_reason"),
         "laundry_until": device.get("laundry_until"),
         "overdry_until": device.get("overdry_until"),
+        "mold_night": device.get("mold_night", False),
+        "min_run_until": device.get("min_run_until"),
+        "min_off_until": device.get("min_off_until"),
+        "mold_persistent": device.get("mold_persistent", False),
+        "night_fan_unverified": device.get("night_fan_unverified", False),
         "today": device.get("today"),
         "yesterday": device.get("yesterday"),
     }

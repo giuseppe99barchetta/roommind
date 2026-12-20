@@ -341,6 +341,8 @@ _SETTINGS_SAVE_FIELDS = (
     "mold_prevention_sustained_minutes",
     "mold_prevention_dehumidification_enabled",
     "mold_prevention_dry_min_temperature",
+    "mold_night_start_rh",
+    "mold_night_hysteresis",
     "mold_prevention_notify_enabled",
     "mold_prevention_notify_targets",
     "window_open_notification_minutes",
@@ -1279,6 +1281,8 @@ SETTINGS_SAVE_SCHEMA = {
     vol.Optional("mold_prevention_intensity"): vol.In(["light", "medium", "strong"]),
     vol.Optional("mold_prevention_dehumidification_enabled"): bool,
     vol.Optional("mold_prevention_dry_min_temperature"): vol.All(_FLOAT, vol.Range(min=15, max=30)),
+    vol.Optional("mold_night_start_rh"): vol.All(_FLOAT, vol.Range(min=60, max=90)),
+    vol.Optional("mold_night_hysteresis"): vol.All(_FLOAT, vol.Range(min=1, max=15)),
     vol.Optional("mold_prevention_reheat_enabled"): bool,
     vol.Optional("mold_prevention_notify_enabled"): bool,
     vol.Optional("mold_prevention_notify_targets"): [

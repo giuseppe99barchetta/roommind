@@ -531,6 +531,8 @@ export interface GlobalSettings extends Partial<PetSettings>, Partial<AdaptiveSe
   mold_prevention_sustained_minutes?: number;
   mold_prevention_dehumidification_enabled?: boolean;
   mold_prevention_dry_min_temperature?: number;
+  mold_night_start_rh?: number;
+  mold_night_hysteresis?: number;
   mold_prevention_notify_enabled?: boolean;
   mold_prevention_notify_targets?: NotificationTarget[];
   window_open_notification_minutes?: number;

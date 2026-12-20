@@ -728,10 +728,11 @@ async def test_night_ac_dry_only_when_serious(mm):
         # An early-risk wall (65-70 %) waits for the day; by day it is dried.
         early = await mm.evaluate("f", "F", 18.0, 67, 5, settings, can_dehumidifier=True, night_phase="night")
         assert not early.prevention_active
+        # A high exposure does not bypass the dedicated unit's night start threshold.
         exposed = await mm.evaluate(
             "i", "I", 18.0, 67, 5, settings, can_dehumidifier=True, night_phase="night", exposure_hours=30.0
         )
-        assert exposed.prevention_strategy == "dehumidifier"
+        assert not exposed.prevention_active
         day = await mm.evaluate("g", "G", 18.0, 67, 5, settings, can_dehumidifier=True)
         assert day.prevention_strategy == "dehumidifier"
     with patch("custom_components.roommind.managers.mold_manager.calculate_mold_risk", return_value=("critical", 85.0)):
@@ -987,15 +988,17 @@ async def test_with_an_outdoor_temperature_decisions_are_unchanged(hass, temp, r
     assert results[0] == results[1]
 
 
-async def _night_run(mm, clock, risk, steps, phases=None):
+async def _night_run(mm, clock, risk, steps, phases=None, exposure=None, extra=None):
     """Feed (seconds, risk_level, surface_rh) steps at night with a dedicated dehumidifier."""
-    settings = {"mold_prevention_enabled": True, "mold_prevention_sustained_minutes": 0}
+    settings = {"mold_prevention_enabled": True, "mold_prevention_sustained_minutes": 0, **(extra or {})}
     out = []
     for t, level, srh in steps:
         clock.time.return_value = 1000 + t
         risk.return_value = (level, srh)
         night = (phases or {}).get(t, "night")
-        r = await mm.evaluate("bed", "Bed", 19.0, 60.8, 5, settings, can_dehumidifier=True, night_phase=night)
+        r = await mm.evaluate(
+            "bed", "Bed", 19.0, 60.8, 5, settings, can_dehumidifier=True, night_phase=night, exposure_hours=exposure
+        )
         out.append(r.prevention_active)
     return out
 
@@ -1008,19 +1011,33 @@ async def test_night_mold_run_of_0052_is_not_cut_after_three_minutes(mm):
         patch("custom_components.roommind.managers.mold_manager.time") as clock,
         patch("custom_components.roommind.managers.mold_manager.dismiss_mold_notification"),
     ):
-        steps = [(0, "warning", 70.0), (180, "ok", 69.4), (1500, "ok", 66.0), (2400, "ok", 65.0), (2580, "ok", 64.9)]
+        steps = [(0, "warning", 70.0), (180, "ok", 69.4), (1500, "ok", 66.0), (2400, "ok", 65.1), (2580, "ok", 65.0)]
         assert await _night_run(mm, clock, risk, steps) == [True, True, True, True, False]
 
 
 @pytest.mark.asyncio
-async def test_night_mold_run_keeps_minimum_run_then_stops_below_65(mm):
+@pytest.mark.parametrize("exposure", [None, 30.0])
+async def test_night_mold_request_ends_at_65_also_with_a_high_exposure(mm, exposure):
+    """The minimum run is the dehumidifier manager's (from the unit's ON): the request itself ends at <= 65 %."""
     with (
         patch("custom_components.roommind.managers.mold_manager.calculate_mold_risk") as risk,
         patch("custom_components.roommind.managers.mold_manager.time") as clock,
         patch("custom_components.roommind.managers.mold_manager.dismiss_mold_notification"),
     ):
-        steps = [(0, "warning", 70.0), (120, "ok", 63.0), (599, "ok", 63.0), (600, "ok", 63.0)]
-        assert await _night_run(mm, clock, risk, steps) == [True, True, True, False]
+        steps = [(0, "warning", 70.0), (120, "ok", 63.0), (240, "ok", 67.0)]
+        assert await _night_run(mm, clock, risk, steps, exposure=exposure) == [True, False, False]
+
+
+@pytest.mark.asyncio
+async def test_night_thresholds_are_settings(mm):
+    with (
+        patch("custom_components.roommind.managers.mold_manager.calculate_mold_risk") as risk,
+        patch("custom_components.roommind.managers.mold_manager.time") as clock,
+        patch("custom_components.roommind.managers.mold_manager.dismiss_mold_notification"),
+    ):
+        band = {"mold_night_start_rh": 72.0, "mold_night_hysteresis": 3.0}
+        steps = [(0, "warning", 71.0), (60, "warning", 72.0), (120, "ok", 69.1), (180, "ok", 69.0)]
+        assert await _night_run(mm, clock, risk, steps, extra=band) == [False, True, True, False]
 
 
 @pytest.mark.asyncio

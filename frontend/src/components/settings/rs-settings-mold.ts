@@ -20,6 +20,8 @@ export class RsSettingsMold extends RsSettingsBase {
   @property({ type: Number }) public moldPreventionSustainedMinutes = 15;
   @property({ type: Boolean }) public moldPreventionDehumidificationEnabled = true;
   @property({ type: Number }) public moldPreventionDryMinTemperature = 23;
+  @property({ type: Number }) public moldNightStartRh = 70;
+  @property({ type: Number }) public moldNightHysteresis = 5;
 
   render() {
     const l = this.hass.language;
@@ -108,6 +110,26 @@ export class RsSettingsMold extends RsSettingsBase {
                       .value=${this.moldPreventionDryMinTemperature}
                       @value-changed=${(e: CustomEvent<{ value: number }>) =>
                         this._fire("moldPreventionDryMinTemperature", e.detail.value)}
+                    ></rs-number-field>
+                    <rs-number-field
+                      .label=${localize("mold.night_start_rh", l)}
+                      suffix="%"
+                      .hint=${localize("mold.night_start_rh_hint", l)}
+                      .min=${60}
+                      .max=${90}
+                      .value=${this.moldNightStartRh}
+                      @value-changed=${(e: CustomEvent<{ value: number }>) =>
+                        this._fire("moldNightStartRh", e.detail.value)}
+                    ></rs-number-field>
+                    <rs-number-field
+                      .label=${localize("mold.night_hysteresis", l)}
+                      suffix="%"
+                      .hint=${localize("mold.night_hysteresis_hint", l)}
+                      .min=${1}
+                      .max=${15}
+                      .value=${this.moldNightHysteresis}
+                      @value-changed=${(e: CustomEvent<{ value: number }>) =>
+                        this._fire("moldNightHysteresis", e.detail.value)}
                     ></rs-number-field>
                   </div>`
                 : nothing}

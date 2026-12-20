@@ -38,6 +38,7 @@ from ..utils.mold_utils import (
     calculate_mold_risk,
     dry_start_temperature,
     estimate_surface_temp,
+    night_dehumidify_band,
     smooth_outdoor,
 )
 from ..utils.notification_utils import (
@@ -348,21 +349,17 @@ class MoldManager:
             self._prevention_cooldown_until[area_id] = now + retry * 60
         # At night the AC compressor only runs for a serious risk: a critical
         # wall or one that spent many hours near condensation this week.
-        # A dedicated dehumidifier follows the same rule; pre-night drying happens in its manager.
+        # A dedicated dehumidifier has its own night band below; pre-night drying happens in its manager.
         serious = p_level == MOLD_RISK_CRITICAL or (exposure_hours or 0.0) >= MOLD_EXPOSURE_HIGH_HOURS
-        # A quiet dedicated unit may already act on a warning wall; its manager spaces those runs out.
-        # A started dehumidifier run is not cut by the night: it holds its minimum run, then down to 65 %.
-        night_held = (
-            can_dehumidifier
-            and activated
-            and (
-                p_srh >= MOLD_SURFACE_RH_WARNING - MOLD_HYSTERESIS
-                or now - self._prevention_started.get(area_id, now) < MOLD_PREVENTION_MIN_RUN_MINUTES * 60
+        if use_dehumidifier:
+            # A quiet dedicated unit starts from the night threshold (also with a high exposure) and a
+            # started run holds until the wall is down to the stop threshold; its manager keeps the minimum run.
+            night_start, night_stop = night_dehumidify_band(settings)
+            quiet_night = night_phase == "night" and not (p_srh >= night_start or (activated and p_srh > night_stop))
+        else:
+            quiet_night = night_phase == "night" and not (
+                serious or (can_dehumidifier and p_level == MOLD_RISK_WARNING)
             )
-        )
-        quiet_night = night_phase == "night" and not (
-            serious or night_held or (can_dehumidifier and p_level == MOLD_RISK_WARNING)
-        )
         # An open window ends the session without a retry pause: nothing can
         # be dried meanwhile, so it must not burn the session's runtime cap.
         # Risk timers keep running and prevention resumes once it closes.

@@ -525,7 +525,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         # Mold risk tracking
         self._mold_manager = MoldManager(hass)
         self._dehumidifier_manager = DehumidifierManager(hass)
-        self._dehumidifier_owned_saved: list[str] = []
+        self._dehumidifier_owned_saved: list[str | dict] = []
         self._humidity_sensor_snapshot: dict = {}
         self._humidity_mold_snapshot: dict = {}
         # AC power history + adaptive consumption prediction

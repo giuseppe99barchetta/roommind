@@ -109,6 +109,8 @@ export class RsSettings extends LitElement {
   @state() private _moldPreventionSustainedMinutes = 15;
   @state() private _moldPreventionDehumidificationEnabled = true;
   @state() private _moldPreventionDryMinTemperature = 23;
+  @state() private _moldNightStartRh = 70;
+  @state() private _moldNightHysteresis = 5;
   @state() private _moldPreventionNotify = false;
   @state() private _windowOpenNotificationMinutes = 0;
   @state() private _compressorGroups: CompressorGroup[] = [];
@@ -223,6 +225,8 @@ export class RsSettings extends LitElement {
       this._moldPreventionDehumidificationEnabled =
         s.mold_prevention_dehumidification_enabled ?? true;
       this._moldPreventionDryMinTemperature = s.mold_prevention_dry_min_temperature ?? 22;
+      this._moldNightStartRh = s.mold_night_start_rh ?? 70;
+      this._moldNightHysteresis = s.mold_night_hysteresis ?? 5;
       this._moldPreventionNotify = s.mold_prevention_notify_enabled ?? false;
       this._windowOpenNotificationMinutes = s.window_open_notification_minutes ?? 0;
       this._compressorGroups = s.compressor_groups ?? [];
@@ -502,6 +506,8 @@ export class RsSettings extends LitElement {
           .moldPreventionSustainedMinutes=${this._moldPreventionSustainedMinutes}
           .moldPreventionDehumidificationEnabled=${this._moldPreventionDehumidificationEnabled}
           .moldPreventionDryMinTemperature=${this._moldPreventionDryMinTemperature}
+          .moldNightStartRh=${this._moldNightStartRh}
+          .moldNightHysteresis=${this._moldNightHysteresis}
           @setting-changed=${this._onSettingChanged}
         ></rs-settings-mold>
       </div>
@@ -929,6 +935,8 @@ export class RsSettings extends LitElement {
       mold_prevention_sustained_minutes: this._moldPreventionSustainedMinutes,
       mold_prevention_dehumidification_enabled: this._moldPreventionDehumidificationEnabled,
       mold_prevention_dry_min_temperature: this._moldPreventionDryMinTemperature,
+      mold_night_start_rh: this._moldNightStartRh,
+      mold_night_hysteresis: this._moldNightHysteresis,
       mold_prevention_notify_enabled: this._moldPreventionNotify,
       mold_prevention_notify_targets: this._moldPreventionNotify
         ? this._moldNotificationTargets.filter((t) => t.entity_id)

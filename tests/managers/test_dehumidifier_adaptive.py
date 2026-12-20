@@ -127,10 +127,16 @@ async def test_laundry_runs_regardless_of_humidity_with_its_mode_and_fan(ctl):
     ctl.states["humidifier.dry"].attributes["mode"] = "clothes_dry"
     ctl.clock[0] += 61
     ctl.m.hass.services.async_call.reset_mock()
-    ctl.phase[0] = "night"  # explicit laundry ignores quiet hours
     ctl.cycle(40.0, molds={})
     await ctl.m.apply(PowerBudgetManager())
-    assert calls(ctl.m, "select_option") == [{"entity_id": "select.fan", "option": "high"}]
+    assert calls(ctl.m, "select_option") == [{"entity_id": "select.fan", "option": "high"}]  # its own speed
+    ctl.states["select.fan"].state = "high"
+    ctl.clock[0] += 61
+    ctl.m.hass.services.async_call.reset_mock()
+    ctl.phase[0] = "night"  # laundry keeps running in quiet hours, but at the quiet speed
+    ctl.cycle(40.0, molds={})
+    await ctl.m.apply(PowerBudgetManager())
+    assert calls(ctl.m, "select_option") == [{"entity_id": "select.fan", "option": "low"}]
 
 
 @pytest.mark.asyncio

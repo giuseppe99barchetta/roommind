@@ -194,6 +194,7 @@ DEFAULT_MOLD_SUSTAINED_MINUTES = 30  # minutes risk must persist before notifica
 DEFAULT_MOLD_PREVENTION_SUSTAINED_MINUTES = 60  # surface risk must persist before automatic activation
 MOLD_PREVENTION_CRITICAL_SUSTAINED_MINUTES = 10  # critical risk responds faster
 MOLD_PREVENTION_MIN_RUN_MINUTES = 10  # avoid short automatic dry cycles
+MOLD_DEHUMIDIFIER_MIN_RUN_MINUTES = 20  # a dedicated unit's mold run, at least (a longer min_run_minutes wins)
 MOLD_PREVENTION_MAX_RUN_MINUTES = 30  # re-evaluate rather than cooling indefinitely
 MOLD_PREVENTION_RETRY_MINUTES = 60  # avoid repeated cycles in persistent humidity
 DEFAULT_MOLD_COOLDOWN_MINUTES = 60  # minutes between repeated notifications per room

@@ -1610,6 +1610,8 @@ async def test_save_settings_mold_fields(ws_hass, store, connection):
         "mold_prevention_intensity": "strong",
         "mold_prevention_dehumidification_enabled": False,
         "mold_prevention_dry_min_temperature": 22.5,
+        "mold_night_start_rh": 72,
+        "mold_night_hysteresis": 4,
         "mold_prevention_notify_enabled": True,
         "mold_prevention_notify_targets": [],
     }
@@ -1628,6 +1630,7 @@ async def test_save_settings_mold_fields(ws_hass, store, connection):
     assert "mold_prevention_intensity" not in settings  # legacy key: accepted, ignored
     assert settings["mold_prevention_dehumidification_enabled"] is False
     assert settings["mold_prevention_dry_min_temperature"] == 22.5
+    assert (settings["mold_night_start_rh"], settings["mold_night_hysteresis"]) == (72, 4)
 
 
 @pytest.mark.asyncio

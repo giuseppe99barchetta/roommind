@@ -158,3 +158,58 @@ async def test_laundry_on_unknown_device_is_refused(hass, mock_config_entry):
     await coordinator._async_update_data()
     with pytest.raises(ServiceValidationError):
         await coordinator.async_start_laundry("switch.other", 60)
+
+
+@pytest.mark.asyncio
+async def test_night_mold_run_survives_a_reload_and_keeps_its_minimum_run(hass, mock_config_entry, monkeypatch):
+    """Integrated sequence of the 00:52 case: start, ON seen 30 s later, wall dips, reload, stop at 65 %."""
+    from unittest.mock import patch
+
+    clock = [10_000.0]
+    monkeypatch.setattr("custom_components.roommind.managers.dehumidifier_manager.monotonic", lambda: clock[0])
+    monkeypatch.setattr("custom_components.roommind.managers.dehumidifier_manager.time", lambda: clock[0])
+    settings = {"mold_prevention_enabled": True, "mold_prevention_sustained_minutes": 0}
+    coordinator, store, room = setup_control(hass, mock_config_entry, mode="off", settings=settings)
+    room.update(night_mode_enabled=True, night_start="00:00", night_end="23:59", humidity_comfort_enabled=False)
+    area = room["area_id"]
+
+    def unit(state):
+        hass.states.get = MagicMock(
+            side_effect=make_mock_states_get(
+                temp="19.0", humidity="61", outdoor_temp="10", extra={"switch.dryer": (state, {})}
+            )
+        )
+
+    def services():
+        names = [c.args[1] for c in hass.services.async_call.call_args_list if c.args[0] == "switch"]
+        hass.services.async_call.reset_mock()
+        return names
+
+    async def cycle(surface, seconds, *, level="ok"):
+        clock[0] += seconds
+        with patch(
+            "custom_components.roommind.managers.mold_manager.calculate_mold_risk", return_value=(level, surface)
+        ):
+            return (await coordinator._async_update_data())["rooms"][area]["dehumidifier"]
+
+    unit("off")
+    status = await cycle(70.0, 0, level="warning")
+    assert services() == ["turn_on"] and status["request"] == "mold"
+    unit("on")
+    status = await cycle(70.0, 30, level="warning")  # the ON is seen 30 s later
+    assert services() == [] and status["devices"][0]["mold_night"]
+    status = await cycle(64.0, 150)  # 00:55: the wall dips, the minimum run holds
+    assert services() == [] and status["devices"][0]["requesting_rooms"] == [area]
+    saved = _owned_saves(store)[-1]["dehumidifier_owned"]
+    assert saved[0]["mold_rooms"] == [area]
+
+    # Reload: a new coordinator with what was persisted, the unit still running.
+    store.get_settings.return_value = {**store.get_settings.return_value, "dehumidifier_owned": saved}
+    coordinator = _create_coordinator(hass, mock_config_entry)
+    status = await cycle(68.0, 60)
+    assert services() == [] and status["devices"][0]["requesting_rooms"] == [area]
+    assert status["devices"][0]["start_reason"] == "mold"
+    status = await cycle(66.0, 20 * 60)  # minimum run over, wall still above 65 %
+    assert services() == []
+    status = await cycle(65.0, 60)
+    assert services() == ["turn_off"] and status["devices"][0]["stop_reason"] == "night"
