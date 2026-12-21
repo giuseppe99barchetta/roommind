@@ -58,7 +58,13 @@ with the `roommind.start_laundry` action. It runs for the configured duration
 card does the same. While it runs, the room's humidity, quiet hours and automatic
 control are ignored. It uses its own native mode (for example `clothes_dry`, if
 the device offers one) and its own fan speed. At night it asks for a quiet fan speed, but runs on if
-the device has none or does not take it. It pauses for an open window, a full
+the device has none or does not take it. Because some laundry modes lock the fan on
+high, at night the run first changes to the **start mode**, or else to the device's
+`manual` mode, and goes back to the laundry mode in the morning if time is left.
+Automatic night runs avoid the laundry mode in the same way, and it is not restored
+at night when a laundry run ends. If you had started the device yourself in that
+mode, it comes back in the morning. This needs a fan speed entity.
+It pauses for an open window, a full
 tank or the power budget, and resumes by itself. Its time stands still while it is
 paused (for up to 24 hours). It survives a restart. When it
 ends, through the timer or `roommind.stop_laundry`, the device's previous mode,

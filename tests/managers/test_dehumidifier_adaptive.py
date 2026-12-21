@@ -345,3 +345,361 @@ def test_usage_persists_and_rolls_over(ctl):
     assert "today" not in fresh.learned["humidifier.x"]
     ctl.m.learned["humidifier.dry"]["today"]["date"] = "1999-01-01"
     assert ctl.cycle(50.0, molds={})["yesterday"] is None  # a gap of days is not "yesterday"
+
+
+# --- laundry at night on a unit whose laundry mode locks the fan ----------------------------------
+
+
+def _midea(ctl, *, start_mode="", modes=("manual", "auto", "clothes_dry"), refuses_mode=False, fan_works=True):
+    """A unit that obeys, but keeps the fan on high in clothes_dry (and always when *fan_works* is false)."""
+    unit, fan = ctl.states["humidifier.dry"], ctl.states["select.fan"]
+    unit.attributes.update(mode="auto", available_modes=list(modes))
+    ctl.rooms["bed"]["dehumidifier"]["start_mode"] = start_mode
+    fan.state = "high"
+
+    async def call(domain, service, data, **kwargs):
+        if service in ("turn_on", "turn_off"):
+            unit.state = service[5:]
+        elif service == "set_humidity":
+            unit.attributes["humidity"] = data["humidity"]
+        elif service == "set_mode" and not refuses_mode:
+            unit.attributes["mode"] = data["mode"]
+            if data["mode"] == "clothes_dry":
+                fan.state = "high"
+        elif service == "select_option" and fan_works and unit.attributes["mode"] != "clothes_dry":
+            fan.state = data["option"]
+
+    ctl.m.hass.services.async_call.side_effect = call
+    return unit, fan
+
+
+async def _run(ctl, seconds=30, rh=53.5, molds=None):
+    ctl.clock[0] += seconds
+    ctl.wall[0] += seconds
+    device = ctl.cycle(rh, molds or {})
+    await ctl.m.apply(PowerBudgetManager())
+    return device
+
+
+def _modes(ctl):
+    return [c["mode"] for c in calls(ctl.m, "set_mode")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("start_mode", "quiet_mode"), [("", "manual"), ("auto", "auto"), ("clothes_dry", "manual")])
+async def test_laundry_leaves_a_fan_locking_mode_for_the_night_only(ctl, start_mode, quiet_mode):
+    unit, fan = _midea(ctl, start_mode=start_mode)
+    ctl.cycle(molds={})
+    ctl.m.start_laundry("humidifier.dry", 600)
+    for _ in range(4):
+        await _run(ctl)
+    assert (unit.attributes["mode"], fan.state) == ("clothes_dry", "high")
+
+    ctl.phase[0] = "night"
+    ctl.m.hass.services.async_call.reset_mock()
+    for _ in range(10):
+        device = await _run(ctl)
+    sent = [c.args[1] for c in ctl.m.hass.services.async_call.call_args_list]
+    assert sent == ["set_mode", "select_option"]  # the mode first, then the fan; each accepted at once
+    assert (unit.state, unit.attributes["mode"], fan.state) == ("on", quiet_mode, "low")
+    assert device["reason"] is None and not device["night_fan_unverified"]
+
+    ctl.phase[0] = "day"
+    for _ in range(4):
+        await _run(ctl)
+    assert (unit.state, unit.attributes["mode"]) == ("on", "clothes_dry")
+
+
+@pytest.mark.asyncio
+async def test_laundry_started_at_night_never_uses_the_fan_locking_mode(ctl):
+    unit, fan = _midea(ctl)
+    ctl.phase[0] = "night"
+    ctl.cycle(molds={})
+    ctl.m.start_laundry("humidifier.dry", 600)
+    for _ in range(4):
+        await _run(ctl)
+    assert _modes(ctl) == ["manual"]
+    assert (unit.state, fan.state) == ("on", "low")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("speed", ["high", "low"])
+async def test_a_refused_quiet_mode_is_asked_a_few_times_without_fan_commands(ctl, speed):
+    unit, fan = _midea(ctl, refuses_mode=True)
+    fan.state = speed
+    unit.attributes["mode"] = "clothes_dry"
+    ctl.phase[0] = "night"
+    ctl.cycle(molds={})
+    ctl.m.start_laundry("humidifier.dry", 600)
+    for _ in range(20):
+        await _run(ctl, 60)
+    assert _modes(ctl) == ["manual"] * 3
+    assert calls(ctl.m, "select_option") == []
+    assert unit.state == "on"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("by_timer", [True, False])
+async def test_mold_run_retries_the_fan_after_a_laundry_run_that_stayed_loud(ctl, by_timer):
+    """No other mode to use, so the fan stays high; the unit is off and still reads high afterwards."""
+    unit, fan = _midea(ctl, modes=("auto", "clothes_dry"))
+    ctl.phase[0] = "night"
+    ctl.cycle(molds={})
+    ctl.m.start_laundry("humidifier.dry", 10)
+    for _ in range(8):
+        await _run(ctl, 60)
+    assert len(calls(ctl.m, "select_option")) == 3  # the limit still holds
+    if not by_timer:
+        ctl.m.stop_laundry("humidifier.dry")
+    for _ in range(3):
+        await _run(ctl, 60)
+    assert (unit.state, fan.state, unit.attributes["mode"]) == ("off", "high", "auto")
+
+    for _ in range(4):
+        device = await _run(ctl, 60, molds=WARNING)
+    assert device["reason"] is None and device["start_reason"] == "mold"
+    assert (unit.state, fan.state) == ("on", "low")
+
+
+@pytest.mark.asyncio
+async def test_a_stuck_mold_run_stays_stopped_until_the_mode_changes(ctl):
+    unit, _ = _midea(ctl, fan_works=False)
+    ctl.phase[0] = "night"
+    for _ in range(20):
+        device = await _run(ctl, 60, molds=WARNING)
+    assert device["reason"] == "night_fan_stuck" and unit.state == "off"
+    assert len(calls(ctl.m, "select_option")) == 3
+    # A dropout loses the mode for a moment: not a mode change.
+    unit.state, mode = "unavailable", unit.attributes.pop("mode")
+    await _run(ctl, 60, molds=WARNING)
+    unit.state, unit.attributes["mode"] = "off", mode
+    assert (await _run(ctl, 60, molds=WARNING))["reason"] == "night_fan_stuck"
+
+    unit.attributes["mode"] = "manual"
+    assert (await _run(ctl, 60, molds=WARNING))["reason"] is None
+
+
+@pytest.mark.asyncio
+async def test_laundry_end_clears_the_fan_limit_also_when_the_mode_stays(ctl):
+    unit, _ = _midea(ctl, modes=("auto", "clothes_dry"))
+    unit.attributes["mode"] = "clothes_dry"  # already so before the laundry: nothing to restore
+    ctl.phase[0] = "night"
+    ctl.cycle(molds={})
+    ctl.m.start_laundry("humidifier.dry", 600)
+    for _ in range(6):
+        await _run(ctl, 60)
+    assert ctl.m.runtime["humidifier.dry"].fan_tries == 3
+    ctl.m.stop_laundry("humidifier.dry")
+    device = await _run(ctl, 60, molds=WARNING)
+    assert device["reason"] is None and device["requested"] and unit.state == "on"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lost", ["missing", "unavailable", "no_options"])
+@pytest.mark.parametrize("flapping", [True, False])
+async def test_fan_select_dropouts_at_night_never_change_the_mode(ctl, lost, flapping):
+    unit, fan = _midea(ctl)
+    ctl.phase[0] = "night"
+    ctl.cycle(molds={})
+    ctl.m.start_laundry("humidifier.dry", 600)
+    for _ in range(4):
+        await _run(ctl)
+    assert (unit.attributes["mode"], fan.state) == ("manual", "low")
+    ctl.m.hass.services.async_call.reset_mock()
+    broken = {
+        "missing": None,
+        "unavailable": SimpleNamespace(state="unavailable", attributes={}),
+        "no_options": SimpleNamespace(state="low", attributes={}),
+    }[lost]
+    for i in range(10):
+        ctl.states["select.fan"] = fan if flapping and i % 2 else broken
+        await _run(ctl, 60)
+    assert ctl.m.hass.services.async_call.call_args_list == []
+
+    ctl.states["select.fan"], ctl.phase[0] = fan, "day"
+    for _ in range(3):
+        await _run(ctl, 60)
+    assert _modes(ctl) == ["clothes_dry"]
+
+
+@pytest.mark.asyncio
+async def test_dropouts_do_not_renew_the_limits_of_a_refused_quiet_mode(ctl):
+    unit, fan = _midea(ctl, refuses_mode=True)
+    unit.attributes["mode"] = "clothes_dry"
+    ctl.phase[0] = "night"
+    ctl.cycle(molds={})
+    ctl.m.start_laundry("humidifier.dry", 600)
+    modes = unit.attributes["available_modes"]
+    for i in range(20):
+        ctl.states["select.fan"] = fan if i % 2 else None
+        unit.attributes["available_modes"] = modes if i % 4 else None
+        await _run(ctl, 60)
+    assert _modes(ctl) == ["manual"] * 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("start_mode", ["", "clothes_dry"])
+@pytest.mark.parametrize("takeover", [True, False])
+async def test_mold_run_after_laundry_never_goes_back_to_the_fan_locking_mode_at_night(ctl, start_mode, takeover):
+    """The unit was in clothes_dry before the laundry: more than three tries later it still dries, quietly."""
+    unit, fan = _midea(ctl, start_mode=start_mode)
+    unit.attributes["mode"] = "clothes_dry"
+    ctl.phase[0] = "night"
+    ctl.cycle(molds={})
+    ctl.m.start_laundry("humidifier.dry", 600)
+    for _ in range(4):
+        await _run(ctl, 60)
+    ctl.m.stop_laundry("humidifier.dry")
+    if not takeover:
+        await _run(ctl, 60)
+        assert unit.state == "off"
+    for _ in range(8):
+        device = await _run(ctl, 60, molds=WARNING)
+        assert device["reason"] is None and unit.state == "on"
+    assert _modes(ctl) == ["manual"]  # once, for the laundry: never back
+    assert fan.state == "low" and device["start_reason"] == "mold"
+
+
+@pytest.mark.asyncio
+async def test_night_mold_run_leaves_a_fan_locking_mode_left_from_the_day(ctl):
+    unit, fan = _midea(ctl)
+    unit.attributes["mode"] = "clothes_dry"
+    ctl.phase[0] = "night"
+    for _ in range(8):
+        device = await _run(ctl, 60, molds=WARNING)
+    assert _modes(ctl) == ["manual"]
+    assert device["reason"] is None and (unit.state, fan.state) == ("on", "low")
+
+
+@pytest.mark.asyncio
+async def test_laundry_mode_stays_at_night_without_a_fan_entity(ctl):
+    unit, _ = _midea(ctl)
+    ctl.rooms["bed"]["dehumidifier"]["fan_entity"] = ""
+    ctl.phase[0] = "night"
+    ctl.cycle(molds={})
+    ctl.m.start_laundry("humidifier.dry", 600)
+    for _ in range(4):
+        await _run(ctl)
+    assert unit.attributes["mode"] == "clothes_dry"
+
+
+async def _manual_run_after_night_laundry(ctl):
+    """The user runs the unit in clothes_dry; a laundry run starts and ends at night."""
+    unit, fan = _midea(ctl)
+    unit.state, unit.attributes["mode"] = "on", "clothes_dry"
+    ctl.phase[0] = "night"
+    ctl.cycle(molds={})
+    ctl.m.start_laundry("humidifier.dry", 600)
+    for _ in range(4):
+        await _run(ctl, 60)
+    ctl.m.stop_laundry("humidifier.dry")
+    for _ in range(3):
+        device = await _run(ctl, 60, molds=WARNING)
+    assert (unit.state, unit.attributes["mode"], fan.state) == ("on", "manual", "low")
+    assert device["reason"] == "manual" and _modes(ctl) == ["manual"]
+    return unit, fan
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("again", [False, True])
+async def test_user_mode_comes_back_in_the_morning_after_a_night_laundry(ctl, again):
+    unit, _ = await _manual_run_after_night_laundry(ctl)
+    if again:  # a second laundry run the same night keeps the user's mode, not the quiet one
+        ctl.m.start_laundry("humidifier.dry", 600)
+        await _run(ctl, 60)
+        ctl.m.stop_laundry("humidifier.dry")
+        await _run(ctl, 60)
+    unit.state = "unavailable"  # not reachable when the night ends: restored once it is back
+    ctl.phase[0] = "day"
+    await _run(ctl, 60)
+    unit.state = "on"
+    for _ in range(4):
+        device = await _run(ctl, 60)
+    assert _modes(ctl) == ["manual", "clothes_dry"]
+    assert (unit.state, unit.attributes["mode"], device["reason"]) == ("on", "clothes_dry", "manual")
+
+
+@pytest.mark.asyncio
+async def test_a_mode_the_user_picks_at_night_is_kept_in_the_morning(ctl):
+    unit, _ = await _manual_run_after_night_laundry(ctl)
+    unit.attributes["mode"] = "auto"
+    await _run(ctl, 60)
+    ctl.phase[0] = "day"
+    for _ in range(3):
+        await _run(ctl, 60)
+    assert _modes(ctl) == ["manual"] and unit.attributes["mode"] == "auto"
+
+
+@pytest.mark.asyncio
+async def test_mold_run_after_the_user_switched_off_stays_quiet(ctl):
+    unit, fan = await _manual_run_after_night_laundry(ctl)
+    unit.state = "off"
+    for _ in range(8):
+        device = await _run(ctl, 60, molds=WARNING)
+    assert device["reason"] is None and (unit.state, fan.state) == ("on", "low")
+    ctl.phase[0] = "day"
+    for _ in range(3):
+        await _run(ctl, 60, molds=WARNING)
+    assert _modes(ctl) == ["manual"]  # the user's run is over: nothing to give back
+
+
+@pytest.mark.asyncio
+async def test_a_unit_the_user_switched_off_at_night_is_left_alone_in_the_morning(ctl):
+    unit, _ = await _manual_run_after_night_laundry(ctl)
+    unit.state = "off"
+    await _run(ctl, 60)
+    ctl.m.hass.services.async_call.reset_mock()
+    ctl.phase[0] = "day"
+    for _ in range(3):
+        await _run(ctl, 60)
+    assert ctl.m.hass.services.async_call.call_args_list == []
+
+
+@pytest.mark.asyncio
+async def test_a_mode_picked_right_before_a_second_night_laundry_is_kept(ctl):
+    """No cycle runs between the user's change and the start of the laundry."""
+    unit, _ = await _manual_run_after_night_laundry(ctl)
+    unit.attributes["mode"] = "auto"
+    ctl.m.start_laundry("humidifier.dry", 600)
+    await _run(ctl, 60)
+    ctl.m.stop_laundry("humidifier.dry")
+    await _run(ctl, 60)
+    ctl.phase[0] = "day"
+    for _ in range(5):
+        await _run(ctl, 60)
+    assert _modes(ctl) == ["manual", "manual", "auto"]
+    assert (unit.state, unit.attributes["mode"]) == ("on", "auto")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("state", "owned", "mode"), [("on", False, "clothes_dry"), ("off", False, "manual"), ("on", True, "manual")]
+)
+async def test_second_laundry_takes_the_deferred_mode_only_from_the_users_run(ctl, state, owned, mode):
+    unit, _ = await _manual_run_after_night_laundry(ctl)
+    unit.state, ctl.m.runtime["humidifier.dry"].owned_on = state, owned
+    ctl.m.start_laundry("humidifier.dry", 600)
+    assert ctl.m.laundry["humidifier.dry"]["previous"]["mode"] == mode
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lost", [("available_modes",), ("mode",), ("available_modes", "mode")])
+@pytest.mark.parametrize("meanwhile", [None, "off", "auto"])
+async def test_morning_restore_waits_for_a_complete_reading(ctl, lost, meanwhile):
+    """The unit is reachable and on, but its attributes come back later."""
+    unit, _ = await _manual_run_after_night_laundry(ctl)
+    saved = {key: unit.attributes.pop(key) for key in lost}
+    ctl.phase[0] = "day"
+    for _ in range(2):
+        await _run(ctl, 60)
+    assert _modes(ctl) == ["manual"]
+    if meanwhile == "off":
+        unit.state = "off"
+        await _run(ctl, 60)
+    elif meanwhile:
+        saved["mode"] = meanwhile
+    unit.attributes.update(saved)
+    for _ in range(4):
+        await _run(ctl, 60)
+    assert _modes(ctl) == (["manual"] if meanwhile else ["manual", "clothes_dry"])
+    assert unit.state == ("off" if meanwhile == "off" else "on")

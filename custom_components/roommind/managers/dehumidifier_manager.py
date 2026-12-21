@@ -144,6 +144,8 @@ class DeviceRuntime:
     fan_sent: tuple[str, str] | None = None  # (option sent, state read back right after)
     fan_level: int = 1
     fan_tries: int = 0  # quiet-speed commands sent at night while the select still read a loud speed
+    mode_tries: int = 0  # native mode commands sent at night during a laundry run
+    fan_mode: str | None = None  # native mode those tries were made for
     k: list[float] = field(default_factory=lambda: list(DEFAULT_K))  # learned drying rate per fan level
     k_n: list[int] = field(default_factory=lambda: [0, 0, 0])
     anchors: dict[str, tuple[float, float, int]] = field(default_factory=dict)  # area -> (RH, time, level)
@@ -185,6 +187,9 @@ class DehumidifierManager:
         self.laundry: dict[str, dict] = {}
         self.laundry_dirty = False
         self._restore: dict[str, dict] = {}  # ended laundry runs whose previous state is still to apply
+        # Manual runs kept in a quiet mode until the morning: entity -> state to restore then.
+        # shortcut: not persisted, a restart that night leaves the quiet mode; store it if that matters.
+        self._morning: dict[str, dict] = {}
 
     def load_laundry(self, data: Any) -> None:
         """Restore laundry runs that outlived a restart, ignoring garbage."""
@@ -219,12 +224,22 @@ class DehumidifierManager:
             fan = self.hass.states.get(str(device["config"].get("fan_entity") or ""))
             pending = monotonic() - runtime.command_at < 60
             on = bool(runtime.command) if pending else device["state"] == "on"
+            mode = state.attributes.get("mode") if state is not None else None
+            morning = self._morning.pop(entity_id, None)
+            if (
+                morning
+                and state is not None
+                and state.state == "on"
+                and mode == morning["quiet"]
+                and not runtime.owned_on
+            ):
+                mode = morning["mode"]  # still the user's run in our quiet mode, not a newer choice
             entry = self.laundry[entity_id] = {
                 "until": time() + minutes * 60,
                 "previous": {
                     "on": on,
                     "owned": runtime.owned_on,
-                    "mode": state.attributes.get("mode") if state is not None else None,
+                    "mode": mode,
                     "fan": fan.state if fan is not None and fan.state not in ("unknown", "unavailable") else None,
                 },
             }
@@ -247,6 +262,8 @@ class DehumidifierManager:
 
     def _end_laundry(self, entity_id: str, *, restore: bool) -> None:
         entry = self.laundry.pop(entity_id)
+        if (runtime := self.runtime.get(entity_id)) is not None:
+            runtime.fan_tries = runtime.mode_tries = 0  # what the laundry mode refused says nothing of the next run
         if restore:
             self._restore[entity_id] = entry["previous"]
         self.laundry_dirty = True
@@ -542,7 +559,22 @@ class DehumidifierManager:
             if fan_state is not None and fan_state.state not in ("unknown", "unavailable"):
                 fan_now, fan_options = fan_state.state, fan_state.attributes.get("options") or []
             quiet_speed = any(o in QUIET_SPEEDS for o in fan_options)
-            if not night or fan_now in QUIET_SPEEDS:
+            if available and (morning := self._morning.get(eid)) is not None:
+                mode = state.attributes.get("mode")
+                if not on or runtime.owned_on or mode not in (None, morning["quiet"], morning["mode"]):
+                    del self._morning[eid]  # the run ended, was handed over or got another mode by hand
+                elif not night and mode is not None and state.attributes.get("available_modes"):
+                    self._restore[eid] = self._morning.pop(eid)  # fully read: the mode command can go out
+            native_mode = self._native_mode(config, state, laundry is not None, night)
+            # Without its mode list the unit is not fully read: no mode change to see.
+            known = state is not None and state.attributes.get("available_modes")
+            fan_mode = native_mode or (state.attributes.get("mode") if known else None)
+            mode_changed = fan_mode is not None and fan_mode != runtime.fan_mode
+            if mode_changed:
+                runtime.fan_mode = fan_mode
+            if not night or mode_changed:
+                runtime.fan_tries = runtime.mode_tries = 0
+            elif fan_now in QUIET_SPEEDS:
                 runtime.fan_tries = 0
             if reason is None and night and fan and laundry is None:
                 # No automatic night run that could stay loud: no quiet speed to choose, or the
@@ -581,6 +613,7 @@ class DehumidifierManager:
                 "humidity_floor": floor if len(areas) > 1 else None,
                 "user_off_until": time() + runtime.user_off_until - now if reason == "user_off" else None,
                 "night": night,
+                "native_mode": native_mode,
                 "laundry_until": laundry["until"] if laundry is not None else None,
                 "overdry_until": None,
                 "fan_speed": self._fan_speed(config),
@@ -609,6 +642,8 @@ class DehumidifierManager:
             self._end_laundry(eid, restore=False)
         for eid in set(self._restore) - self.devices.keys():
             del self._restore[eid]
+        for eid in set(self._morning) - self.devices.keys():
+            del self._morning[eid]
 
     def sheddable(self) -> list[tuple[float, str]]:
         """Automatic runs RoomMind may switch off for a power overload now: (UTC start, entity).
@@ -1108,6 +1143,7 @@ class DehumidifierManager:
                 )
                 runtime.target = target
                 runtime.target_at = now
+        laundry_night = device["laundry_until"] is not None and device["night"]
         if desired != on:
             await self.hass.services.async_call(
                 domain,
@@ -1132,7 +1168,7 @@ class DehumidifierManager:
                 runtime.mode_at = now
                 runtime.on_since = now
                 runtime.on_wall = time()
-                await self._apply_start_mode(device)
+                runtime.mode_tries += await self._apply_start_mode(device) and laundry_night
             else:
                 runtime.stop_reason = device["reason"] or "demand_met"
                 runtime.off_since = now
@@ -1142,9 +1178,10 @@ class DehumidifierManager:
         if desired and device["state"] == "on":
             # Reconcile the configured native mode after startup, adoption or firmware reset.
             # Only owned automatic runs reach this path; manual/laundry runs returned above.
-            if now - runtime.mode_at >= 60:
+            if now - runtime.mode_at >= 60 and not (laundry_night and runtime.mode_tries >= NIGHT_FAN_TRIES):
                 if await self._apply_start_mode(device):
                     runtime.mode_at = now
+                    runtime.mode_tries += laundry_night
                     runtime.fan_sent = None
             await self._apply_fan(device, runtime, now)
         device["commanded"] = desired
@@ -1185,6 +1222,11 @@ class DehumidifierManager:
         fan = str(device["config"].get("fan_entity") or "")
         state = self.hass.states.get(fan) if fan.startswith(FAN_SELECTS) else None
         laundry = device["laundry_until"] is not None
+        laundry_mode = device["config"].get("laundry_mode")
+        if laundry and device["night"] and device["native_mode"] not in (None, laundry_mode):
+            unit = self.hass.states.get(device["entity_id"])
+            if unit is not None and unit.attributes.get("mode") == laundry_mode:
+                return  # still in the laundry mode, which may lock the fan: the quiet mode comes first
         # A laundry run is the user's explicit choice: its own speed, also with media on, but quiet at night.
         cap = FAN_LEVELS.index(device["config"].get("laundry_fan_speed", "high")) if laundry else device["fan_cap"]
         night = device["night"]
@@ -1228,19 +1270,34 @@ class DehumidifierManager:
         after = self.hass.states.get(fan)
         runtime.fan_sent = (speed, after.state if after is not None else state.state)
 
-    async def _apply_start_mode(self, device: dict) -> bool:
-        """Apply the configured native mode during RoomMind-owned runs.
+    def _quiet_mode(self, config: dict, available: list, mode: str | None) -> str | None:
+        """Mode to use at night instead of *mode*, None when *mode* is fine or there is no other.
 
-        Manual runs keep their mode; an unsupported mode is ignored.
-        Return whether a command was sent.
+        The laundry mode may lock the fan on high (Midea ``clothes_dry``): the start mode, or else
+        the device's manual mode, takes the quiet speed. The fan select's state plays no part: a
+        dropout must not change the mode.
         """
-        key = "laundry_mode" if device["laundry_until"] is not None else "start_mode"
-        mode = str(device["config"].get(key) or "")
+        if not config.get("fan_entity") or mode is None or mode != config.get("laundry_mode"):
+            return None
+        manual = next((m for m in available if m.lower() == "manual"), None)
+        return next((m for m in (config.get("start_mode"), manual) if m in available and m != mode), None)
+
+    def _native_mode(self, config: dict, state: Any, laundry: bool, night: bool) -> str | None:
+        """Supported native mode for a RoomMind-owned run; None keeps the current one."""
+        if state is None or not config["entity_id"].startswith("humidifier."):
+            return None
+        available = state.attributes.get("available_modes") or []
+        mode = config.get("laundry_mode" if laundry else "start_mode")
+        mode = mode if mode in available else None
+        quiet = self._quiet_mode(config, available, mode or state.attributes.get("mode")) if night else None
+        return quiet or mode
+
+    async def _apply_start_mode(self, device: dict) -> bool:
+        """Apply the native mode of a RoomMind-owned run. Return whether a command was sent."""
+        mode = device["native_mode"]
         eid = device["entity_id"]
         state = self.hass.states.get(eid)
-        if not mode or not eid.startswith("humidifier.") or state is None:
-            return False
-        if mode not in (state.attributes.get("available_modes") or []) or state.attributes.get("mode") == mode:
+        if mode is None or state is None or state.attributes.get("mode") == mode:
             return False
         await self.hass.services.async_call(
             "humidifier",
@@ -1256,6 +1313,11 @@ class DehumidifierManager:
         eid = device["entity_id"]
         state = self.hass.states.get(eid)
         mode = previous.get("mode")
+        if device["night"] and state is not None:
+            quiet = self._quiet_mode(device["config"], state.attributes.get("available_modes") or [], mode)
+            if quiet and previous.get("on") and not previous.get("owned"):
+                self._morning[eid] = {**previous, "fan": None, "quiet": quiet}  # the user's own run
+            mode = quiet or mode
         if (
             mode
             and eid.startswith("humidifier.")
@@ -1312,7 +1374,11 @@ class DehumidifierManager:
     def room_status(self, area_id: str) -> dict:
         """Public data never confuses a command with an observed action."""
         devices = [
-            {k: v for k, v in d.items() if k not in ("config", "night", "learn_level", "fan_cap", "running_reason")}
+            {
+                k: v
+                for k, v in d.items()
+                if k not in ("config", "night", "learn_level", "fan_cap", "running_reason", "native_mode")
+            }
             for d in self.devices.values()
             if area_id in d["served_area_ids"]
         ]
