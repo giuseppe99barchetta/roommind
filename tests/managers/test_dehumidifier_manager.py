@@ -1833,7 +1833,23 @@ async def test_select_stuck_on_high_is_retried_then_the_night_run_stops(control,
 
 
 @pytest.mark.asyncio
-async def test_laundry_without_a_quiet_speed_does_not_start_at_night(control, monkeypatch):
+async def test_laundry_with_a_fan_stuck_on_high_is_not_stopped_at_night(control, monkeypatch):
+    manager, rooms, states, _ = control
+    rooms["bed"]["dehumidifier"]["fan_entity"] = "select.fan"
+    states["select.fan"] = SimpleNamespace(state="high", attributes={"options": ["low", "high"]})
+    monkeypatch.setattr("custom_components.roommind.managers.dehumidifier_manager.night_phase", lambda *args: "night")
+    humidity = {"bed": 50.0, "bath": 50.0}
+    mold_cycle(control, humidity, {})
+    manager.start_laundry("switch.dryer", 60)
+    await _step(control, humidity, {}, 0)
+    states["switch.dryer"].state = "on"
+    for _ in range(5):
+        device = await _step(control, humidity, {}, 90)
+        assert "turn_off" not in _services(manager) and device["reason"] is None
+
+
+@pytest.mark.asyncio
+async def test_laundry_without_a_quiet_speed_still_runs_at_night(control, monkeypatch):
     manager, rooms, states, _ = control
     rooms["bed"]["dehumidifier"]["fan_entity"] = "select.fan"
     states["select.fan"] = SimpleNamespace(state="high", attributes={"options": ["high", "auto"]})
@@ -1841,7 +1857,7 @@ async def test_laundry_without_a_quiet_speed_does_not_start_at_night(control, mo
     mold_cycle(control, {"bed": 50.0, "bath": 50.0}, {})
     manager.start_laundry("switch.dryer", 60)
     device = await _step(control, {"bed": 50.0, "bath": 50.0}, {}, 30)
-    assert _services(manager) == [] and device["reason"] == "night_no_quiet_speed"
+    assert "turn_on" in _services(manager) and device["reason"] is None
 
 
 @pytest.mark.asyncio

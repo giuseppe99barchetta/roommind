@@ -544,9 +544,9 @@ class DehumidifierManager:
             quiet_speed = any(o in QUIET_SPEEDS for o in fan_options)
             if not night or fan_now in QUIET_SPEEDS:
                 runtime.fan_tries = 0
-            if reason is None and night and fan:
-                # No night run (laundry included) that could stay loud: no quiet speed to choose,
-                # or the select kept reading a loud speed after its retries.
+            if reason is None and night and fan and laundry is None:
+                # No automatic night run that could stay loud: no quiet speed to choose, or the
+                # select kept reading a loud speed. A laundry run was asked for, so it goes on.
                 if not quiet_speed:
                     reason = "night_no_quiet_speed"
                 elif runtime.fan_tries >= NIGHT_FAN_TRIES:
