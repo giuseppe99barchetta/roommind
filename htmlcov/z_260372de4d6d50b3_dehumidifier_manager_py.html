@@ -65,7 +65,7 @@
             <a id="nextFileLink" class="nav" href="z_260372de4d6d50b3_device_hold_manager_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-21 17:02 +0000
+            created at 2026-12-21 21:37 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -626,9 +626,9 @@
     <p class="run"><span class="n"><a id="t544" href="#t544">544</a></span><span class="t">            <span class="nam">quiet_speed</span> <span class="op">=</span> <span class="nam">any</span><span class="op">(</span><span class="nam">o</span> <span class="key">in</span> <span class="nam">QUIET_SPEEDS</span> <span class="key">for</span> <span class="nam">o</span> <span class="key">in</span> <span class="nam">fan_options</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t545" href="#t545">545</a></span><span class="t">            <span class="key">if</span> <span class="key">not</span> <span class="nam">night</span> <span class="key">or</span> <span class="nam">fan_now</span> <span class="key">in</span> <span class="nam">QUIET_SPEEDS</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t546" href="#t546">546</a></span><span class="t">                <span class="nam">runtime</span><span class="op">.</span><span class="nam">fan_tries</span> <span class="op">=</span> <span class="num">0</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t547" href="#t547">547</a></span><span class="t">            <span class="key">if</span> <span class="nam">reason</span> <span class="key">is</span> <span class="key">None</span> <span class="key">and</span> <span class="nam">night</span> <span class="key">and</span> <span class="nam">fan</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
-    <p class="pln"><span class="n"><a id="t548" href="#t548">548</a></span><span class="t">                <span class="com"># No night run (laundry included) that could stay loud: no quiet speed to choose,</span>&nbsp;</span><span class="r"></span></p>
-    <p class="pln"><span class="n"><a id="t549" href="#t549">549</a></span><span class="t">                <span class="com"># or the select kept reading a loud speed after its retries.</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t547" href="#t547">547</a></span><span class="t">            <span class="key">if</span> <span class="nam">reason</span> <span class="key">is</span> <span class="key">None</span> <span class="key">and</span> <span class="nam">night</span> <span class="key">and</span> <span class="nam">fan</span> <span class="key">and</span> <span class="nam">laundry</span> <span class="key">is</span> <span class="key">None</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
+    <p class="pln"><span class="n"><a id="t548" href="#t548">548</a></span><span class="t">                <span class="com"># No automatic night run that could stay loud: no quiet speed to choose, or the</span>&nbsp;</span><span class="r"></span></p>
+    <p class="pln"><span class="n"><a id="t549" href="#t549">549</a></span><span class="t">                <span class="com"># select kept reading a loud speed. A laundry run was asked for, so it goes on.</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t550" href="#t550">550</a></span><span class="t">                <span class="key">if</span> <span class="key">not</span> <span class="nam">quiet_speed</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t551" href="#t551">551</a></span><span class="t">                    <span class="nam">reason</span> <span class="op">=</span> <span class="str">&quot;night_no_quiet_speed&quot;</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t552" href="#t552">552</a></span><span class="t">                <span class="key">elif</span> <span class="nam">runtime</span><span class="op">.</span><span class="nam">fan_tries</span> <span class="op">&gt;=</span> <span class="nam">NIGHT_FAN_TRIES</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
@@ -1444,7 +1444,7 @@
             <a class="nav" href="z_260372de4d6d50b3_device_hold_manager_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-21 17:02 +0000
+            created at 2026-12-21 21:37 +0000
         </p>
     </div>
 </footer>
