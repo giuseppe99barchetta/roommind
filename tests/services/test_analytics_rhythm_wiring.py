@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import time
+from datetime import datetime
 from unittest.mock import MagicMock
 
 import pytest
+from homeassistant.util import dt as dt_util
 
 from custom_components.roommind.control.thermal_model import RoomModelManager
 from custom_components.roommind.services.analytics_service import build_analytics_data
@@ -70,7 +72,9 @@ async def test_rhythm_has_days_and_humidity_means_from_recorded_rows(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_rhythm_is_none_with_less_than_two_days(tmp_path):
+async def test_rhythm_is_none_with_less_than_two_days(tmp_path, freezer):
+    # The grid counts local calendar days: keep the few recorded hours clear of midnight.
+    freezer.move_to(datetime(2026, 6, 15, 12, tzinfo=dt_util.DEFAULT_TIME_ZONE))
     now = time.time()
     hs = HistoryStore(str(tmp_path))
     _record_days(hs, 0.2, now)
