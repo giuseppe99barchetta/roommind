@@ -160,7 +160,7 @@ async def test_laundry_pauses_and_resumes(ctl, pause):
     if pause == "tank_full":
         ctl.states["binary_sensor.tank"].state = "on"
     device = ctl.cycle(40.0, molds={}, windows={"bed": pause == "window"})
-    assert device["reason"] == pause
+    assert device["reason"] == ("window_open" if pause == "window" else pause)
     assert not device["requested"]
     ctl.states["binary_sensor.tank"].state = "off"
     device = ctl.cycle(40.0, molds={})

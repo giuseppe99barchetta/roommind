@@ -178,7 +178,7 @@ class DehumidifierManager:
         self._mold_restored: dict[str, tuple[list[str], float]] = {}
         self._mold_allowed = False  # mold prevention may use a dedicated dehumidifier
         self._night_band = night_dehumidify_band({})
-        self._windows_open: dict = {}  # raw window state per room, this cycle
+        self._windows_open: dict = {}  # raw window state per room, this cycle (None: not known yet)
         # Devices RoomMind was running before a restart; honoured on the first prepare() only.
         self._owned_restored: set[str] = set()
         # Laundry runs: entity -> {"until": UTC timestamp, "previous": state to restore}; persisted.
@@ -432,7 +432,15 @@ class DehumidifierManager:
             was_available, runtime.available = runtime.available, available
             tank = self.hass.states.get(config.get("tank_full_entity") or "")
             tank_full = tank is not None and tank.state == "on"
-            if available and on != runtime.observed_on:
+            # Switched on by hand between two polls: the ON is newer than our OFF, which was never seen.
+            switched_on = (
+                on
+                and laundry is not None
+                and runtime.observed_on
+                and runtime.command is False
+                and state.last_changed.timestamp() > time() - (now - runtime.command_at)
+            )
+            if available and (on != runtime.observed_on or switched_on):
                 runtime.observed_on = on
                 # The user stopping our run: respect it for a while. Ending their
                 # own manual run hands control straight back; a full tank or a
@@ -458,6 +466,8 @@ class DehumidifierManager:
                     runtime.command = None
                     runtime.command_at = -math.inf
                 if on:
+                    # A laundry run is RoomMind's also when switched on by hand: a later OFF by hand ends it.
+                    runtime.owned_on = runtime.owned_on or laundry is not None
                     runtime.on_since = now
                     runtime.on_wall = time()
                 else:
@@ -466,12 +476,21 @@ class DehumidifierManager:
                 # The tank sensor may report after the OFF: it was not the user.
                 runtime.user_off_until = -math.inf
             effective_on = runtime.command if now - runtime.command_at < 60 else on
-            paused = self._windows.update(
-                owner,
-                raw_windows.get(owner, False),
-                room.get("window_open_delay", 0),
-                room.get("window_close_delay", 0),
-            )
+            manual_override = laundry is not None and effective_on and runtime.start_reason == "manual"
+            window_open = raw_windows.get(owner, False)
+            window: str | None = None
+            if window_open is None:
+                # Not known yet (startup): a unit that runs goes on, one that is off does not start.
+                # No update(): the first real reading must still count as the first observation.
+                if not effective_on or self._windows.is_paused(owner):
+                    window = "window_unknown"
+            elif self._windows.update(
+                owner, window_open, room.get("window_open_delay", 0), room.get("window_close_delay", 0)
+            ):
+                if window_open:
+                    window = "window_open"
+                elif not manual_override:  # closed again: only the close delay still runs
+                    window = "window_recovery"
             areas = served_areas(owner, config) & rooms.keys()
             humidity = humidities.get(owner)
             target = self._native_target(eid, 45.0) if len(areas) > 1 else None
@@ -507,8 +526,8 @@ class DehumidifierManager:
                 reason = "user_off"
             elif humidity is None and laundry is None:
                 reason = "sensor"
-            elif paused:
-                reason = "window"
+            elif window:
+                reason = window
             elif runtime.floor_paused and laundry is None:
                 reason = "humidity_floor"
             elif not effective_on and now - runtime.off_since < config.get("min_off_minutes", 5) * 60:
@@ -549,6 +568,12 @@ class DehumidifierManager:
                 "state": state.state if state else "unavailable",
                 "action": state.attributes.get("action") if available else None,
                 "reason": reason,
+                # Why a run goes on, shown as its reason once it is allowed to.
+                "running_reason": "window_unknown"
+                if window_open is None
+                else "manual_override"
+                if manual_override
+                else None,
                 "requesting_rooms": [],
                 "requested": False,
                 "commanded": None,
@@ -683,7 +708,7 @@ class DehumidifierManager:
                 and d["reason"] is None
                 and (not d["night"] or demand == "mold")
                 # A served room's open window makes its mold drying pointless (the host's own pauses the unit).
-                and not (demand == "mold" and area_id != d["owner_area_id"] and self._windows_open.get(area_id))
+                and not (demand == "mold" and area_id != d["owner_area_id"] and self._window_blocks(area_id, d))
             ]
             candidates.sort(key=lambda d: (d["owner_area_id"] != area_id, d["state"] != "on", d["entity_id"]))
             if candidates:
@@ -772,6 +797,11 @@ class DehumidifierManager:
                 yesterday=_rounded_day(self.learned[d["entity_id"]].get("yesterday")),
             )
 
+    def _window_blocks(self, area: str, d: dict) -> bool:
+        """An open window blocks; an unknown one only blocks a new start."""
+        window_open = self._windows_open.get(area, False)
+        return bool(d["state"] != "on" if window_open is None else window_open)
+
     def _invalid(self, area: str, d: dict, rooms: dict, humidities: dict, molds: dict) -> str | None:
         """Why last cycle's request of *area* can no longer be trusted, None when it just ended."""
         room = rooms.get(area)
@@ -785,7 +815,7 @@ class DehumidifierManager:
         if humidities.get(area) is None:
             return "sensor"
         if self._windows_open.get(area):
-            return "window"
+            return "window_open"
         if (
             self._previous_kinds.get(area) == "mold"
             and self._mold_allowed
@@ -1055,6 +1085,8 @@ class DehumidifierManager:
         ):
             device["reason"] = "power_budget"
             desired = False
+        if desired and device["reason"] is None:
+            device["reason"] = device["running_reason"]
         if desired and not on:
             budget.start(f"dehumidifier:{eid}")  # The start command follows
         domain = eid.split(".", 1)[0]
@@ -1280,7 +1312,7 @@ class DehumidifierManager:
     def room_status(self, area_id: str) -> dict:
         """Public data never confuses a command with an observed action."""
         devices = [
-            {k: v for k, v in d.items() if k not in ("config", "night", "learn_level", "fan_cap")}
+            {k: v for k, v in d.items() if k not in ("config", "night", "learn_level", "fan_cap", "running_reason")}
             for d in self.devices.values()
             if area_id in d["served_area_ids"]
         ]

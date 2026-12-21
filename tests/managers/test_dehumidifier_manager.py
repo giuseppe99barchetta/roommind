@@ -1514,7 +1514,7 @@ async def test_night_mold_run_window_stops_before_minimum_run_then_min_off(contr
     manager, humidity = await _night_mold_start(control, monkeypatch)
     states = control[2]
     device = await _step(control, humidity, {"bed": MOLD_70}, 60, windows={"bed": True})
-    assert _services(manager) == ["turn_off"] and device["stop_reason"] == "window"
+    assert _services(manager) == ["turn_off"] and device["stop_reason"] == "window_open"
     states["switch.dryer"].state = "off"
     manager.hass.services.async_call.reset_mock()
     device = await _step(control, humidity, {"bed": MOLD_70}, 61)
@@ -1670,7 +1670,7 @@ async def test_secondary_room_with_open_window_or_no_longer_served_stops_the_run
     windows = {"bath": True} if change == "window" else {}
     device = await _step(control, humidity, {"bath": bath}, 90, windows=windows)
     assert _services(manager) == ["turn_off"] and device["requesting_rooms"] == []
-    assert device["stop_reason"] == ("window" if change == "window" else "disabled")
+    assert device["stop_reason"] == ("window_open" if change == "window" else "disabled")
 
 
 @pytest.mark.asyncio
@@ -1854,3 +1854,21 @@ async def test_input_select_fan_is_commanded_at_night(control, monkeypatch):
     await _step(control, humidity, {"bed": MOLD_70}, 30)
     calls = [c.args[:3] for c in manager.hass.services.async_call.call_args_list if c.args[0] == "input_select"]
     assert calls == [("input_select", "select_option", {"entity_id": "input_select.fan", "option": "low"})]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("room", ["bed", "bath"])
+async def test_unknown_window_keeps_a_mold_run(control, monkeypatch, room):
+    """Host or served room, right after a restart: the sensor has no reading yet."""
+    windows = {room: None}
+    manager, humidity = await _night_mold_start(control, monkeypatch, {"bath": MOLD_70})
+    device = await _step(control, humidity, {"bath": MOLD_70}, 90, windows=windows)
+    assert _services(manager) == [] and device["requesting_rooms"] == ["bath"]
+    device = await _step(control, humidity, {"bath": MOLD_70}, 30, windows={room: True})
+    assert _services(manager) == ["turn_off"] and device["stop_reason"] == "window_open"
+
+
+@pytest.mark.parametrize("room", ["bed", "bath"])
+def test_unknown_window_does_not_start_a_mold_run(control, room):
+    prepare(control, {"bed": 55.0, "bath": 50.0}, {"bath": MOLD_70}, windows={room: None})
+    assert not control[0].assignments

@@ -296,7 +296,10 @@ def test_energy_cost_today_last_reset_is_local_midnight():
             {"devices": [{"entity_id": "h.d", "state": "off", "reason": None, "commanded": True}], "request": "mold"},
             "starting",
         ),
-        ({"devices": [{"entity_id": "h.d", "state": "off", "reason": "window"}], "request": "comfort"}, "window"),
+        (
+            {"devices": [{"entity_id": "h.d", "state": "off", "reason": "window_open"}], "request": "comfort"},
+            "window_open",
+        ),
         (
             {"devices": [{"entity_id": "h.d", "state": "off", "reason": "power_budget"}], "request": "comfort"},
             "power_budget",
@@ -319,7 +322,7 @@ def test_dehumidifier_status_prefers_assigned_device():
     state, attributes = dehumidifier_status(
         {
             "devices": [
-                {"entity_id": "h.a", "state": "off", "reason": "window"},
+                {"entity_id": "h.a", "state": "off", "reason": "window_open"},
                 {"entity_id": "h.b", "state": "on", "reason": None, "target_humidity": 50},
             ],
             "request": "comfort",

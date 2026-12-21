@@ -871,7 +871,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     rooms,
                     settings,
                     {a: values[2] for a, values in self._humidity_sensor_snapshot.items()},
-                    {a: self._is_window_open(r) for a, r in rooms.items()},
+                    {a: self._peek_window(r) for a, r in rooms.items()},
                 )
                 self._humidity_mold_snapshot = {
                     a: await self._evaluate_mold_risk(a, values[0], values[2], settings, rooms[a])
@@ -6164,14 +6164,16 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 public.add(entity_id)
         return frozenset(private), frozenset(public)
 
-    def _is_window_open(self, room: dict) -> bool:
-        """Return True if a window/door is open, or its state is still unresolved.
+    def _peek_window(self, room: dict) -> bool | None:
+        """Raw contact state (no open/close delays), None while a sensor never seen since startup is unresolved.
 
-        Raw contact state for the dehumidifier and mold DRY protections (no open/close
-        delays); a sensor that dropped out keeps its last reading, and one never seen
-        since startup counts as open until it reports or the grace period ends (#437).
+        A sensor that dropped out keeps its last reading for the grace period (#437).
         """
         return self._window_manager.peek_open(room.get("area_id", "unknown"), self._read_window_states(room))
+
+    def _is_window_open(self, room: dict) -> bool:
+        """For the mold DRY protection: an unresolved state counts as open until it is known."""
+        return self._peek_window(room) is not False
 
     @staticmethod
     def _comfort_block_at(

@@ -990,7 +990,9 @@ export class RsDehumidifierSection extends LitElement {
                 : ""}"
             >
               <ha-icon
-                icon=${device.reason === "manual" || device.reason === "user_off"
+                icon=${device.reason === "manual" ||
+                device.reason === "manual_override" ||
+                device.reason === "user_off"
                   ? "mdi:hand-back-right-outline"
                   : "mdi:pause-circle-outline"}
               ></ha-icon>

@@ -220,6 +220,7 @@ async def test_a_started_dehumidifier_is_reserved():
     device = {
         "entity_id": "switch.dryer",
         "reason": None,
+        "running_reason": None,
         "requested": True,
         "state": "off",
         "config": {"power_watts": 250},

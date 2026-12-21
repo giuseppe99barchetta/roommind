@@ -1,5 +1,8 @@
 """Physical humidity control runs independently of room thermal mode."""
 
+from copy import deepcopy
+from datetime import UTC, datetime
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -319,3 +322,214 @@ async def test_overload_sheds_a_unit_ha_reports_on_before_the_coordinator_saw_it
     device = await cycle(30)
     assert [c.args[1] for c in hass.services.async_call.call_args_list if c.args[0] == "switch"] == ["turn_off"]
     assert device["stop_reason"] == "power_shed"
+
+
+class _LaundryRig:
+    """Real coordinator cycles every 30 s on a simulated clock; the unit answers RoomMind's commands at once."""
+
+    WINDOW = "binary_sensor.window"
+
+    def __init__(self, hass, entry, monkeypatch, **room):
+        self.hass, self.entry = hass, entry
+        self.now = 10_000.0
+        module = "custom_components.roommind.managers.dehumidifier_manager"
+        monkeypatch.setattr(f"{module}.monotonic", lambda: self.now)
+        monkeypatch.setattr(f"{module}.time", lambda: self.now)
+        monkeypatch.setattr("custom_components.roommind.managers.window_manager.time.time", lambda: self.now)
+        self.coordinator, self.store, self.room = setup_control(hass, entry, mode="off")
+        self.room.update(
+            window_sensors=[self.WINDOW], window_open_delay=120, window_close_delay=180, humidity_comfort_enabled=False
+        )
+        self.room["dehumidifier"].update(min_run_minutes=20, min_off_minutes=10, **room)
+        self.states = {}
+        self.set("switch.dryer", "off")
+        self.set(self.WINDOW, "off")
+        base = make_mock_states_get(temp="20.0", humidity="60", outdoor_temp="10")
+        hass.states.get = MagicMock(side_effect=lambda eid: self.states.get(eid) or base(eid))
+        hass.services.async_call = AsyncMock(side_effect=self._service)
+        self.commands = []
+
+    def set(self, eid, state):
+        if eid not in self.states or self.states[eid].state != state:
+            self.states[eid] = SimpleNamespace(
+                state=state, attributes={}, last_changed=datetime.fromtimestamp(self.now, UTC)
+            )
+
+    async def _service(self, domain, service, data, **_):
+        if data.get("entity_id") == "switch.dryer":
+            self.commands.append((service, self.now))
+            self.set("switch.dryer", service.removeprefix("turn_"))
+
+    async def cycle(self, seconds=30):
+        self.now += seconds
+        data = await self.coordinator._async_update_data()
+        return data["rooms"][self.room["area_id"]]["dehumidifier"]["devices"][0]
+
+    async def run_laundry(self, minutes=480):
+        self.coordinator.async_request_refresh = AsyncMock()
+        await self.cycle()
+        self.now += 600  # the minimum off time after a start of RoomMind
+        await self.coordinator.async_start_laundry("switch.dryer", minutes)
+        await self.cycle()
+        assert (await self.cycle())["start_reason"] == "laundry"
+        assert [c for c, _ in self.commands] == ["turn_on"]
+        self.commands.clear()
+
+    def restart(self):
+        """A reload or an HA restart: a new coordinator with the persisted settings only."""
+        saved = {}
+        for call in self.store.async_save_settings.call_args_list:
+            saved |= deepcopy(call.args[0])
+        self.store.get_settings.return_value = {**self.store.get_settings.return_value, **saved}
+        self.coordinator = _create_coordinator(self.hass, self.entry)
+
+    def until(self):
+        return self.coordinator._dehumidifier_manager.laundry["switch.dryer"]["until"]
+
+
+@pytest.fixture
+def rig(hass, mock_config_entry, monkeypatch):
+    return _LaundryRig(hass, mock_config_entry, monkeypatch)
+
+
+@pytest.mark.asyncio
+async def test_restart_with_the_window_sensor_unavailable_keeps_the_laundry_run(rig):
+    """21/12, 17:37: sensor lost at the restart, back 12 s later; no OFF at 0 s, 90 s or 180 s."""
+    await rig.run_laundry()
+    rig.set(rig.WINDOW, "unavailable")
+    rig.restart()
+    device = await rig.cycle()
+    start, until = rig.now, rig.until()
+    reasons = [device["reason"]]
+    # The poll is a hair under 30 s, so a pending OFF (60 s) lapses at the third one: 90 s.
+    polls = [(29.9 * n, None) for n in range(1, 8)]
+    events = [(12, (rig.WINDOW, "off")), (13, ("switch.dryer", "on")), (97, ("switch.dryer", "on"))]
+    for at, event in sorted(polls + events, key=lambda item: item[0]):
+        rig.now = start + at
+        if event:
+            rig.set(*event)
+        else:
+            reasons.append((await rig.cycle(0))["reason"])
+    assert [(c, round(at - start)) for c, at in rig.commands] == []
+    assert reasons == ["window_unknown"] + [None] * 7
+    assert rig.until() == until
+
+
+async def _open_window_stop(rig):
+    """The window really opens during the laundry: the OFF comes after the 120 s open delay."""
+    await rig.run_laundry()
+    rig.set(rig.WINDOW, "on")
+    opened = rig.now
+    while not rig.commands:
+        device = await rig.cycle()
+    assert rig.commands == [("turn_off", opened + 150)]  # first seen open one poll later
+    assert device["reason"] == device["stop_reason"] == "window_open"
+    rig.commands.clear()
+
+
+@pytest.mark.asyncio
+async def test_open_window_stops_the_laundry_and_it_resumes_after_close_delay_and_minimum_off(rig):
+    await _open_window_stop(rig)
+    stopped = rig.now
+    await rig.cycle()
+    until = rig.until()
+    rig.set(rig.WINDOW, "off")
+    reasons = []
+    while not rig.commands:
+        reasons.append((await rig.cycle())["reason"])
+    assert reasons == ["window_recovery"] * 6 + ["min_off"] * 13 + [None]
+    assert rig.commands[0][0] == "turn_on" and rig.commands[0][1] - stopped >= 600
+    assert rig.until() == until + 30 * len(reasons)  # the laundry time stood still
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("seen_off", [False, True])
+@pytest.mark.parametrize("when", ["window_recovery", "min_off"])
+async def test_manual_start_during_the_laundry_is_kept_and_does_not_extend_it(rig, when, seen_off):
+    """Also when the unit goes off and on between two polls, and only until the laundry timer ends."""
+    await _open_window_stop(rig)
+    rig.set(rig.WINDOW, "off")
+    if when == "min_off":
+        rig.coordinator._dehumidifier_manager._windows = type(rig.coordinator._dehumidifier_manager._windows)()
+    if seen_off:
+        assert (await rig.cycle())["reason"] == when
+    rig.now += 5
+    rig.set("switch.dryer", "on")
+    until = None
+    for _ in range(20):
+        device = await rig.cycle(25)
+        assert device["reason"] == "manual_override" and device["start_reason"] == "manual"
+        until = until or rig.until()
+    assert rig.commands == [] and rig.until() == until
+    rig.now = until
+    await rig.cycle(0)
+    assert [c for c, _ in rig.commands] == ["turn_off"]  # it was off before the laundry
+
+
+@pytest.mark.asyncio
+async def test_manual_off_after_a_manual_start_ends_the_laundry(rig):
+    await _open_window_stop(rig)
+    rig.set(rig.WINDOW, "off")
+    rig.now += 5
+    rig.set("switch.dryer", "on")
+    await rig.cycle(25)
+    rig.set("switch.dryer", "off")
+    device = await rig.cycle()
+    assert device["reason"] == "user_off" and device["laundry_until"] is None
+    assert rig.commands == []
+
+
+@pytest.mark.asyncio
+async def test_manual_start_never_overrides_an_open_window_or_a_full_tank(rig):
+    rig.room["dehumidifier"]["tank_full_entity"] = "binary_sensor.tank"
+    rig.set("binary_sensor.tank", "off")
+    await _open_window_stop(rig)
+    rig.now += 5
+    rig.set("switch.dryer", "on")
+    assert (await rig.cycle(25))["reason"] == "window_open"
+    assert [c for c, _ in rig.commands] == ["turn_off"]
+    rig.set(rig.WINDOW, "off")
+    rig.now += 5
+    rig.set("switch.dryer", "on")
+    rig.set("binary_sensor.tank", "on")
+    device = await rig.cycle(25)
+    assert device["reason"] == "tank_full" and not device["requested"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("back", ["off", "on"])
+async def test_sensor_back_after_a_restart_is_reevaluated(rig, back):
+    """unavailable -> unknown -> reading: closed goes on at once, open stops without the open delay."""
+    await rig.run_laundry()
+    rig.restart()
+    for state in ("unavailable", "unknown"):
+        rig.set(rig.WINDOW, state)
+        assert (await rig.cycle())["reason"] == "window_unknown"
+    assert rig.commands == []
+    rig.set(rig.WINDOW, back)
+    device = await rig.cycle()
+    assert device["reason"] == (None if back == "off" else "window_open")
+    assert [c for c, _ in rig.commands] == ([] if back == "off" else ["turn_off"])
+
+
+@pytest.mark.asyncio
+async def test_unknown_window_starts_nothing_until_the_grace_period_ends(rig):
+    rig.set(rig.WINDOW, "unavailable")
+    rig.room["dehumidifier"]["min_off_minutes"] = 0
+    rig.coordinator.async_request_refresh = AsyncMock()
+    await rig.cycle()
+    await rig.coordinator.async_start_laundry("switch.dryer", 60)
+    start = rig.now
+    while not rig.commands:
+        device = await rig.cycle()
+        assert device["reason"] == (None if rig.commands else "window_unknown")
+    # The rooms note the dropout after the dehumidifier ran in the first cycle.
+    assert rig.commands == [("turn_on", start + 300)]
+
+
+@pytest.mark.asyncio
+async def test_sensor_dropout_without_a_restart_keeps_the_last_reading(rig):
+    await rig.run_laundry()
+    rig.set(rig.WINDOW, "unavailable")
+    assert [(await rig.cycle())["reason"] for _ in range(12)] == [None] * 12
+    assert rig.commands == []

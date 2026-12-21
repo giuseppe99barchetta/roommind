@@ -62,7 +62,9 @@ tank or the power budget, and resumes by itself. Its time stands still while it 
 paused (for up to 24 hours). It survives a restart. When it
 ends, through the timer or `roommind.stop_laundry`, the device's previous mode,
 fan speed and on/off state come back. A manual run before the laundry stays
-manual. If you switch the device off yourself, the laundry run ends. The timer
+manual. If you switch the device off yourself, the laundry run ends. If you switch
+it on yourself during a pause, it keeps running until the timer ends, which is not
+extended; an open window, a full tank and the power budget still stop it. The timer
 decides when it ends. RoomMind never judges dry clothes from the room humidity,
 and laundry runs do not train the learned drying rate.
 
@@ -73,6 +75,11 @@ estimated from the nominal power. The **Dehumidifier Status** sensor carries the
 same data as attributes (`start_reason`, `stop_reason`, `today`, `yesterday`,
 `laundry_until`, `overdry_until`), so a decision can be rebuilt from history
 without debug logging. The daily counters are not written to the recorder.
+
+Window pauses have their own reasons. `window_open`: the window is open.
+`window_recovery`: it is closed again and the close delay is running.
+`window_unknown`: its sensor has not reported since a restart. A device that is
+running then goes on and one that is off does not start, for up to five minutes.
 
 Shared devices pause when the host reaches 45% humidity and resume from 50%.
 Native device limits can raise this effective floor, which is shown in the panel.

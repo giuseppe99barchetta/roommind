@@ -439,9 +439,10 @@ def test_peek_open_follows_held_and_unresolved_states():
     mgr = WindowManager()
     assert mgr.peek_open("room", {SENSOR: "off"}) is False
     assert mgr.peek_open("room", {SENSOR: "on"}) is True
-    # never seen since startup: unresolved counts as open
-    assert mgr.peek_open("room", {SENSOR: "unavailable"}) is True
-    assert mgr.peek_open("room", {SENSOR: None}) is True
+    # never seen since startup: unresolved, unless another sensor reads open
+    assert mgr.peek_open("room", {SENSOR: "unavailable"}) is None
+    assert mgr.peek_open("room", {SENSOR: None}) is None
+    assert mgr.peek_open("room", {SENSOR: None, "binary_sensor.other": "on"}) is True
     # known closed, then drops out: stays closed
     mgr.resolve_raw("room", {SENSOR: "off"})
     assert mgr.peek_open("room", {SENSOR: "unavailable"}) is False

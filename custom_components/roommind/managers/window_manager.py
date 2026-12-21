@@ -54,20 +54,19 @@ class WindowManager:
         """Return True while the window state is unresolved (sensors unavailable, no known state yet)."""
         return area_id in self._pending
 
-    def peek_open(self, area_id: str, sensor_states: dict[str, str | None]) -> bool:
+    def peek_open(self, area_id: str, sensor_states: dict[str, str | None]) -> bool | None:
         """Read-only view of the window state for other consumers (dehumidifier, mold DRY).
 
-        Like ``resolve_raw`` but without updating the tracking, and an unresolved
-        state (unavailable, nothing known yet, within the grace period) counts as
-        open: protections that pause for an open window stay paused until it is known.
+        Like ``resolve_raw`` but without updating the tracking: ``None`` while the state
+        is unresolved (unavailable, nothing known yet, within the grace period).
         """
         now = time.time()
         last = self._last_known.get(area_id, {})
         since = self._unavailable_since.get(area_id, {})
-        return any(
-            _classify(entity_id, state, last, since, now) in (_OPEN, _HELD_OPEN, _UNRESOLVED)
-            for entity_id, state in sensor_states.items()
-        )
+        kinds = {_classify(entity_id, state, last, since, now) for entity_id, state in sensor_states.items()}
+        if kinds & {_OPEN, _HELD_OPEN}:
+            return True
+        return None if _UNRESOLVED in kinds else False
 
     def resolve_raw(
         self,

@@ -297,7 +297,8 @@ def dehumidifier_status(status: dict | None) -> tuple[str, dict[str, Any]]:
     """Summarise why the room's dehumidifier runs or not, in one state.
 
     States: ``no_device``, ``running``, ``laundry``, ``starting``, ``idle`` or the
-    pause reason RoomMind already tracks (``manual``, ``window``, ``night``,
+    pause reason RoomMind already tracks (``manual``, ``window_open``, ``window_unknown``,
+    ``window_recovery``, ``night``,
     ``overdry``, ``power_budget``, ``min_off``, ``min_run``, ``humidity_floor``,
     ``sensor``, ``unavailable``, ``disabled``, ``power_shed``, ``night_no_quiet_speed``,
     ``night_fan_stuck``, ``error``). The attributes carry
