@@ -79,7 +79,8 @@ without debug logging. The daily counters are not written to the recorder.
 Window pauses have their own reasons. `window_open`: the window is open.
 `window_recovery`: it is closed again and the close delay is running.
 `window_unknown`: its sensor has not reported since a restart. A device that is
-running then goes on and one that is off does not start, for up to five minutes.
+running then goes on and one that is off does not start, for up to five minutes
+after the sensor was lost, further restarts included.
 
 Shared devices pause when the host reaches 45% humidity and resume from 50%.
 Native device limits can raise this effective floor, which is shown in the panel.

@@ -177,7 +177,7 @@ from .managers.start_power_learner import StartPowerLearner
 from .managers.valve_manager import ValveManager
 from .managers.weather_manager import WeatherManager
 from .managers.window_impact_manager import WindowImpactManager
-from .managers.window_manager import WindowManager
+from .managers.window_manager import WindowManager, track_dropouts
 from .utils.area_utils import REST_SHUTDOWN_EXPIRED, REST_SWITCHED_OFF, has_area, rooms_with_area
 from .utils.climate_commands import START_GATE, activated_since, async_climate_call, is_held, last_sent
 from .utils.comfort_insights import (
@@ -526,6 +526,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._mold_manager = MoldManager(hass)
         self._dehumidifier_manager = DehumidifierManager(hass)
         self._dehumidifier_owned_saved: list[str | dict] = []
+        # Window sensor dropouts as the dehumidifier sees them; persisted so reloads do not restart the grace period.
+        self._window_dropouts: dict[str, float] = {}
         self._humidity_sensor_snapshot: dict = {}
         self._humidity_mold_snapshot: dict = {}
         # AC power history + adaptive consumption prediction
@@ -732,6 +734,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 settings.get("dehumidifier_owned", [])
             )
             self._dehumidifier_manager.load_laundry(settings.get("dehumidifier_laundry", {}))
+            self._window_dropouts = dict(settings.get("dehumidifier_window_dropouts", {}))
             self._head_offsets.load_state(settings.get("ac_head_offsets", {}))
             self._start_power.load_state(settings.get("ac_start_power", {}))
             self.adaptive_comfort.load_state(settings.get("adaptive_comfort_state"), time.time())
@@ -863,7 +866,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
         async with self._dehumidifier_manager.lock:
             rooms = rooms_with_area(self.hass, store.get_rooms())
+            dropouts: dict[str, float] = {}
             if any(room.get("dehumidifier") for room in rooms.values()):
+                windows = {a: self._read_window_states(r) for a, r in rooms.items()}
+                dropouts = track_dropouts(self._window_dropouts, {e: s for w in windows.values() for e, s in w.items()})
                 self._humidity_sensor_snapshot = {
                     area_id: self._read_room_sensors(room, area_id) for area_id, room in rooms.items()
                 }
@@ -871,7 +877,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     rooms,
                     settings,
                     {a: values[2] for a, values in self._humidity_sensor_snapshot.items()},
-                    {a: self._peek_window(r) for a, r in rooms.items()},
+                    {a: self._window_manager.peek_open(a, states, dropouts) for a, states in windows.items()},
                 )
                 self._humidity_mold_snapshot = {
                     a: await self._evaluate_mold_risk(a, values[0], values[2], settings, rooms[a])
@@ -891,6 +897,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         if owned != self._dehumidifier_owned_saved:
             await store.async_save_settings({"dehumidifier_owned": owned})
             self._dehumidifier_owned_saved = owned
+        if dropouts != self._window_dropouts:
+            await store.async_save_settings({"dehumidifier_window_dropouts": dropouts})
+            self._window_dropouts = dropouts
         await self._async_save_laundry()
 
         await self._async_process_pending_shutdowns()
@@ -6164,16 +6173,14 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 public.add(entity_id)
         return frozenset(private), frozenset(public)
 
-    def _peek_window(self, room: dict) -> bool | None:
-        """Raw contact state (no open/close delays), None while a sensor never seen since startup is unresolved.
-
-        A sensor that dropped out keeps its last reading for the grace period (#437).
-        """
-        return self._window_manager.peek_open(room.get("area_id", "unknown"), self._read_window_states(room))
-
     def _is_window_open(self, room: dict) -> bool:
-        """For the mold DRY protection: an unresolved state counts as open until it is known."""
-        return self._peek_window(room) is not False
+        """Raw contact state (no open/close delays) for the mold DRY protection.
+
+        A sensor that dropped out keeps its last reading for the grace period; one never
+        seen since startup counts as open until it reports or the period ends (#437).
+        """
+        states = self._read_window_states(room)
+        return self._window_manager.peek_open(room.get("area_id", "unknown"), states) is not False
 
     @staticmethod
     def _comfort_block_at(

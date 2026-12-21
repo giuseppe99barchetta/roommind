@@ -21,6 +21,13 @@ _UNRESOLVED = "unresolved"  # dropped out with nothing known yet, inside the gra
 _EXPIRED = "expired"  # dropped out for longer than the grace period: counts as closed
 
 
+def track_dropouts(previous: dict[str, float], sensor_states: dict[str, str | None]) -> dict[str, float]:
+    """When each unavailable sensor dropped out (UTC timestamp); a valid reading or a removed sensor clears it."""
+    now = time.time()
+    # min(): a clock set back must not extend the grace period.
+    return {e: min(previous.get(e, now), now) for e, s in sensor_states.items() if s in _UNAVAILABLE_STATES}
+
+
 class WindowManager:
     """Manages window open/close delay logic per room."""
 
@@ -54,15 +61,19 @@ class WindowManager:
         """Return True while the window state is unresolved (sensors unavailable, no known state yet)."""
         return area_id in self._pending
 
-    def peek_open(self, area_id: str, sensor_states: dict[str, str | None]) -> bool | None:
+    def peek_open(
+        self, area_id: str, sensor_states: dict[str, str | None], since: dict[str, float] | None = None
+    ) -> bool | None:
         """Read-only view of the window state for other consumers (dehumidifier, mold DRY).
 
         Like ``resolve_raw`` but without updating the tracking: ``None`` while the state
         is unresolved (unavailable, nothing known yet, within the grace period).
+        *since* replaces the dropout times tracked here, which start over at a reload.
         """
         now = time.time()
         last = self._last_known.get(area_id, {})
-        since = self._unavailable_since.get(area_id, {})
+        if since is None:
+            since = self._unavailable_since.get(area_id, {})
         kinds = {_classify(entity_id, state, last, since, now) for entity_id, state in sensor_states.items()}
         if kinds & {_OPEN, _HELD_OPEN}:
             return True

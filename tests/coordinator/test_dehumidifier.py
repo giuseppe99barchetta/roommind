@@ -533,3 +533,41 @@ async def test_sensor_dropout_without_a_restart_keeps_the_last_reading(rig):
     rig.set(rig.WINDOW, "unavailable")
     assert [(await rig.cycle())["reason"] for _ in range(12)] == [None] * 12
     assert rig.commands == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("running", [True, False])
+async def test_reloads_do_not_restart_the_unknown_window_grace_period(rig, running):
+    """Sensor dead, a reload every 240 s: unknown ends 300 s after the dropout, and stays ended."""
+    if running:
+        await rig.run_laundry()
+    else:
+        rig.room["dehumidifier"]["min_off_minutes"] = 0
+        rig.coordinator.async_request_refresh = AsyncMock()
+        await rig.cycle()
+        await rig.coordinator.async_start_laundry("switch.dryer", 480)
+    rig.set(rig.WINDOW, "unavailable")
+    rig.restart()
+    reasons = {}
+    for elapsed in range(0, 780, 30):
+        if elapsed and elapsed % 240 == 0:
+            rig.restart()
+        reasons[elapsed] = (await rig.cycle())["reason"]
+    assert {e for e, reason in reasons.items() if reason == "window_unknown"} == set(range(0, 300, 30))
+    assert [c for c, _ in rig.commands] == ([] if running else ["turn_on"])
+
+
+@pytest.mark.asyncio
+async def test_a_reading_between_two_dropouts_starts_a_new_grace_period(rig):
+    await rig.run_laundry()
+    rig.set(rig.WINDOW, "unavailable")
+    rig.restart()
+    for _ in range(12):
+        device = await rig.cycle()
+    assert device["reason"] is None  # the first dropout is over the limit
+    rig.set(rig.WINDOW, "off")
+    await rig.cycle()
+    rig.set(rig.WINDOW, "unavailable")
+    rig.restart()
+    assert [(await rig.cycle())["reason"] for _ in range(11)] == ["window_unknown"] * 10 + [None]
+    assert rig.commands == []

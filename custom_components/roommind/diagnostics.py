@@ -44,6 +44,7 @@ TO_REDACT = {
     "pet_presence_entities",
     "expected_return_entity",
     "occupancy_state",
+    "dehumidifier_window_dropouts",
 }
 
 
