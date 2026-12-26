@@ -256,6 +256,10 @@ export interface DehumidifierConfig {
   laundry_fan_speed?: "low" | "medium" | "high";
   /** Default laundry run length in minutes. */
   laundry_minutes?: number;
+  /** During vacation: wall humidity (%) that starts a mold run; absent = as always. */
+  vacation_start_rh?: number;
+  /** During vacation: most minutes per day, 0 = never by itself; absent = no limit. */
+  vacation_max_minutes?: number;
 }
 
 /** One day of dehumidifier use; energy is null when no power is known. */
@@ -288,6 +292,7 @@ export type DehumidifierPauseReason =
   | "power_shed"
   | "night_no_quiet_speed"
   | "night_fan_stuck"
+  | "vacation_limit"
   | "error";
 
 export interface DehumidifierDeviceStatus {
@@ -325,6 +330,8 @@ export interface DehumidifierDeviceStatus {
   start_reason?: string | null;
   stop_reason?: string | null;
   today?: DehumidifierDayUsage | null;
+  /** The device's vacation limits while they apply. */
+  vacation?: { start_rh: number | null; max_minutes: number | null } | null;
   yesterday?: DehumidifierDayUsage | null;
 }
 

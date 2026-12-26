@@ -1,9 +1,12 @@
 """Over-dry latch, pre-night drying, laundry runs and daily usage of the dehumidifier manager."""
 
+from copy import deepcopy
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from homeassistant.util import dt as dt_util
 
 from custom_components.roommind.managers.dehumidifier_manager import DehumidifierManager
 from custom_components.roommind.managers.power_budget_manager import PowerBudgetManager
@@ -703,3 +706,235 @@ async def test_morning_restore_waits_for_a_complete_reading(ctl, lost, meanwhile
         await _run(ctl, 60)
     assert _modes(ctl) == (["manual"] if meanwhile else ["manual", "clothes_dry"])
     assert unit.state == ("off" if meanwhile == "off" else "on")
+
+
+# --- vacation limits ------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def trip(ctl):
+    """A unit with vacation limits; step() moves the clocks, runs a whole cycle and lets the unit obey."""
+    config = ctl.rooms["bed"]["dehumidifier"]
+    config.update(fan_entity="", min_run_minutes=5, vacation_start_rh=75, vacation_max_minutes=120)
+    settings = {
+        "vacation_temp": 16,
+        "vacation_until": ctl.wall[0] + 30 * 86400,
+        "mold_prevention_enabled": True,
+        "mold_prevention_sustained_minutes": 30,
+    }
+    unit = ctl.states["humidifier.dry"]
+
+    async def cycle(wall, rh=60.0, request=True, windows=None):
+        mold = ("warning" if wall >= 70 else "ok", wall, request, "dehumidifier" if request else None, None)
+        humidities = dict.fromkeys(ctl.rooms, rh)
+        ctl.m.prepare(ctl.rooms, settings, humidities, windows or {})
+        ctl.m.collect(ctl.rooms, humidities, {"bed": mold})
+        await ctl.m.apply(PowerBudgetManager())
+        for sent in ctl.m.hass.services.async_call.call_args_list:
+            if sent.args[1] in ("turn_on", "turn_off"):
+                unit.state = sent.args[1].removeprefix("turn_")
+        ctl.m.hass.services.async_call.reset_mock()
+        return ctl.m.devices["humidifier.dry"]
+
+    async def step(minutes, wall, **kwargs):
+        device = None
+        for _ in range(minutes):
+            ctl.clock[0] += 60
+            ctl.wall[0] += 60
+            device = await cycle(wall, **kwargs)
+        return device
+
+    return SimpleNamespace(**vars(ctl), config=config, settings=settings, unit=unit, run=cycle, step=step)
+
+
+def _ran(trip, minutes):
+    trip.m.prepare(trip.rooms, trip.settings, {"bed": 60.0}, {})  # the unit is known from its first cycle
+    trip.m._today("humidifier.dry")["run_min"] = float(minutes)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["day", "night"])
+async def test_vacation_start_needs_the_wall_there_for_the_whole_time(trip, phase):
+    trip.phase[0] = phase
+    trip.config["fan_entity"] = "select.fan"
+    await trip.step(90, 74.0)
+    assert trip.unit.state == "off" and trip.m.requests == {}
+    await trip.step(30, 75.0)  # the first cycle at 75 starts the clock
+    assert trip.unit.state == "off"
+    await trip.step(1, 74.0)  # a dip starts it over
+    await trip.step(30, 75.0)
+    assert trip.unit.state == "off"
+    device = await trip.step(1, 75.0)
+    assert trip.unit.state == "on" and device["start_reason"] == "mold"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["day", "night"])
+@pytest.mark.parametrize("request_goes_on", [True, False])
+async def test_vacation_run_stops_five_points_lower_after_its_minimum_run(trip, phase, request_goes_on):
+    """At night too, where the ordinary run goes on down to 63 %."""
+    trip.phase[0] = phase
+    trip.config["fan_entity"] = "select.fan"
+    await trip.step(31, 75.0)
+    await trip.step(1, 75.0)
+    await trip.step(19, 69.0, request=request_goes_on)
+    assert trip.unit.state == "on"
+    await trip.step(2, 69.0, request=request_goes_on)
+    assert trip.unit.state == "off"
+    # Between the two figures nothing starts again
+    await trip.step(60, 74.0)
+    assert trip.unit.state == "off"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["day", "night"])
+async def test_vacation_run_goes_on_above_its_stop(trip, phase):
+    trip.phase[0] = phase
+    trip.config["fan_entity"] = "select.fan"
+    await trip.step(32, 75.0)
+    await trip.step(40, 70.5)
+    assert trip.unit.state == "on"
+    await trip.step(1, 70.0)
+    assert trip.unit.state == "off"
+
+
+@pytest.mark.asyncio
+async def test_vacation_threshold_only_narrows_the_mold_request(trip):
+    await trip.step(60, 85.0, request=False)
+    assert trip.unit.state == "off"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("removed", ["vacation_start_rh", "vacation_max_minutes"])
+async def test_one_vacation_limit_is_enough_to_ignore_comfort(trip, removed):
+    del trip.config[removed]
+    await trip.step(40, 60.0, rh=75.0, request=False)
+    assert trip.unit.state == "off" and trip.m.requests == {}
+    # Without a start figure the ordinary mold request decides
+    await trip.step(2, 66.0, rh=60.0)
+    assert trip.unit.state == ("on" if removed == "vacation_start_rh" else "off")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["no_fields", "no_vacation", "over"])
+async def test_without_limits_or_vacation_comfort_works_as_before(trip, case):
+    if case == "no_fields":
+        del trip.config["vacation_start_rh"], trip.config["vacation_max_minutes"]
+    else:
+        trip.settings["vacation_until"] = None if case == "no_vacation" else trip.wall[0] - 1
+    _ran(trip, 500)
+    device = await trip.step(1, 60.0, rh=75.0, request=False)
+    assert trip.unit.state == "on" and device["start_reason"] == "comfort" and device["vacation"] is None
+
+
+@pytest.mark.asyncio
+async def test_daily_limit_stops_the_run_until_midnight_and_survives_a_restart(trip, monkeypatch):
+    await trip.step(32, 85.0)
+    assert trip.unit.state == "on"
+    trip.m.dirty = False
+    ran = 1
+    while trip.unit.state == "on":
+        device = await trip.step(1, 85.0)
+        ran += 1
+        assert ran < 125
+    assert device["stop_reason"] == "vacation_limit" and 119 <= device["today"]["run_min"] <= 121
+    assert trip.m.dirty  # saved in this very cycle
+    device = await trip.step(60, 85.0)
+    assert trip.unit.state == "off" and device["reason"] == "vacation_limit"
+
+    fresh = DehumidifierManager(trip.m.hass)
+    fresh.load_learned(deepcopy(trip.m.learned))
+    fresh.prepare(trip.rooms, trip.settings, {"bed": 60.0}, {})
+    assert fresh.devices["humidifier.dry"]["reason"] == "vacation_limit"
+
+    tomorrow = dt_util.now() + timedelta(days=1)
+    monkeypatch.setattr(f"{MOD}.dt_util", SimpleNamespace(now=lambda: tomorrow))
+    await trip.step(1, 85.0)
+    assert trip.unit.state == "on"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("ran", "min_run", "starts"), [(100, 5, True), (101, 5, False), (90, 30, True), (91, 30, False)]
+)
+async def test_no_start_with_less_than_a_minimum_run_left(trip, ran, min_run, starts):
+    trip.config["min_run_minutes"] = min_run
+    _ran(trip, ran)
+    await trip.step(31, 85.0)
+    assert (trip.unit.state == "on") is starts
+
+
+@pytest.mark.asyncio
+async def test_daily_limit_never_cuts_the_minimum_run(trip):
+    """E.g. the vacation starts on a day the unit already ran for hours."""
+    trip.settings["vacation_until"] = None
+    _ran(trip, 300)
+    await trip.step(2, 85.0)
+    assert trip.unit.state == "on"
+    trip.settings["vacation_until"] = trip.wall[0] + 86400
+    await trip.step(18, 85.0)
+    assert trip.unit.state == "on"
+    device = await trip.step(3, 85.0)
+    assert trip.unit.state == "off" and device["stop_reason"] == "vacation_limit"
+
+
+@pytest.mark.asyncio
+async def test_zero_minutes_never_starts_but_laundry_and_manual_runs_work(trip):
+    trip.config["vacation_max_minutes"] = 0
+    device = await trip.step(120, 90.0)
+    assert trip.unit.state == "off" and device["reason"] == "vacation_limit"
+    trip.unit.state = "on"  # by hand
+    device = await trip.step(60, 90.0)
+    assert trip.unit.state == "on" and device["reason"] == "manual"
+    trip.unit.state = "off"
+    await trip.step(1, 90.0)
+    trip.m.start_laundry("humidifier.dry", 180)
+    device = await trip.step(120, 90.0)
+    assert trip.unit.state == "on" and device["laundry_until"] is not None
+    trip.m.stop_laundry("humidifier.dry")
+    await trip.step(2, 90.0)
+    assert trip.unit.state == "off"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["tank_full", "unavailable", "window_open", "user_off", "manual"])
+async def test_other_pauses_keep_their_reason_during_vacation(trip, case):
+    await trip.step(32, 85.0)
+    assert trip.unit.state == "on"
+    windows = None
+    if case == "tank_full":
+        trip.config["tank_full_entity"] = "binary_sensor.tank"
+        trip.states["binary_sensor.tank"] = SimpleNamespace(state="on", attributes={})
+        trip.unit.state = "off"
+    elif case == "unavailable":
+        trip.unit.state = "unavailable"
+    elif case == "window_open":
+        windows = {"bed": True}
+    elif case == "user_off":
+        trip.unit.state = "off"
+    else:
+        trip.config["mode"] = "manual"
+    device = await trip.step(1, 85.0, windows=windows)
+    assert device["reason"] == case
+    assert (device["vacation"] is None) is (case == "manual")
+    state = trip.unit.state
+    await trip.step(5, 85.0, windows=windows)
+    assert trip.unit.state == state
+
+
+@pytest.mark.asyncio
+async def test_end_of_vacation_hands_the_run_back_to_the_ordinary_rules(trip):
+    await trip.step(35, 76.0)
+    assert trip.unit.state == "on"
+    _ran(trip, 119)
+    trip.settings["vacation_until"] = None
+    device = await trip.step(40, 66.0)  # below the vacation stop, above the ordinary one; past the daily limit
+    assert trip.unit.state == "on" and device["requesting_rooms"] == ["bed"]
+
+
+@pytest.mark.asyncio
+async def test_a_second_unit_without_limits_still_dries_for_comfort(trip):
+    trip.rooms["bath"] = {"dehumidifier": {"entity_id": "switch.b", "served_area_ids": ["bed"], "min_off_minutes": 0}}
+    trip.states["switch.b"] = SimpleNamespace(state="off", attributes={})
+    await trip.step(1, 60.0, rh=75.0, request=False)
+    assert trip.m.assignments == {"bed": "switch.b"}

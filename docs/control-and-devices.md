@@ -399,6 +399,23 @@ A cold empty room can have damp walls even when its air is not humid. `Raise aga
 
 The wall humidity is an estimate, not a measurement. The room page shows the raise next to the target.
 
+### Dehumidifier During Vacation
+
+Nobody empties the tank of an empty house. Two optional fields keep a dedicated dehumidifier short, under `Dehumidifier → Appliance protection and power`:
+
+| Field | Meaning | Empty means |
+|---|---|---|
+| Start: wall humidity (65-90%) | A mold run starts once the wall has been there for the sustained time of mold prevention. It stops 5 points lower, at night too | Starts and stops as always |
+| Max minutes per day (0-1440) | No more than this per day. 0 = never starts by itself. Otherwise at least the minimum run time, and never less than 20 | No limit |
+
+- They apply only during vacation and with the device in **Auto**. With either field set, humidity comfort is ignored and only mold counts, so mold prevention has to be on.
+- The start can only narrow what mold prevention asks for. It never starts a run that prevention would not.
+- The minutes count every run of the day, also laundry and runs by hand. No run starts with less than a minimum run left, and a running one keeps its minimum run. The count starts over at midnight and survives a restart.
+- The limit holds with a critical wall too. From there on only `Raise against mold` helps, and your mold notifications still arrive. The AC's Dry mode does not take over.
+- Laundry drying, runs by hand, the full tank, windows and the minimum times work as always. After the vacation the ordinary rules return by themselves, and a device in **Manual** stays there.
+
+To go back to an older version of RoomMind, empty both fields first.
+
 ## Pet Comfort Mode
 
 `Settings → Presence → Pet Comfort Mode` (off by default). When everybody has left but the pets are home, rooms keep a pet temperature instead of eco or off. With the mode off, presence works as before.

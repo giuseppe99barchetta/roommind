@@ -301,7 +301,7 @@ def dehumidifier_status(status: dict | None) -> tuple[str, dict[str, Any]]:
     ``window_recovery``, ``night``,
     ``overdry``, ``power_budget``, ``min_off``, ``min_run``, ``humidity_floor``,
     ``sensor``, ``unavailable``, ``disabled``, ``power_shed``, ``night_no_quiet_speed``,
-    ``night_fan_stuck``, ``error``). The attributes carry
+    ``night_fan_stuck``, ``vacation_limit``, ``error``). The attributes carry
     why the last run started and stopped and today's usage, to rebuild decisions.
     """
     status = status or {}

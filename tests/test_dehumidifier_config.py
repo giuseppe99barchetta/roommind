@@ -121,6 +121,10 @@ async def test_missing_or_outdoor_beneficiary_rejected(registration, served):
         ("power_watts", -10),
         ("max_fan_speed", "auto"),
         ("quiet_media_player", "light.tv"),
+        ("vacation_start_rh", 64),
+        ("vacation_start_rh", 91),
+        ("vacation_max_minutes", -1),
+        ("vacation_max_minutes", 1441),
     ],
 )
 def test_invalid_settings_fail_schema(field, value):
@@ -245,3 +249,21 @@ def test_invalid_season_targets_fail_schema(targets):
         websocket_save_room._ws_schema(
             {"id": 1, "type": "roommind/rooms/save", "area_id": "bed", "humidity_season_targets": targets}
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("minutes", "min_run", "ok"), [(0, 30, True), (19, 5, False), (20, 5, True), (29, 30, False), (30, 30, True)]
+)
+async def test_vacation_minutes_are_zero_or_at_least_a_minimum_run(registration, minutes, min_run, ok):
+    _, store, conn, _ = registration
+    await store.async_load()
+    device = {"entity_id": "switch.dryer", "min_run_minutes": min_run, "vacation_max_minutes": minutes}
+    await save(registration, dehumidifier={**device, "vacation_start_rh": 75})
+    assert conn.send_error.called is not ok
+    if ok:
+        saved = store.get_room("bed")["dehumidifier"]
+        assert (saved["vacation_start_rh"], saved["vacation_max_minutes"]) == (75, minutes)
+        # Emptied again: nothing of the fields stays for an older version to refuse
+        await save(registration, dehumidifier={"entity_id": "switch.dryer"})
+        assert not any(key.startswith("vacation") for key in store.get_room("bed")["dehumidifier"])

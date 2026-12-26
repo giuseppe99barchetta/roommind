@@ -36,6 +36,7 @@ from .const import (
     HEAT_SOURCE_HYSTERESIS,
     MAX_CO2_THRESHOLD,
     MIN_CO2_THRESHOLD,
+    MOLD_DEHUMIDIFIER_MIN_RUN_MINUTES,
     OVERRIDE_TYPES,
     VENTILATION_DOMAINS,
     build_override_live,
@@ -467,6 +468,12 @@ def _validate_dehumidifier(hass: HomeAssistant, area_id: str, room: dict, rooms:
     state = hass.states.get(eid)
     if domain == "humidifier" and state is not None and state.attributes.get("device_class") != "dehumidifier":
         return "The selected humidifier must have device class dehumidifier"
+    if (
+        0
+        < config.get("vacation_max_minutes", 0)
+        < max(config.get("min_run_minutes", 0), MOLD_DEHUMIDIFIER_MIN_RUN_MINUTES)
+    ):
+        return "The daily vacation limit must be 0 or at least the minimum run time (20 minutes or more)"
     return None
 
 
@@ -746,6 +753,9 @@ async def websocket_list_rooms(
                 vol.Optional("laundry_mode", default=""): vol.All(str, vol.Length(max=64)),
                 vol.Optional("laundry_fan_speed", default="high"): vol.In(("low", "medium", "high")),
                 vol.Optional("laundry_minutes", default=180): vol.All(_FLOAT, vol.Range(min=1, max=1440)),
+                # Absent = no limit; no null, which versions before 1.40 refuse on their next save
+                vol.Optional("vacation_start_rh"): vol.All(_FLOAT, vol.Range(min=65, max=90)),
+                vol.Optional("vacation_max_minutes"): vol.All(_FLOAT, vol.Range(min=0, max=1440)),
             },
         ),
         vol.Optional("dry_entity_type"): vol.In(["switch", "humidifier"]),

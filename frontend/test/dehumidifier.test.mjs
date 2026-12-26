@@ -446,11 +446,11 @@ test("every humidity and protection number is an rs-number-field with the old ra
   const view = section.render();
   assert.equal(bound(view, "<rs-threshold-field", ".value").length, 0);
   assert.equal(bound(view, "<rs-number-field", "@input").length, 0, "no event on input alone");
-  assert.deepEqual(bound(view, "<rs-number-field", ".min"), [30, 0, 30, 30, 30, 30, 0, 0, 0, 1]);
-  assert.deepEqual(bound(view, "<rs-number-field", ".max"), [80, 20, 80, 80, 80, 80, 1440, 1440, 100000, 1440]);
-  assert.deepEqual(bound(view, "<rs-number-field", ".step"), [1, 1, 1, 1, 1, 1, 1, 1, 1, 15]);
+  assert.deepEqual(bound(view, "<rs-number-field", ".min"), [30, 0, 30, 30, 30, 30, 0, 0, 0, 65, 0, 1]);
+  assert.deepEqual(bound(view, "<rs-number-field", ".max"), [80, 20, 80, 80, 80, 80, 1440, 1440, 100000, 90, 1440, 1440]);
+  assert.deepEqual(bound(view, "<rs-number-field", ".step"), [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 15]);
   const handlers = bound(view, "<rs-number-field", "@value-changed");
-  [60, 8, 45, 50, 65, 50, 10, 12, 300, 0].forEach((value, i) => handlers[i]({ detail: { value } }));
+  [60, 8, 45, 50, 65, 50, 10, 12, 300, 75, 120, 0].forEach((value, i) => handlers[i]({ detail: { value }, currentTarget: { requestUpdate() {} } }));
   assert.deepEqual(events.map(e => e.detail), [
     { humidity_target: 60 },
     { humidity_tolerance: 8 },
@@ -461,6 +461,8 @@ test("every humidity and protection number is an rs-number-field with the old ra
     { ...config, min_run_minutes: 10 },
     { ...config, min_off_minutes: 12 },
     { ...config, power_watts: 300 },
+    { ...config, vacation_start_rh: 75 },
+    { ...config, vacation_max_minutes: 120 },
     { ...config, laundry_minutes: 1 }, // clamped: a laundry run lasts at least a minute
   ]);
 });
@@ -543,4 +545,83 @@ test("laundry settings offer the native modes and a fan speed", () => {
   const selects = templates(view).filter(t => t.strings.join("").includes("<ha-select") && t.values.includes("Laundry mode"));
   assert.equal(selects.length, 1);
   assert.deepEqual(events, []);
+});
+
+/** The first number field with this label in a rendered template: its bindings by name. */
+function numberField(value, label) {
+  if (Array.isArray(value)) return value.map((v) => numberField(v, label)).find(Boolean);
+  if (!value?.strings) return undefined;
+  if (value.values.includes(label) && value.strings.join("").includes("rs-number-field")) {
+    const at = value.values.indexOf(label);
+    const fields = {};
+    for (let i = at; i < value.values.length && !(i > at && value.strings[i].includes("</rs-number-field>")); i++)
+      fields[value.strings[i].match(/[.@]?([\w-]+)=$/)?.[1]] = value.values[i];
+    return fields;
+  }
+  return value.values.map((v) => numberField(v, label)).find(Boolean);
+}
+
+function vacationSection(changes, live) {
+  const section = new Section();
+  section.hass = { language: "en", states: {}, areas: {} };
+  section.areaId = "bed";
+  section.humidity = { humidity_comfort_enabled: false, humidity_target: 55, humidity_priority: "balanced" };
+  section.config = { ...config, mode: "auto", ...changes };
+  section.editing = true;
+  section.live = live;
+  const events = [];
+  section.dispatchEvent = (event) => { events.push(event.detail); return true; };
+  return { section, events };
+}
+
+test("vacation limits are optional: an emptied field leaves nothing behind", () => {
+  const { section, events } = vacationSection({ vacation_start_rh: 75, vacation_max_minutes: 120 });
+  const view = section.render();
+  const start = numberField(view, "Start: wall humidity");
+  const minutes = numberField(view, "Max minutes per day");
+  assert.deepEqual([start.value, start.min, start.max], [75, 65, 90]);
+  assert.deepEqual([minutes.value, minutes.min, minutes.max], [120, 0, 1440]);
+  start["value-changed"]({ detail: { value: null }, currentTarget: { requestUpdate() {} } });
+  minutes["value-changed"]({ detail: { value: null }, currentTarget: { requestUpdate() {} } });
+  const sent = events.map((e) => JSON.parse(JSON.stringify(e)));
+  assert.equal("vacation_start_rh" in sent[0], false);
+  assert.equal(sent[0].vacation_max_minutes, 120);
+  assert.equal("vacation_max_minutes" in sent[1], false);
+});
+
+test("daily vacation minutes are 0 or fit a minimum run, whichever field changes", () => {
+  const { section, events } = vacationSection({ min_run_minutes: 30, vacation_max_minutes: 30 });
+  const enter = (label, value) => {
+    const field = { value: section.config.vacation_max_minutes, requestUpdate: (name, old) => { field.redrawn = [name, old]; } };
+    numberField(section.render(), label)["value-changed"]({ detail: { value }, currentTarget: field });
+    assert.deepEqual(field.redrawn, ["value", value]); // also when its value stays the same
+    return [events.at(-1).vacation_max_minutes, field.value];
+  };
+  assert.deepEqual(enter("Max minutes per day", 10), [30, 30]); // the field shows it too
+  assert.deepEqual(enter("Max minutes per day", 0), [0, 0]);
+  section._number("min_run_minutes", 45);
+  assert.equal(events.at(-1).vacation_max_minutes, 45);
+  section.config = { ...section.config, min_run_minutes: 5 };
+  assert.deepEqual(enter("Max minutes per day", 10), [20, 20]);
+});
+
+test("the vacation minutes used today show while the limits apply, a note in manual control", () => {
+  const live = (vacation) => ({ request: null, assigned_entity_id: null, devices: [{
+    entity_id: "humidifier.bed", owner_area_id: "bed", served_area_ids: ["bed"], state: "off", available: true,
+    reason: "vacation_limit", commanded: false, requesting_rooms: [], pending_rooms: [], mode: "auto",
+    today: { run_min: 40, night_min: 0, cycles: 1, energy: null, energy_wh: null }, vacation,
+  }] });
+  const text = (changes, vacation, editing) => {
+    const { section } = vacationSection(changes, live(vacation));
+    section.editing = editing;
+    return renderedText(section.render());
+  };
+  const limits = { start_rh: 75, max_minutes: 120 };
+  for (const editing of [true, false])
+    assert.ok(text({}, limits, editing).includes("Vacation: 40 of 120 min today"));
+  assert.ok(text({}, limits, false).includes("no more automatic runs today"));
+  assert.ok(!text({}, null, true).includes("of 120 min today"));
+  assert.ok(!text({}, { start_rh: null, max_minutes: 0 }, false).includes("min today"));
+  assert.ok(text({ mode: "manual" }, null, true).includes("these limits do not apply"));
+  assert.ok(!text({}, null, true).includes("these limits do not apply"));
 });
