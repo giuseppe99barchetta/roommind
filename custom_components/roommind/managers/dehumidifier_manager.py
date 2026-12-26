@@ -1041,9 +1041,10 @@ class DehumidifierManager:
         if slot is None or cycle is None or cycle["slot"] != slot or self._in_cycle(d, now):
             return
         # Another reason hides these while the start waits: dry air, a served room's window
-        for area in [a for a in cycle["rooms"] if a in self._mold_dry or self._windows_open.get(a)]:
-            if area != d["owner_area_id"] or area in self._mold_dry:
-                cycle["rooms"].remove(area)
+        for area in d["served_area_ids"]:
+            dry = area in cycle["rooms"] and area in self._mold_dry
+            if area not in cycle["out"] and (dry or (area != d["owner_area_id"] and self._windows_open.get(area))):
+                cycle["rooms"] = [a for a in cycle["rooms"] if a != area]
                 cycle["out"].append(area)
                 self.dirty = True
         unknown = set(d["served_area_ids"]) - set(cycle["rooms"]) - set(cycle["out"])
@@ -1052,8 +1053,14 @@ class DehumidifierManager:
             or (d["reason"] == "unavailable" and now < self.runtime[eid].boot_until)
             or (d["reason"] is None and unknown)
         )
-        # The host's window, with its delays, may be hidden too
-        if waits and (cycle["rooms"] or unknown) and not self._windows.is_paused(d["owner_area_id"]):
+        # So may the host's window (with its delays), the full tank and the host's humidity floor
+        tank = self.hass.states.get(d["config"].get("tank_full_entity") or "")
+        blocked = (
+            self._windows.is_paused(d["owner_area_id"])
+            or (tank is not None and tank.state == "on")
+            or self.runtime[eid].floor_paused
+        )
+        if waits and (cycle["rooms"] or unknown) and not blocked:
             return
         cycle["ran"] = self.dirty = True
 

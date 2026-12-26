@@ -1568,3 +1568,41 @@ async def test_each_room_is_judged_at_its_own_first_reading(timed):
     bath[0] = 70.0
     device = await timed.step(1, 80.0)
     assert timed.starts == ["09:02"] and device["requesting_rooms"] == ["bath"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("bed", "starts"), [(67.0, []), (70.0, ["09:01"])])
+async def test_a_served_rooms_window_counts_before_its_wall_is_known(timed, bed, starts):
+    """The other room keeps its cycle."""
+    timed.rooms["bath"] = {}
+    timed.config["served_area_ids"] = ["bath"]
+    real, bath = timed.m.collect, [None]
+    timed.m.collect = lambda rooms, humidities, molds: real(
+        rooms, humidities, {**molds, "bath": ("ok", bath[0], False, None, None)}
+    )
+    timed.config["min_off_minutes"] = 600
+    await timed.step(1, bed, windows={"bath": True})
+    bath[0], timed.config["min_off_minutes"] = 70.0, 0
+    device = await timed.step(1, bed)
+    assert timed.starts == starts and device["requesting_rooms"] == (["bed"] if starts else [])
+    await timed.until("17:59", bed)
+    assert timed.starts == starts
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("block", ["tank", "air_floor", None])
+async def test_a_block_behind_an_unreachable_unit_skips_the_start_time(timed, block):
+    """Right after a restart the unit may still come back, but not to a full tank or too dry a host room."""
+    timed.unit.state = "unavailable"
+    timed.config["tank_full_entity"] = "binary_sensor.tank"
+    tank = timed.states["binary_sensor.tank"] = SimpleNamespace(state="off", attributes={})
+    if block == "tank":
+        tank.state = "on"
+    elif block == "air_floor":
+        timed.rooms["bath"] = {}
+        timed.config["served_area_ids"] = ["bath"]
+        timed.rooms["bed"]["humidity_target"] = 45  # the dry-air floor stays out of it
+    await timed.step(1, 70.0, rh=45.0 if block == "air_floor" else 60.0)
+    tank.state = timed.unit.state = "off"
+    await timed.until("17:59", 70.0)
+    assert timed.starts == ([] if block else ["09:01"])
