@@ -399,12 +399,48 @@ async def test_a_removed_boiler_is_stopped_before_the_valve_closes(boiler):
 
 
 @pytest.mark.asyncio
-async def test_a_vanished_boiler_does_not_hold_the_new_settings_back():
+@pytest.mark.parametrize("new", ["", "climate.new_boiler"])
+@pytest.mark.parametrize("returns", ["heat", "off"])
+@pytest.mark.parametrize("stopping", [False, True])
+async def test_a_removed_boiler_that_is_offline_keeps_its_valves_open(new, returns, stopping):
+    """Only the connection may be down: the burner can still run, so nothing closes before it reports off."""
     house = await House().started()
+    house.states["climate.new_boiler"] = SimpleNamespace(state="off", attributes={})
+    if stopping:  # the OFF went out, its confirmation never came
+        while not house.sent(BOILER, "off"):
+            await house.run(CYCLE)
+    house.states[BOILER] = SimpleNamespace(state="unavailable", attributes={})
+    house.settings, house.support = {**house.settings, "boiler_entity": new}, {}
+    with patch("homeassistant.components.persistent_notification.async_create") as notify:
+        await house.run(2 * HOUR, "bagno")
+    assert house.sent(CAMERA, "off") == house.sent(BYPASS, "off") == house.sent("climate.new_boiler", "heat") == []
+    assert house.manager.owned_valves(house.settings) == {BYPASS, CAMERA}
+    assert [call.kwargs["notification_id"] for call in notify.call_args_list] == ["roommind_boiler_unconfirmed"]
+
+    back = house.t
+    house.states[BOILER] = SimpleNamespace(state=returns, attributes={})
+    with patch("homeassistant.components.persistent_notification.async_dismiss") as dismiss:
+        await house.run(HOUR // 2)
+    assert "roommind_boiler_unconfirmed" in [call.args[1] for call in dismiss.call_args_list]
+    assert house.states[BOILER].state == "off"
+    assert house.sent(CAMERA, "off")[0] >= back + 120
+    assert house.manager.support_valves == set()
+    assert house.manager._boiler_entity == new
+    assert house.violations == []
+
+
+@pytest.mark.asyncio
+async def test_a_boiler_seen_off_does_not_hold_the_new_settings_back():
+    """Only the valve is missing: it waits for its closing, the settings do not."""
+    house = await House().started()
+    house.offline(CAMERA)
+    await house.run(HOUR // 2)
     house.states[BOILER] = SimpleNamespace(state="unavailable", attributes={})
     house.settings, house.support = {**house.settings, "boiler_entity": ""}, {}
-    await house.run(60)
+    await house.run(CYCLE)
     assert house.manager._boiler_entity == ""
+    house.valve(CAMERA, "heat", 35)
+    await house.run(60)
     assert house.states[CAMERA].state == "off"
 
 

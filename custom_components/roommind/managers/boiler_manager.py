@@ -17,6 +17,7 @@ from ..utils.device_utils import ValveEntities
 _LOGGER = logging.getLogger(__name__)
 
 FAULT_NOTIFICATION_ID = "roommind_boiler_fault"
+UNCONFIRMED_NOTIFICATION_ID = "roommind_boiler_unconfirmed"
 
 # Defaults for the settings below. Minimum demand 1 keeps the historic
 # behaviour; the run/off guards prevent the 30-second boiler cycles that a
@@ -149,6 +150,12 @@ class BoilerManager:
         self._support_at: float | None = None
         # Settings of the last cycle: a removed boiler is stopped with them while a support valve is open
         self._settings: dict = {}
+        # Valves handed over to their asking room last cycle, until that room had its turn to command them
+        self._support_handed: set[str] = set()
+        # The boiler reported off after the last command sent to it; whether it was unreadable before that
+        self._stop_confirmed = False
+        self._stop_unseen = False
+        self._unconfirmed_notified = False
 
     @property
     def open_valves(self) -> set[str]:
@@ -168,13 +175,17 @@ class BoilerManager:
         return bypasses | self.support_valves
 
     def _finishing_run(self, settings: dict) -> bool:
-        """Whether the boiler taken out of the settings still has to stop before its support valves close."""
+        """Whether the boiler taken out of the settings still has to stop before its support valves close.
+
+        One that is offline may still burn: until it reports off, its valves and settings stay.
+        """
         return bool(
-            self.support_valves
+            (self.support_valves or self._support_handed)
+            and self._boiler_entity
             and (settings.get("boiler_entity") or "") != self._boiler_entity
-            and self._available(self.hass, self._boiler_entity)
             and (
                 self.state != BoilerState.OFF
+                or not self._stop_confirmed
                 or self._cooling_down(monotonic(), float(self._settings.get("boiler_shutdown_delay_seconds", 60)))
             )
         )
@@ -422,8 +433,15 @@ class BoilerManager:
         bypasses = bypass_entities(settings)
         others = self._asking_valves() | bypasses
         self._support_candidates = {eid: blocked for eid, blocked in candidates.items() if eid not in others}
-        # Their own room asks, or they became a bypass: that control takes them over as they are
-        for eid in self.support_valves & others:
+        # Handed over last cycle, but the valve dropped out or its room is not controlled any more
+        for eid in self._support_handed - bypasses:
+            lost = not self._available(self.hass, eid)
+            if lost or (eid not in others and self._support_candidates.get(eid, "room_off") == "room_off"):
+                self._support.add(eid)
+        # Their own room asks, or they became a bypass: that control takes them over as they are.
+        # A room cannot command a valve that is offline, so that one stays until it is back.
+        self._support_handed = {eid for eid in self.support_valves & others if self._available(self.hass, eid)}
+        for eid in self._support_handed | (self.support_valves & bypasses):
             self._support.discard(eid)
             self._support_closing.pop(eid, None)
             if eid in bypasses:
@@ -726,6 +744,7 @@ class BoilerManager:
         data = {"entity_id": entity_id}
         if service == "set_hvac_mode":
             data["hvac_mode"] = "heat" if on else "off"
+        self._stop_confirmed = False
         try:
             await self.hass.services.async_call(domain, service, data, blocking=True, context=make_roommind_context())
             self._off_pending = not on
@@ -734,17 +753,37 @@ class BoilerManager:
             _LOGGER.warning("Unable to change boiler '%s'", entity_id, exc_info=True)
             return False
 
-    def _notify(self, message: str | None) -> None:
-        """Raise (or clear) a persistent notification for boiler faults."""
+    def _notify_unconfirmed(self, waiting: bool) -> None:
+        """Say once that a removed boiler does not answer, and take it back when that ends."""
+        if waiting == self._unconfirmed_notified:
+            return
+        self._unconfirmed_notified = waiting
+        if waiting:
+            _LOGGER.warning("Removed boiler '%s' does not answer: its valves stay open", self._boiler_entity)
+        self._notify(
+            f"La caldaia '{self._boiler_entity}' è stata tolta dalle impostazioni ma non risponde. Finché non "
+            "risulta spenta, le sue valvole restano aperte e le nuove impostazioni della caldaia aspettano. "
+            "Se il dispositivo non esiste più, controlla che la caldaia sia spenta e riavvia Home Assistant."
+            if waiting
+            else None,
+            title="RoomMind: spegnimento non confermato",
+            notification_id=UNCONFIRMED_NOTIFICATION_ID,
+        )
+
+    def _notify(
+        self,
+        message: str | None,
+        title: str = "RoomMind: caldaia in blocco",
+        notification_id: str = FAULT_NOTIFICATION_ID,
+    ) -> None:
+        """Raise (or clear) a persistent notification about the boiler, a fault by default."""
         try:
             from homeassistant.components import persistent_notification
 
             if message is None:
-                persistent_notification.async_dismiss(self.hass, FAULT_NOTIFICATION_ID)
+                persistent_notification.async_dismiss(self.hass, notification_id)
             else:
-                persistent_notification.async_create(
-                    self.hass, message, title="RoomMind: caldaia in blocco", notification_id=FAULT_NOTIFICATION_ID
-                )
+                persistent_notification.async_create(self.hass, message, title=title, notification_id=notification_id)
         except Exception:
             _LOGGER.debug("Boiler fault notification unavailable", exc_info=True)
 
@@ -782,8 +821,15 @@ class BoilerManager:
             key = getattr(self.hass.states.get(self._boiler_entity), "last_changed", None)
             if self._off_seen_since is None or key != self._off_seen_key:
                 self._off_seen_since, self._off_seen_key = now, key
+            if self._stop_unseen and self.support_valves:
+                self._off_since = now  # it may have stopped only now: post-circulation counts from here
+            self._stop_confirmed, self._stop_unseen = True, False
         else:
             self._off_seen_since = None  # on, unknown or unavailable: off is not confirmed
+            if running:
+                self._stop_confirmed = self._stop_unseen = False
+            elif not self._stop_confirmed:
+                self._stop_unseen = True
         return running
 
     async def _async_sync_with_boiler(self, settings: dict, now: float) -> bool:
@@ -848,7 +894,9 @@ class BoilerManager:
         ``support`` lists the valves allowed to open for other rooms, the preferred ones first,
         each with why its room cannot lend it now (None when it can).
         """
-        if self._finishing_run(settings):
+        finishing = self._finishing_run(settings)
+        self._notify_unconfirmed(finishing and not self._available(self.hass, self._boiler_entity))
+        if finishing:
             # Taken out of the settings while a support valve is open: stop it in the usual order first
             settings, demand_rooms, support = {**self._settings, "climate_control_active": False}, set(), None
         self._settings = settings

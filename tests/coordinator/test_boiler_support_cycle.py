@@ -195,6 +195,47 @@ async def test_a_removed_boiler_leaves_no_room_closing_the_valves(hass, mock_con
     assert (house.states[BOILER].state, house.states[BEDROOM].state) == ("off", "off")
 
 
+IDLE_BEDROOM = {"heat_source_orchestration": False, "heat_source_strategy": "auto", "comfort_heat": 15.0}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("control_off_before", [True, False])
+async def test_a_request_does_not_forget_a_valve_that_is_offline(hass, mock_config_entry, control_off_before):
+    """The room asks while its valve is away, so it cannot take it over: the closing stays owed."""
+    house = await House(hass, mock_config_entry, bedroom=IDLE_BEDROOM).running()
+    house.temperature("bedroom", 12.0)
+    house.states[BEDROOM] = SimpleNamespace(state="unavailable", attributes={})
+    await house.cycle()
+    assert "bedroom" in house.boiler.demand_rooms
+    assert house.coordinator.support_valves == {BEDROOM}
+    if control_off_before:
+        house.settings["climate_control_active"] = False
+    for _ in range(4):
+        await house.cycle()
+    house.states[BEDROOM] = house.climate("heat", 30)
+    if not control_off_before:
+        await house.cycle()  # handed over, but its room has not commanded it yet
+        assert house.coordinator.support_valves == set()
+        house.settings["climate_control_active"] = False
+    for _ in range(25):
+        await house.cycle()
+    assert house.states[BEDROOM].state == "off"
+    assert house.coordinator.support_valves == set()
+
+
+@pytest.mark.asyncio
+async def test_a_request_takes_an_answering_valve_over_without_closing_it(hass, mock_config_entry):
+    house = await House(hass, mock_config_entry, bedroom=IDLE_BEDROOM).running()
+    house.temperature("bedroom", 12.0)
+    sent = []
+    for _ in range(5):
+        await house.cycle()
+        sent += house.sent(BEDROOM)
+    assert "off" not in sent
+    assert house.coordinator.support_valves == set()
+    assert house.boiler.state == BoilerState.ON
+
+
 @pytest.mark.asyncio
 async def test_a_deleted_room_does_not_cut_the_run(hass, mock_config_entry):
     house = await House(hass, mock_config_entry).running()
@@ -285,8 +326,7 @@ async def test_an_open_window_a_dead_sensor_a_hold_and_an_exercise_exclude_it(ha
 
     with patch.object(house.coordinator, "_room_sensor_is_stale", return_value=True):
         assert await _candidate(house) == "no_temperature"
-    house.states["sensor.bedroom_temp"].state = "unavailable"
-    house.coordinator._last_valid_temps.clear()
+    house.states["sensor.bedroom_temp"].state = "unavailable"  # the last reading is still remembered
     assert await _candidate(house) == "no_temperature"
 
     # The sensor in the valve, beside the radiator, is not enough
@@ -295,6 +335,31 @@ async def test_an_open_window_a_dead_sensor_a_hold_and_an_exercise_exclude_it(ha
     state = {"commanded_mode": "idle"}
     candidates = house.coordinator._boiler_support_candidates({"bedroom": room}, {"bedroom": state}, house.settings)
     assert candidates == {BEDROOM: "no_temperature"}
+
+
+@pytest.mark.asyncio
+async def test_a_lost_sensor_opens_nothing(hass, mock_config_entry):
+    house = House(hass, mock_config_entry)
+    await house.cycle()
+    house.states["sensor.bedroom_temp"].state = "unavailable"
+    for seconds in (3600, 30, 30):
+        await house.cycle(seconds)
+        assert house.sent(BEDROOM) == house.sent(BOILER) == []
+    assert house.boiler.blocked_reason == "not_enough_valves"
+
+
+@pytest.mark.asyncio
+async def test_a_sensor_lost_during_the_run_stops_the_boiler_first(hass, mock_config_entry):
+    house = await House(hass, mock_config_entry).running()
+    fired = house.time
+    house.states["sensor.bedroom_temp"].state = "unavailable"
+    sent = []
+    for _ in range(40):
+        await house.cycle()
+        sent += [call for call in house.calls if call[2] == "off" and call[1] in (BOILER, BEDROOM)]
+    assert [eid for _, eid, _ in sent] == [BOILER, BEDROOM]
+    assert sent[0][0] >= fired + 600
+    assert sent[1][0] >= sent[0][0] + 60
 
 
 @pytest.mark.asyncio

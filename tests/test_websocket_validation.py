@@ -396,6 +396,7 @@ def test_the_boiler_alert_time_is_limited():
             _settings(boiler_alert_minutes=value)
 
 
+@pytest.mark.asyncio
 async def test_the_support_temperature_and_alert_are_stored(ws_hass, store):
     device = {"entity_id": "climate.trv", "type": "trv", "boiler_support_max_temp": 18}
     await _save(ws_hass, 1, "study", devices=[device])

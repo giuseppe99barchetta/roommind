@@ -14,7 +14,9 @@ from custom_components.roommind.diagnostics import (
     _build_model_info,
     async_get_config_entry_diagnostics,
 )
+from custom_components.roommind.managers.boiler_manager import BoilerManager
 from custom_components.roommind.managers.window_manager import WindowManager
+from custom_components.roommind.sensor import RoomMindBoilerOpenValvesSensor
 
 
 def _make_estimator():
@@ -1065,3 +1067,25 @@ async def test_diagnostics_redacts_the_pets_and_the_return(hass, mock_config_ent
     text = str(await async_get_config_entry_diagnostics(hass, mock_config_entry))
     for secret in ("felix", "we_are_back", "1234567890"):
         assert secret not in text
+
+
+@pytest.mark.asyncio
+async def test_diagnostics_show_the_support_valves(hass, mock_config_entry):
+    """The export and the open valves sensor name each support valve with its state."""
+    device = {"entity_id": "climate.trv", "type": "trv", "boiler_support_max_temp": 18}
+    store = MagicMock()
+    store.get_rooms.return_value = {"study": {"area_id": "study", "devices": [device]}}
+    store.get_settings.return_value = {"boiler_alert_minutes": 180}
+    coordinator = _make_coordinator()
+    manager = coordinator._boiler_manager = BoilerManager(hass)
+    manager._support_candidates = {"climate.trv": "too_warm"}
+    hass.data[DOMAIN] = {"store": store, "coordinator": coordinator}
+
+    result = await async_get_config_entry_diagnostics(hass, mock_config_entry)
+
+    assert result["settings"]["boiler_alert_minutes"] == 180
+    coordinator.data = {"boiler_diagnostics": result["boiler"]}
+    for shown in (result["boiler"], RoomMindBoilerOpenValvesSensor(coordinator).extra_state_attributes):
+        assert shown["support_open"] == []
+        assert shown["support_candidates"] == {"climate.trv": "too_warm"}
+        assert shown["support_in_seconds"] is None

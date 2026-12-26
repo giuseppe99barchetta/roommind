@@ -7096,8 +7096,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 if not eid or cap is None or device.get("type") != DEVICE_TYPE_TRV:
                     continue
                 state = room_states.get(area_id, {})
-                # The room's own sensor only: the one in the valve sits beside the radiator
-                temp = self._read_room_sensors(room, area_id)[0] if room.get("temperature_sensor") else None
+                # The room's own sensor, and what it says now: the one in the valve sits beside the
+                # radiator, and a remembered reading does not tell when the limit is reached
+                temp = self._read_room_sensors(room, area_id)[1] if room.get("temperature_sensor") else None
                 blocked: str | None = None
                 if (
                     not state
