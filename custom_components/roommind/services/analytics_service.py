@@ -290,6 +290,7 @@ async def _compute_target_forecast(
     schedule_blocks_cache: dict[str, dict] | None = None,
     occupancy: OccupancyManager | None = None,
     comfort: Any = None,
+    vacation_boost: float = 0.0,
 ) -> list[dict]:
     """Compute target temperature forecast for the next N hours.
 
@@ -314,7 +315,7 @@ async def _compute_target_forecast(
     schedule_blocks = await read_schedule_blocks(hass, entity_id, cache=schedule_blocks_cache) if entity_id else None
 
     def build(absent: bool) -> Callable[[float], TargetTemps]:
-        return make_target_resolver(schedule_blocks, room, settings, hass, absent, pets)
+        return make_target_resolver(schedule_blocks, room, settings, hass, absent, pets, vacation_boost)
 
     resolve_targets = (
         occupancy.with_expected_return(settings, presence_away, build) if occupancy else build(presence_away)
@@ -517,6 +518,7 @@ async def build_analytics_data(
             schedule_blocks_cache=getattr(coordinator, "_schedule_blocks_cache", None),
             occupancy=coordinator.occupancy if settings.get("pet_comfort_enabled", False) and coordinator else None,
             comfort=coordinator.room_comfort.get(area_id) if hasattr(coordinator, "room_comfort") else None,
+            vacation_boost=coordinator.vacation_mold_boost(area_id, settings) if coordinator else 0.0,
         )
     except Exception:
         _LOGGER.warning("Target forecast computation failed for '%s'", area_id, exc_info=True)

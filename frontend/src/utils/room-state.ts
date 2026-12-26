@@ -6,10 +6,12 @@ import type {
   HassEntity,
   HassEntityRegistryEntry,
   OverrideType,
+  HomeAssistant,
   RoomConfig,
   RoomLiveData,
   RoomMode,
 } from "../types";
+import { tempUnit, toDisplayDelta } from "./temperature";
 import { localize, type TranslationKey } from "./localize";
 import type { EffectiveOverride } from "./override";
 import { formatMinutes, formatNumber, formatRemaining } from "./format";
@@ -503,6 +505,8 @@ export interface TargetReasonContext {
   states: Record<string, HassEntity> | undefined;
   vacationActive: boolean;
   vacationUntil: number | null;
+  /** For the user's temperature unit. */
+  hass: HomeAssistant;
   now?: number;
 }
 
@@ -548,20 +552,24 @@ export function targetReason(
   }
   if (ctx.vacationActive) {
     const until = ctx.vacationUntil;
+    const end =
+      until && until < VACATION_SENTINEL
+        ? localize("detail.reason.until", l, {
+            time: new Intl.DateTimeFormat(l, {
+              day: "numeric",
+              month: "short",
+              hour: "2-digit",
+              minute: "2-digit",
+            }).format(new Date(until * 1000)),
+          })
+        : localize("detail.reason.permanent", l);
+    const boost = live?.vacation_mold_boost;
     return {
       icon: "mdi:airplane",
       label: localize("panel.stat.vacation", l),
-      detail:
-        until && until < VACATION_SENTINEL
-          ? localize("detail.reason.until", l, {
-              time: new Intl.DateTimeFormat(l, {
-                day: "numeric",
-                month: "short",
-                hour: "2-digit",
-                minute: "2-digit",
-              }).format(new Date(until * 1000)),
-            })
-          : localize("detail.reason.permanent", l),
+      detail: boost
+        ? `${localize("detail.reason.vacation_mold", l, { offset: `+${formatNumber(toDisplayDelta(boost, ctx.hass), ctx.hass, 0, 1)}\u00a0${tempUnit(ctx.hass)}` })} · ${end}`
+        : end,
     };
   }
   // schedule_off_action / presence_away_action "off": the backend resolves no target at all

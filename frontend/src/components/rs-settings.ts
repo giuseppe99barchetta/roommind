@@ -88,6 +88,9 @@ export class RsSettings extends LitElement {
   @state() private _vacationActive = false;
   @state() private _vacationTemp = 15;
   @state() private _vacationUntil = "";
+  @state() private _vacationCool: number | null = null;
+  @state() private _vacationCoolingEnabled = true;
+  @state() private _vacationMoldBoost = 0;
   @state() private _presenceEnabled = false;
   @state() private _presencePersons: string[] = [];
   @state() private _presenceAwayAction: "eco" | "off" = "eco";
@@ -199,6 +202,9 @@ export class RsSettings extends LitElement {
       const vUntil = s.vacation_until;
       this._vacationActive = !!(vUntil && vUntil > serverNow() / 1000);
       this._vacationTemp = s.vacation_temp ?? 15;
+      this._vacationCool = s.vacation_cool ?? null;
+      this._vacationCoolingEnabled = s.vacation_cooling_enabled ?? true;
+      this._vacationMoldBoost = s.vacation_mold_boost ?? 0;
       if (vUntil && vUntil > serverNow() / 1000 && vUntil < VACATION_SENTINEL) {
         this._vacationUntil = this._tsToDatetimeLocal(vUntil);
       } else {
@@ -468,6 +474,10 @@ export class RsSettings extends LitElement {
           .vacationActive=${this._vacationActive}
           .vacationTemp=${this._vacationTemp}
           .vacationUntil=${this._vacationUntil}
+          .vacationCool=${this._vacationCool}
+          .coolingEnabled=${this._vacationCoolingEnabled}
+          .moldBoost=${this._vacationMoldBoost}
+          .moldEstimate=${this._moldDetectionEnabled || this._moldPreventionEnabled}
           @setting-changed=${this._onSettingChanged}
         ></rs-settings-vacation>
       </div>
@@ -887,6 +897,9 @@ export class RsSettings extends LitElement {
       outdoor_unavailable_notify: this._outdoorUnavailableNotify,
       prediction_enabled: this._predictionEnabled,
       vacation_temp: this._vacationTemp,
+      vacation_cool: this._vacationCool,
+      vacation_cooling_enabled: this._vacationCoolingEnabled,
+      vacation_mold_boost: this._vacationMoldBoost,
       vacation_until: this._vacationActive
         ? this._vacationUntil
           ? new Date(this._vacationUntil).getTime() / 1000

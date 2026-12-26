@@ -348,6 +348,8 @@ class RoomMindStore:
             "pet_comfort_cool": config.get("pet_comfort_cool"),
             "pet_night_heat": config.get("pet_night_heat"),
             "pet_priority": config.get("pet_priority", False),
+            "vacation_heat": config.get("vacation_heat"),
+            "vacation_cool": config.get("vacation_cool"),
             "is_outdoor": config.get("is_outdoor", False),
             "valve_protection_exclude": config.get("valve_protection_exclude", []),
             "heat_source_orchestration": config.get("heat_source_orchestration", False),

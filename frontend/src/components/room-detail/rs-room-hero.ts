@@ -793,6 +793,7 @@ export class RsRoomHero extends LitElement {
           states: this.hass.states,
           vacationActive: this.vacationActive,
           vacationUntil: this.vacationUntil,
+          hass: this.hass,
         });
     const adjustments: string[] = [];
     if (live.mold_prevention_active && !inactive) {

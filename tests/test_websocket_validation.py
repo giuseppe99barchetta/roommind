@@ -70,6 +70,8 @@ def test_non_finite_numbers_rejected(build, field, value):
         ("eco_temp", 0, 17),
         ("cold_alert_temperature", 26, 0),
         ("cold_alert_minutes", 4, 30),
+        ("vacation_heat", 4, 17),
+        ("vacation_cool", 36, None),
     ],
 )
 def test_room_ranges(field, bad, good):
@@ -84,6 +86,10 @@ def test_room_ranges(field, bad, good):
         ("comfort_weight", -5, 100),
         ("vacation_temp", 99, 15),
         ("vacation_until", -1, 0),
+        ("vacation_cool", 4, None),
+        ("vacation_mold_boost", 3.5, 2),
+        ("vacation_mold_boost", -1, 0),
+        ("vacation_cooling_enabled", "maybe", False),
         ("outdoor_heating_max", -40, 22),
         ("outdoor_cooling_min", 60, 16),
         ("boiler_min_radiator_watts", -1, 2500),

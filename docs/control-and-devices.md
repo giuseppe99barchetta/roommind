@@ -373,6 +373,32 @@ When a room is warm enough and its AC is the only one keeping the compressor on,
 
 The time starts again only after the room heats again. It does not work with a main device, an action script or **One mode for all**, because those follow the rooms' modes. **It can use more energy and keep rooms slightly warmer.** Compare the statistics before and after, and switch it off if they do not improve. Whether the AC really runs at low power depends on the device: many ACs do not report it.
 
+## Vacation Mode
+
+`Settings → Vacation Mode` lowers every room until the end date, or until you switch it off. `switch.roommind_vacation` does the same from automations.
+
+| Where | Field | Empty means |
+|---|---|---|
+| House | Setback temperature (heating) | Always has a value |
+| House | Maximum temperature (cooling) | Each room's eco cooling |
+| Room (`Room → Presence`) | Heat to | The house's setback temperature |
+| Room | Cool to | The house's maximum temperature, or else the room's eco cooling |
+
+The cooling temperature is never below the heating one. The room's night setback still applies on top. A room that ignores presence follows vacation too. A manual override, a manual heating or cooling mode and the pet temperature come first.
+
+**Cooling during vacation** switched off means that no room is cooled, however hot it gets. Heating goes on, and so does drying: against mold and, in rooms where you switched it on, for humidity comfort.
+
+### Raise Against Mold
+
+A cold empty room can have damp walls even when its air is not humid. `Raise against mold` (0-3 °C, 0 = off) heats such a room more during vacation:
+
+- It starts after the estimated wall humidity has been 75% or higher for 60 minutes. It ends after 60 minutes below a lower limit: 75, minus 3 for each degree of the raise, minus 1. With 2 °C that is 68%.
+- It only changes the heating target. Radiators, ACs, boiler, windows and the power budget work as always, next to the dehumidifier.
+- It needs mold detection or prevention to be on, a humidity sensor and an outdoor temperature. Without an outdoor temperature the wall humidity is only a guess, and nothing is raised.
+- It ends at once with the vacation, an override or the pet temperature. After a restart of Home Assistant the 60 minutes start again.
+
+The wall humidity is an estimate, not a measurement. The room page shows the raise next to the target.
+
 ## Pet Comfort Mode
 
 `Settings → Presence → Pet Comfort Mode` (off by default). When everybody has left but the pets are home, rooms keep a pet temperature instead of eco or off. With the mode off, presence works as before.
@@ -395,7 +421,7 @@ A person whose state is `unknown` or `unavailable` never counts as away. If that
 
 ### Temperatures
 
-The house has one heating and one optional cooling temperature. Each room can have its own, or take no part and behave as in an empty house (`Room → Presence`). The cooling temperature is kept at least 2 °C above the heating one. Without a cooling temperature the room's eco cooling applies, or no cooling when the away action is `Turn off devices` (during vacation eco cooling always applies).
+The house has one heating and one optional cooling temperature. Each room can have its own, or take no part and behave as in an empty house (`Room → Presence`). The cooling temperature is kept at least 2 °C above the heating one. Without a cooling temperature the room's eco cooling applies, or no cooling when the away action is `Turn off devices` (during vacation eco cooling always applies: the cooling settings of Vacation Mode are for rooms without a pet temperature).
 
 At night the temperature stays the same (default), follows the schedule, or moves to a separate night temperature during the room's night times. The room's normal night setback is never added on top.
 

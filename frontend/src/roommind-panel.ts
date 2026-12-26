@@ -1,6 +1,6 @@
 import { LitElement, html, css, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import type { HomeAssistant, RoomConfig, RoomWithoutArea } from "./types";
+import type { HomeAssistant, HouseVacation, RoomConfig, RoomWithoutArea } from "./types";
 import { loadHaElements } from "./load-ha-elements";
 import type { HousePetComfort, Occupancy } from "./utils/pet-settings";
 import { localize } from "./utils/localize";
@@ -55,6 +55,7 @@ export class RoomMindPanel extends LitElement {
   @state() private _heatSourceChoiceMinutes = 120;
   @state() private _vacationTemp: number | null = null;
   @state() private _vacationUntil: number | null = null;
+  @state() private _vacationDefaults: HouseVacation | null = null;
   @state() private _hiddenRooms: string[] = [];
   @state() private _controlMode: "mpc" | "bangbang" = "bangbang";
   @state() private _climateControlActive = true;
@@ -710,6 +711,7 @@ export class RoomMindPanel extends LitElement {
             .controlMode=${this._controlMode}
             .vacationActive=${this._vacationActive}
             .vacationUntil=${this._vacationUntil}
+            .vacationDefaults=${this._vacationDefaults}
             .outdoorTemp=${this._outdoorTemp}
             .heatSourceChoiceMinutes=${this._heatSourceChoiceMinutes}
             @back-clicked=${this._onBackFromDetail}
@@ -824,6 +826,7 @@ export class RoomMindPanel extends LitElement {
         server_time?: number;
         vacation_temp: number | null;
         vacation_until: number | null;
+        vacation_defaults?: HouseVacation;
         hidden_rooms: string[];
         room_order: string[];
         outdoor_temp?: number | null;
@@ -850,6 +853,7 @@ export class RoomMindPanel extends LitElement {
       this._heatSourceChoiceMinutes = result.heat_source_choice_minutes ?? 120;
       this._vacationTemp = result.vacation_temp ?? null;
       this._vacationUntil = result.vacation_until ?? null;
+      this._vacationDefaults = result.vacation_defaults ?? null;
       if (layoutEpoch === this._layoutEpoch) {
         this._hiddenRooms = result.hidden_rooms ?? [];
         this._roomOrder = result.room_order ?? [];

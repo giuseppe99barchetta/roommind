@@ -136,6 +136,7 @@ async def test_list_rooms_empty(ws_hass, store, connection):
             "heat_source_choice_minutes": 120,
             "vacation_temp": None,
             "vacation_until": None,
+            "vacation_defaults": {"heat": None, "cool": None, "cooling_enabled": True},
             "hidden_rooms": [],
             "room_order": [],
             "group_by_floor": False,
@@ -3702,3 +3703,27 @@ async def test_pet_settings_are_stored_and_the_entities_follow(ws_hass, store, c
 def test_pet_settings_are_validated(bad):
     with pytest.raises(vol.Invalid):
         websocket_save_settings._ws_schema({"id": 22, "type": "roommind/settings/save", **bad})
+
+
+@pytest.mark.asyncio
+async def test_vacation_values_are_saved_cleared_and_listed(ws_hass, store, connection):
+    await store.async_load()
+    room = {"id": 1, "type": "roommind/rooms/save", "area_id": "room1"}
+    await _save_room(ws_hass, connection, {**room, "vacation_heat": 17.0, "vacation_cool": 29.0})
+    assert (store.get_room("room1")["vacation_heat"], store.get_room("room1")["vacation_cool"]) == (17.0, 29.0)
+
+    # The pair is checked together, like every heating and cooling pair
+    await _save_room(ws_hass, connection, {**room, "vacation_cool": 16.0})
+    assert connection.send_error.call_args[0][1] == "invalid"
+    assert store.get_room("room1")["vacation_cool"] == 29.0
+
+    await _save_room(ws_hass, connection, {**room, "vacation_heat": None, "vacation_cool": None})
+    assert (store.get_room("room1")["vacation_heat"], store.get_room("room1")["vacation_cool"]) == (None, None)
+
+    values = {"vacation_temp": 16.0, "vacation_cool": 30.0, "vacation_cooling_enabled": False, "vacation_mold_boost": 2}
+    await _save_settings(ws_hass, connection, {"id": 2, "type": "roommind/settings/save", **values})
+    assert values.items() <= store.get_settings().items()
+    await _list_rooms(ws_hass, connection, {"id": 3, "type": "roommind/rooms/list"})
+    listed = connection.send_result.call_args[0][1]
+    assert listed["vacation_defaults"] == {"heat": 16.0, "cool": 30.0, "cooling_enabled": False}
+    assert listed["rooms"]["room1"]["live"]["vacation_mold_boost"] == 0

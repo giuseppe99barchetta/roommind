@@ -3,6 +3,8 @@ import { unsafeHTML } from "lit/directives/unsafe-html.js";
 import { customElement, property, state } from "lit/decorators.js";
 import type {
   HomeAssistant,
+  HouseVacation,
+  RoomVacation,
   HassArea,
   RoomConfig,
   ClimateMode,
@@ -35,6 +37,7 @@ import {
 } from "../utils/pet-settings";
 import "./rs-presence-section";
 import "./rs-pet-section";
+import "./rs-vacation-section";
 import "./rs-adaptive-comfort-section";
 import {
   ROOM_ADAPTIVE_DEFAULTS,
@@ -97,6 +100,8 @@ export class RsRoomDetail extends LitElement {
   /** Default length (min) of a new heat source choice, from the settings. */
   @property({ type: Number }) public heatSourceChoiceMinutes = 120;
   @property({ attribute: false }) public vacationUntil: number | null = null;
+  /** The house's vacation temperatures, for the room's own ones. */
+  @property({ attribute: false }) public vacationDefaults: HouseVacation | null = null;
   @property({ attribute: false }) public outdoorTemp: number | null = null;
   // The override section's effective override (optimistic), shown in the hero
   @state() private _override: EffectiveOverride | null = null;
@@ -169,6 +174,7 @@ export class RsRoomDetail extends LitElement {
   @state() private _coverMinPositions: Record<string, number> = {};
   @state() private _ignorePresence = false;
   @state() private _pets: RoomPetSettings = ROOM_PET_DEFAULTS;
+  @state() private _vacation: RoomVacation = { vacation_heat: null, vacation_cool: null };
   @state() private _adaptive: RoomAdaptiveSettings = ROOM_ADAPTIVE_DEFAULTS;
   @state() private _isOutdoor = false;
   @state() private _valveProtectionExclude: Set<string> = new Set();
@@ -595,6 +601,10 @@ export class RsRoomDetail extends LitElement {
       this._coverMinPositions = this.config.cover_min_positions ?? {};
       this._ignorePresence = this.config.ignore_presence ?? false;
       this._pets = roomPetSettings(this.config);
+      this._vacation = {
+        vacation_heat: this.config.vacation_heat ?? null,
+        vacation_cool: this.config.vacation_cool ?? null,
+      };
       this._adaptive = roomAdaptiveSettings(this.config);
       this._isOutdoor = this.config.is_outdoor ?? false;
       this._valveProtectionExclude = new Set(this.config.valve_protection_exclude ?? []);
@@ -669,6 +679,7 @@ export class RsRoomDetail extends LitElement {
       this._coverMinPositions = {};
       this._ignorePresence = false;
       this._pets = ROOM_PET_DEFAULTS;
+      this._vacation = { vacation_heat: null, vacation_cool: null };
       this._adaptive = ROOM_ADAPTIVE_DEFAULTS;
       this._isOutdoor = false;
       this._valveProtectionExclude = new Set();
@@ -1070,6 +1081,14 @@ export class RsRoomDetail extends LitElement {
           .language=${l}
           @edit-click=${this._openEdit("presence")}
         ></rs-pet-section>
+        <rs-vacation-section
+          .hass=${this.hass}
+          .vacation=${this._vacation}
+          .house=${this._isOutdoor ? null : this.vacationDefaults}
+          .editing=${false}
+          .language=${l}
+          @edit-click=${this._openEdit("presence")}
+        ></rs-vacation-section>
       </rs-list-card>
 
       <rs-list-card .heading=${localize("room.section.covers", l)}>
@@ -1359,6 +1378,14 @@ export class RsRoomDetail extends LitElement {
             .language=${this.hass.language}
             @pets-changed=${this._onPetsChanged}
           ></rs-pet-section>
+          <rs-vacation-section
+            .hass=${this.hass}
+            .vacation=${this._vacation}
+            .house=${this._isOutdoor ? null : this.vacationDefaults}
+            .editing=${true}
+            .language=${this.hass.language}
+            @vacation-changed=${this._onVacationChanged}
+          ></rs-vacation-section>
         </rs-edit-dialog>`;
       case "covers":
         return html`<rs-edit-dialog
@@ -1615,6 +1642,11 @@ export class RsRoomDetail extends LitElement {
     this._autoSave();
   }
 
+  private _onVacationChanged(e: CustomEvent<RoomVacation>) {
+    this._vacation = e.detail;
+    this._autoSave();
+  }
+
   private _onIgnorePresenceChanged(e: CustomEvent<boolean>) {
     this._ignorePresence = e.detail;
     this._autoSave();
@@ -1853,6 +1885,7 @@ export class RsRoomDetail extends LitElement {
       cover_min_positions: this._coverMinPositions,
       ignore_presence: this._ignorePresence,
       ...this._pets,
+      ...this._vacation,
       ...this._adaptive,
       is_outdoor: this._isOutdoor,
       valve_protection_exclude: [...this._valveProtectionExclude],

@@ -63,6 +63,11 @@ DEFAULT_PET_AWAY_DELAY_MINUTES = 30
 PET_COMFORT_DEADBAND = 2.0  # K between the pet heating and cooling targets
 PRESENCE_UNCERTAIN_HOLD_SECONDS = 1800  # An absence that was certain outlives unknown trackers this long
 DEFAULT_PET_ALERT_MINUTES = 60
+# Vacation heating raise against mold: the estimated wall humidity that starts it, how long it has to
+# last (also to end it), and the wall humidity one degree takes away
+VACATION_MOLD_BOOST_RH = 75.0
+VACATION_MOLD_BOOST_SECONDS = 3600
+VACATION_MOLD_BOOST_RH_PER_DEGREE = 3.0
 DEFAULT_BOILER_ALERT_MINUTES = 360  # rooms wait for the boiler this long: alert, 0 = off
 DEFAULT_PET_ALERT_DEVIATION = 2.0  # K below the pet heating target
 

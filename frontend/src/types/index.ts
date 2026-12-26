@@ -110,6 +110,8 @@ export interface RoomLiveData {
   presence_away: boolean;
   /** Backend TARGET_REASON_*: what set the target besides the schedule, "" when nothing did. */
   target_reason?: string;
+  /** °C added to the vacation heating against mold, 0 when none. */
+  vacation_mold_boost?: number;
   mold_risk_level: "ok" | "warning" | "critical";
   // Air quality (#267): readings and whether the air is bad (hysteresis in the backend)
   co2?: number | null;
@@ -450,6 +452,8 @@ export interface RoomConfig extends Partial<RoomAdaptiveSettings> {
   pet_comfort_cool?: number | null;
   pet_night_heat?: number | null;
   pet_priority?: boolean;
+  vacation_heat?: number | null;
+  vacation_cool?: number | null;
   display_name?: string;
   heating_system_type?: string;
   covers?: string[];
@@ -507,6 +511,19 @@ export interface ComfortProfileTargets {
   humidity_target?: number;
 }
 
+/** A room's own vacation temperatures; null: the house's. */
+export interface RoomVacation {
+  vacation_heat: number | null;
+  vacation_cool: number | null;
+}
+
+/** The house's vacation values (rooms/list `vacation_defaults`), also while no vacation runs. */
+export interface HouseVacation {
+  heat: number | null;
+  cool: number | null;
+  cooling_enabled: boolean;
+}
+
 export interface GlobalSettings extends Partial<PetSettings>, Partial<AdaptiveSettings> {
   outdoor_temp_sensor: string;
   outdoor_humidity_sensor: string;
@@ -522,6 +539,9 @@ export interface GlobalSettings extends Partial<PetSettings>, Partial<AdaptiveSe
   prediction_enabled?: boolean;
   vacation_temp?: number;
   vacation_until?: number | null;
+  vacation_cool?: number | null;
+  vacation_cooling_enabled?: boolean;
+  vacation_mold_boost?: number;
   presence_enabled?: boolean;
   presence_persons?: string[];
   presence_away_action?: "eco" | "off";

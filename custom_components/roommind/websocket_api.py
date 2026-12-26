@@ -101,6 +101,7 @@ _HEAT_COOL_PAIRS = (
     ("comfort_heat", "comfort_cool"),
     ("eco_heat", "eco_cool"),
     ("logical_heat_target", "logical_cool_target"),
+    ("vacation_heat", "vacation_cool"),
 )
 
 
@@ -231,6 +232,8 @@ _ROOM_SAVE_FIELDS = (
     "pet_comfort_cool",
     "pet_night_heat",
     "pet_priority",
+    "vacation_heat",
+    "vacation_cool",
     "is_outdoor",
     "heat_source_orchestration",
     "heat_source_primary_delta",
@@ -305,6 +308,9 @@ _SETTINGS_SAVE_FIELDS = (
     "hidden_rooms",
     "vacation_temp",
     "vacation_until",
+    "vacation_cool",
+    "vacation_cooling_enabled",
+    "vacation_mold_boost",
     "prediction_enabled",
     "presence_enabled",
     "presence_persons",
@@ -543,6 +549,7 @@ async def websocket_list_rooms(
             "mpc_active": live.get("mpc_active", False),
             "presence_away": live.get("presence_away", False),
             "target_reason": live.get("target_reason", ""),
+            "vacation_mold_boost": live.get("vacation_mold_boost", 0),
             "mold_risk_level": live.get("mold_risk_level", "ok"),
             "mold_surface_rh": live.get("mold_surface_rh"),
             "mold_prevention_active": live.get("mold_prevention_active", False),
@@ -627,6 +634,12 @@ async def websocket_list_rooms(
             "heat_source_choice_minutes": settings.get("heat_source_choice_minutes", 120),
             "vacation_temp": settings.get("vacation_temp") if vacation_active else None,
             "vacation_until": vacation_until if vacation_active else None,
+            # The house's values a room falls back to, also while no vacation runs
+            "vacation_defaults": {
+                "heat": settings.get("vacation_temp"),
+                "cool": settings.get("vacation_cool"),
+                "cooling_enabled": settings.get("vacation_cooling_enabled", True),
+            },
             "hidden_rooms": settings.get("hidden_rooms", []),
             "room_order": settings.get("room_order", []),
             "group_by_floor": settings.get("group_by_floor", False),
@@ -778,6 +791,8 @@ async def websocket_list_rooms(
         vol.Optional("pet_comfort_heat"): vol.Any(None, _TEMP_C),  # None: the house's value
         vol.Optional("pet_comfort_cool"): vol.Any(None, _TEMP_C),
         vol.Optional("pet_night_heat"): vol.Any(None, _TEMP_C),
+        vol.Optional("vacation_heat"): vol.Any(None, _TEMP_C),  # None: the house's value
+        vol.Optional("vacation_cool"): vol.Any(None, _TEMP_C),
         vol.Optional("pet_priority"): bool,
         vol.Optional("is_outdoor"): bool,
         vol.Optional("valve_protection_exclude"): [str],
@@ -1238,6 +1253,9 @@ SETTINGS_SAVE_SCHEMA = {
     vol.Optional("hidden_rooms"): [str],
     vol.Optional("prediction_enabled"): bool,
     vol.Optional("vacation_temp"): _TEMP_C,
+    vol.Optional("vacation_cool"): vol.Any(None, _TEMP_C),  # None: each room's eco cooling
+    vol.Optional("vacation_cooling_enabled"): bool,
+    vol.Optional("vacation_mold_boost"): vol.All(_FLOAT, vol.Range(min=0, max=3)),
     vol.Optional("vacation_until"): vol.Any(None, vol.All(_FLOAT, vol.Range(min=0))),
     vol.Optional("presence_enabled"): bool,
     vol.Optional("presence_persons"): [str],

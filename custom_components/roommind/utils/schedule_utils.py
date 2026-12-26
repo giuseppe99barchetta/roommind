@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -106,6 +106,27 @@ def find_rejected_block_temps(
     return rejected
 
 
+def vacation_targets(room: dict, settings: dict, boost: float = 0.0) -> TargetTemps | None:
+    """A room's targets during vacation, None without a vacation temperature.
+
+    The room's own values come before the house's; without either, cooling stays at the room's eco.
+    *boost* raises the heating against mold. No cooling target when the user switched it off.
+    """
+    house_heat = settings.get("vacation_temp")
+    if house_heat is None:
+        return None
+    own_heat = room.get("vacation_heat")
+    heat = min(MAX_TARGET_TEMP, float(house_heat if own_heat is None else own_heat) + boost)
+    if not settings.get("vacation_cooling_enabled", True):
+        return TargetTemps(heat=heat, cool=None)
+    cool = room.get("vacation_cool")
+    if cool is None:
+        cool = settings.get("vacation_cool")
+    if cool is None:
+        cool = room.get("eco_cool", DEFAULT_ECO_COOL)
+    return TargetTemps(heat=heat, cool=max(heat, float(cool)))
+
+
 def resolve_targets_at_time(
     ts: float,
     schedule_blocks: dict | None,
@@ -124,22 +145,25 @@ def resolve_targets_at_time(
     schedule_off_action: str = "eco",
     presence_clears_override: bool = False,
     pets: PetPlan | None = None,
+    vacation: TargetTemps | None = None,
 ) -> TargetTemps:
     """Resolve dual heat/cool target temps at a specific timestamp.
 
     Returns TargetTemps(heat, cool). None values mean "force off".
     *pets* replaces the vacation and presence-away targets while pets are alone at home.
+    *vacation* are the room's vacation targets; by default *vacation_temp* and *eco_cool*.
     """
     # 1. Override — split heat/cool dead-band (skipped when presence-away suppresses it)
     if (override_heat is not None or override_cool is not None) and (override_until is None or ts < override_until):
         if not (presence_away and presence_clears_override):
             return TargetTemps(heat=override_heat, cool=override_cool)
-    # 2. Vacation — heat setback, cooling stays at eco_cool
+    # 2. Vacation
     if vacation_until is not None and ts < vacation_until and vacation_temp is not None:
         if pets is not None and pets.vacation:
             return pets.targets(ts, in_comfort_block(schedule_blocks, ts))
-        t = float(vacation_temp)
-        return TargetTemps(heat=t, cool=max(t, eco_cool))
+        if vacation is None:
+            vacation = vacation_targets({"eco_cool": eco_cool}, {"vacation_temp": vacation_temp})
+        return cast(TargetTemps, vacation)  # never None with a vacation_temp
     # 2.5 Presence
     if presence_away:
         if pets is not None and pets.absence:
@@ -295,6 +319,7 @@ def make_target_resolver(
     hass: HomeAssistant | None = None,
     presence_away: bool = False,
     pets: PetPlan | None = None,
+    vacation_boost: float = 0.0,
 ) -> Callable[[float], TargetTemps]:
     """Create a sync target resolver function (schedule blocks pre-fetched).
 
@@ -310,6 +335,7 @@ def make_target_resolver(
     override_cool = room.get("override_cool")
     vacation_until = settings.get("vacation_until")
     vacation_temp = settings.get("vacation_temp")
+    vacation = vacation_targets(room, settings, vacation_boost)
     presence_away_action = settings.get("presence_away_action", "eco")
     schedule_off_action = settings.get("schedule_off_action", "eco")
     presence_clears_override = bool(settings.get("presence_clears_override", False))
@@ -340,6 +366,7 @@ def make_target_resolver(
             schedule_off_action=schedule_off_action,
             presence_clears_override=presence_clears_override,
             pets=pets,
+            vacation=vacation,
         )
 
     return resolver

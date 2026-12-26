@@ -105,6 +105,9 @@ from .const import (
     TARGET_REASON_VACATION,
     THERMAL_SAVE_CYCLES,
     UPDATE_INTERVAL,
+    VACATION_MOLD_BOOST_RH,
+    VACATION_MOLD_BOOST_RH_PER_DEGREE,
+    VACATION_MOLD_BOOST_SECONDS,
     VERSION,
     TargetTemps,
     build_override_live,
@@ -223,7 +226,7 @@ from .utils.mold_utils import absolute_humidity, airing_recommended, mold_exposu
 from .utils.night_mode import apply_night_targets, night_phase
 from .utils.notification_utils import NotificationThrottler, async_send_mold_notification, dismiss_mold_notification
 from .utils.privacy import all_occupancy_sensors, is_private_entity
-from .utils.schedule_utils import resolve_schedule_index
+from .utils.schedule_utils import resolve_schedule_index, vacation_targets
 from .utils.sensor_utils import read_sensor_value
 from .utils.temp_utils import celsius_delta_to_ha, celsius_to_ha_temp, ha_temp_to_celsius, ha_temp_unit_str
 
@@ -543,6 +546,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         # Rotate on the first cycle too: restarts more frequent than the period would never rotate.
         self._history_rotate_count: int = HISTORY_ROTATE_CYCLES - 1
         self._vacation_clear_scheduled_for: float | None = None
+        # Vacation raise against mold: (raised now, since when the wall asks for the other state)
+        self._vacation_mold: dict[str, tuple[bool, float | None]] = {}
         self._pending_predictions: dict[str, float] = {}
         self._preconditioning_started_at: dict[str, float] = {}
         self._prediction_forecasts: dict[str, list[dict]] = {}
@@ -2930,6 +2935,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
         # --- Outdoor room: skip all control logic ---
         if room.get("is_outdoor", False):
+            self._vacation_mold.pop(area_id, None)
             await self._async_release_valves(area_id, room.get("devices", []))
             return {
                 "area_id": area_id,
@@ -3031,6 +3037,20 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             # The room's own manual target, not what the resolution named
             target_reason = ""
 
+        # Against mold in an empty house: a higher target, reached by the ordinary control
+        self._track_vacation_mold(
+            area_id,
+            settings,
+            mold_surface_rh
+            if target_reason == TARGET_REASON_VACATION
+            and mold_estimate_reliable
+            and room.get("climate_mode") != CLIMATE_MODE_COOL_ONLY
+            else None,
+        )
+        vacation_boost = self.vacation_mold_boost(area_id, settings)
+        if vacation_boost:
+            targets = vacation_targets(room, settings, vacation_boost) or targets
+
         # Mold prevention is an automatic safety policy. While RoomMind automatic
         # control is enabled it temporarily supersedes OFF/FAN_ONLY/DRY, but the
         # persisted room_hvac_mode is never overwritten. When risk clears the next
@@ -3098,7 +3118,13 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
         def future_targets(away: bool) -> Callable[[float], TargetTemps]:
             base = make_target_resolver(
-                schedule_blocks, room, settings, hass=self.hass, presence_away=away, pets=pet_plan
+                schedule_blocks,
+                room,
+                settings,
+                hass=self.hass,
+                presence_away=away,
+                pets=pet_plan,
+                vacation_boost=vacation_boost,
             )
             return self._lookahead_resolver(base, room, settings, away, pet_plan)
 
@@ -3171,6 +3197,15 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             # Transient, never persisted: a copy, not the stored room dict.
             control_room = dict(control_room)
             control_room["_outdoor_gate_rescue"] = gate_rescue
+        vacation_no_cooling = (
+            target_reason == TARGET_REASON_VACATION
+            and not force_off
+            and base_targets.heat is not None  # None while mold prevention dries: it keeps the AC
+            and base_targets.cool is None
+        )
+        if vacation_no_cooling and room.get("climate_mode") != CLIMATE_MODE_COOL_ONLY:
+            # An AC that regulates itself would otherwise cool down to the heating target
+            control_room = {**control_room, "climate_mode": CLIMATE_MODE_HEAT_ONLY}
 
         # The controller plans with the rate of the sources that heat the room now (P1)
         self._model_manager.set_source_hint(area_id, self._source_hint(room, area_id))
@@ -3197,6 +3232,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             afterglow=afterglow,
         )
         mode, power_fraction = await controller.async_evaluate(current_temp, targets)
+        if vacation_no_cooling and mode == MODE_COOLING:
+            mode, power_fraction = MODE_IDLE, 0.0
         # The sensor-lag correction follows the final mode (see _observe_and_train), not this decision
         afterglow_plan = controller.last_plan if afterglow is not None else None
 
@@ -4344,6 +4381,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         )
         room_state["schedule_temp_warnings"] = schedule_temp_warnings
         room_state["target_reason"] = target_reason
+        room_state["vacation_mold_boost"] = vacation_boost
         if (pet_targets := pet_targets_of(room, settings)) is not None:
             room_state["pet_heat_target"], room_state["pet_cool_target"] = pet_targets
         room_state["base_heat_target"] = base_targets.heat
@@ -6503,17 +6541,15 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             in_block = self._in_comfort_block(schedule_blocks, schedule_entity_id)
             return plan.targets(time.time(), in_block)
 
-        # 2. Vacation — heat setback, cooling stays at eco_cool
+        # 2. Vacation
         vacation_until = settings.get("vacation_until")
         if vacation_until is not None:
             if time.time() < vacation_until:
-                vacation_temp = settings.get("vacation_temp")
-                if vacation_temp is not None:
+                vacation = vacation_targets(room, settings)
+                if vacation is not None:
                     if pets is not None and pets.vacation:
                         return pet_targets(pets), TARGET_REASON_PETS
-                    t = float(vacation_temp)
-                    eco_cool = room.get("eco_cool", DEFAULT_ECO_COOL)
-                    return TargetTemps(heat=t, cool=max(t, eco_cool)), TARGET_REASON_VACATION
+                    return vacation, TARGET_REASON_VACATION
             elif self._vacation_clear_scheduled_for != vacation_until:
                 # One save for all rooms, not one per room in the same tick.
                 self._vacation_clear_scheduled_for = vacation_until
@@ -6540,6 +6576,29 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             )
 
         return self._resolve_schedule_targets(room, settings, schedule_blocks, schedule_entity_id), ""
+
+    def _track_vacation_mold(self, area_id: str, settings: dict, surface_rh: float | None) -> None:
+        """Follow the estimated wall humidity of a room on vacation; None: nothing to act on."""
+        boost = float(settings.get("vacation_mold_boost") or 0)
+        if boost <= 0 or surface_rh is None:
+            self._vacation_mold.pop(area_id, None)
+            return
+        now = time.time()
+        raised, since = self._vacation_mold.get(area_id, (False, None))
+        # Each degree lowers the wall's figure: a higher end would undo the raise and start over
+        end = VACATION_MOLD_BOOST_RH - VACATION_MOLD_BOOST_RH_PER_DEGREE * boost - 1.0
+        if not (surface_rh < end if raised else surface_rh >= VACATION_MOLD_BOOST_RH):
+            since = None
+        elif since is None or since > now:
+            since = now
+        elif now - since >= VACATION_MOLD_BOOST_SECONDS:
+            raised, since = not raised, None
+        self._vacation_mold[area_id] = (raised, since)
+
+    def vacation_mold_boost(self, area_id: str, settings: dict) -> float:
+        """Degrees added to the room's vacation heating against mold, as of its last cycle."""
+        raised = self._vacation_mold.get(area_id, (False, None))[0]
+        return float(settings.get("vacation_mold_boost") or 0) if raised else 0.0
 
     def _in_comfort_block(self, schedule_blocks: dict | None, schedule_entity_id: str | None) -> bool:
         """Whether the room's schedule is on now; one without a schedule, or an unreadable one, counts as on."""
@@ -6870,6 +6929,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._manual_starts.pop(area_id, None)
         self._last_heat_source.pop(area_id, None)
         self._power_wait_fallback.pop(area_id, None)
+        self._vacation_mold.pop(area_id, None)
 
         self.recent_temps.forget(area_id)
         self._adaptive_fan_trend.reset(area_id)

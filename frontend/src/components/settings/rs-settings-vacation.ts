@@ -14,6 +14,11 @@ export class RsSettingsVacation extends RsSettingsBase {
   @property({ type: Boolean }) public vacationActive = false;
   @property({ type: Number }) public vacationTemp = 15;
   @property({ type: String }) public vacationUntil = "";
+  @property({ attribute: false }) public vacationCool: number | null = null;
+  @property({ attribute: false }) public coolingEnabled = true;
+  @property({ type: Number }) public moldBoost = 0;
+  /** Mold detection or prevention is on: only then the walls are estimated. */
+  @property({ type: Boolean }) public moldEstimate = false;
   /** Time picked before a date; used once the date is set. */
   @state() private _time = "00:00";
 
@@ -39,22 +44,68 @@ export class RsSettingsVacation extends RsSettingsBase {
       ${this.vacationActive
         ? html`
             <div class="settings-section">
-              <div class="threshold-grid" style="align-items: end">
-                <div class="threshold-field end">${this._renderEndDate()}</div>
-                <rs-number-field
-                  .hass=${this.hass}
-                  kind="temperature"
-                  .label=${localize("vacation.setback_temp", l)}
-                  .min=${5}
-                  .max=${25}
-                  .value=${this.vacationTemp}
-                  @value-changed=${(e: CustomEvent<{ value: number }>) =>
-                    this._fire("vacationTemp", e.detail.value)}
-                ></rs-number-field>
-              </div>
+              <div class="threshold-field">${this._renderEndDate()}</div>
             </div>
           `
         : nothing}
+
+      <div class="settings-section">
+        <div class="threshold-grid">
+          <rs-number-field
+            .hass=${this.hass}
+            kind="temperature"
+            .label=${localize("vacation.setback_temp", l)}
+            .hint=${localize("vacation.setback_hint", l)}
+            .min=${5}
+            .max=${25}
+            .value=${this.vacationTemp}
+            @value-changed=${(e: CustomEvent<{ value: number }>) =>
+              this._fire("vacationTemp", e.detail.value)}
+          ></rs-number-field>
+          <rs-number-field
+            .hass=${this.hass}
+            kind="temperature-delta"
+            .label=${localize("vacation.mold_boost", l)}
+            .hint=${localize(
+              this.moldEstimate ? "vacation.mold_boost_hint" : "vacation.mold_boost_needs",
+              l,
+            )}
+            .min=${0}
+            .max=${3}
+            .value=${this.moldBoost}
+            @value-changed=${(e: CustomEvent<{ value: number }>) =>
+              this._fire("vacationMoldBoost", e.detail.value)}
+          ></rs-number-field>
+        </div>
+      </div>
+
+      <div class="settings-section">
+        <rs-list-row
+          switch
+          wrap
+          .heading=${localize("vacation.cooling", l)}
+          .secondary=${localize("vacation.cooling_hint", l)}
+          .checked=${this.coolingEnabled}
+          @toggle-changed=${(e: CustomEvent<boolean>) =>
+            this._fire("vacationCoolingEnabled", e.detail)}
+        ></rs-list-row>
+        ${this.coolingEnabled
+          ? html`<div class="threshold-grid">
+              <rs-number-field
+                .hass=${this.hass}
+                kind="temperature"
+                allow-empty
+                .label=${localize("vacation.max_temp", l)}
+                .hint=${localize("vacation.max_temp_hint", l)}
+                .min=${5}
+                .max=${35}
+                .value=${this.vacationCool}
+                @value-changed=${(e: CustomEvent<{ value: number | null }>) =>
+                  this._fire("vacationCool", e.detail.value)}
+              ></rs-number-field>
+            </div>`
+          : nothing}
+      </div>
     `;
   }
 
@@ -116,10 +167,6 @@ export class RsSettingsVacation extends RsSettingsBase {
     RsSettingsBase.settingsBaseStyles,
     css`
       /* the time field carries its label above, the date field inside: align their bottoms */
-      /* date and time need the whole row, a 12-hour time field is wide */
-      .threshold-field.end {
-        grid-column: 1 / -1;
-      }
       .end-date {
         display: flex;
         flex-wrap: wrap;
