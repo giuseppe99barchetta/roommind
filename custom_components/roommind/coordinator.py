@@ -3791,9 +3791,15 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         # opening a valve with no hot water wastes battery and teaches the
         # thermal model that the radiator does nothing.  Bypass TRVs are owned
         # by the boiler manager and are never written by room control.
-        # So is a support valve it opened, until it is closed again.
-        boiler_bypass_eids = self._boiler_manager.owned_valves(settings)
+        # So is a support valve it opened, until it is closed again or this room heats with it.
         room_trv_eids = set(get_trv_eids(room.get("devices", [])))
+        if climate_active and not waiting_for_data and mode == MODE_HEATING:
+            if heat_source_plan is not None:
+                heating_trvs = {c.entity_id for c in heat_source_plan.commands if c.active} & room_trv_eids
+            else:
+                heating_trvs = room_trv_eids if strategy.preferred != "ac" or hold_fallback else set()
+            self._boiler_manager.hand_over(settings, heating_trvs)
+        boiler_bypass_eids = self._boiler_manager.owned_valves(settings)
         if room_trv_eids & self.support_valves:
             self._support_heat_until[area_id] = time.monotonic() + SUPPORT_HEAT_SECONDS
         radiators_blocked = bool(

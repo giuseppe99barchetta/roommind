@@ -368,6 +368,10 @@ async def test_a_valve_held_at_a_fixed_degree_is_freed_first():
 async def test_a_support_room_that_starts_asking_takes_its_valve_over():
     house = await House().started()
     await house.run(120, "bagno", "camera")
+    assert house.manager.support_valves == {CAMERA}  # until the room really drives it
+    with patch(MONO, return_value=float(house.t)):
+        house.manager.hand_over(house.settings, {CAMERA})
+    await house.run(120, "bagno", "camera")
     assert house.manager.support_valves == set()
     assert house.sent(CAMERA, "off") == []
     assert house.manager.state == BoilerState.ON

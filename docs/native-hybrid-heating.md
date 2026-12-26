@@ -48,7 +48,7 @@ A support valve is usable while its room is on, not outdoors and not cooling, it
 
 - **While it helps**, the valve belongs to the boiler, like a bypass: its room does not command it, and the room's thermal learning pauses until one hour after.
 - **At the limit, or with an open window**, the valve closes at once if the other open valves are enough. Otherwise the boiler finishes its minimum run and stops, and the valve closes only after the post-stop delay. The room can therefore get a little warmer than the limit.
-- **If its own room starts to ask** for radiator heat, the room takes the valve over as it is, once the valve answers.
+- **If its own room starts to ask** for radiator heat, the room takes the valve over as it is, once the valve answers and the room really heats with it. If the request ends before that, the valve stays a support valve and closes in the usual order.
 - **If you remove or change the boiler** while a support valve is open, RoomMind first stops the old boiler in the usual order. If the old boiler does not answer, its valves stay open and the new boiler settings wait until it reports off; a notification says so. If that device is gone for good, check that the boiler is off and restart Home Assistant.
 - **If a valve does not confirm**, or stops confirming, it is left alone for an hour and the next one is tried, to spare its battery.
 - **If a valve goes offline while open**, RoomMind closes it when it comes back, also with climate control off. This is kept in memory: after a restart of Home Assistant, the room's normal control closes it, so with climate control off you must check it yourself.

@@ -214,8 +214,8 @@ async def test_a_request_does_not_forget_a_valve_that_is_offline(hass, mock_conf
         await house.cycle()
     house.states[BEDROOM] = house.climate("heat", 30)
     if not control_off_before:
-        await house.cycle()  # handed over, but its room has not commanded it yet
-        assert house.coordinator.support_valves == set()
+        await house.cycle()  # it answers again, but its room has not commanded it yet
+        assert house.coordinator.support_valves == {BEDROOM}
         house.settings["climate_control_active"] = False
     for _ in range(25):
         await house.cycle()
@@ -234,6 +234,117 @@ async def test_a_request_takes_an_answering_valve_over_without_closing_it(hass, 
     assert "off" not in sent
     assert house.coordinator.support_valves == set()
     assert house.boiler.state == BoilerState.ON
+
+
+async def _handover(hass, entry, **settings):
+    """The bedroom started to ask this cycle, and has not commanded its valve yet."""
+    house = await House(hass, entry, bedroom=IDLE_BEDROOM, **settings).running()
+    house.temperature("bedroom", 14.0)
+    await house.cycle()
+    assert "bedroom" in house.boiler.demand_rooms
+    assert house.sent(BEDROOM) == []
+    return house
+
+
+def _interrupt(house, how):
+    if how == "off":
+        house.rooms["bedroom"]["room_hvac_mode"] = "off"
+    elif how == "disabled":
+        house.rooms["bedroom"]["climate_control_enabled"] = False
+    elif how == "window":
+        house.states[WINDOW].state = "on"
+    else:
+        house.temperature("bedroom", 17.9)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["off", "disabled", "window", "warm"])
+async def test_a_request_dropped_during_the_handover_closes_nothing_early(hass, mock_config_entry, how):
+    """Bath and bedroom are the only open valves: the boiler stops and cools before the bedroom closes."""
+    house = await _handover(hass, mock_config_entry)
+    _interrupt(house, how)
+    await house.cycle()
+    assert house.sent(BEDROOM) == []
+    assert house.coordinator.support_valves == {BEDROOM}
+    house.temperature("bath", 23.0)
+    commands = []
+    for _ in range(40):
+        await house.cycle()
+        commands += house.calls
+    [stopped] = [t for t, eid, value in commands if (eid, value) == (BOILER, "off")]
+    closing = [(t, value) for t, eid, value in commands if eid == BEDROOM]
+    assert closing and min(t for t, _ in closing) >= stopped + 60
+    assert house.states[BEDROOM].state == "off"
+    assert house.coordinator.support_valves == set()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("still_asking", [True, False])
+@pytest.mark.parametrize("new", ["", "climate.new_boiler"])
+async def test_a_boiler_removed_offline_during_the_handover_keeps_both_valves(
+    hass, mock_config_entry, still_asking, new
+):
+    house = await _handover(hass, mock_config_entry)
+    if not still_asking:
+        _interrupt(house, "off")
+    house.states["climate.new_boiler"] = house.climate("off")
+    house.settings["boiler_entity"] = new
+    house.states[BOILER] = SimpleNamespace(state="unavailable", attributes={})
+    for _ in range(40):
+        await house.cycle()
+        assert house.sent(BEDROOM) == house.sent(BATH) == house.sent("climate.new_boiler") == []
+    back = house.time
+    house.states[BOILER] = house.climate("off")
+    for _ in range(2):
+        await house.cycle()
+        assert house.sent(BEDROOM) == house.sent(BATH) == []
+    assert house.time < back + 90
+    if not still_asking:
+        for _ in range(10):
+            await house.cycle()
+        assert house.states[BEDROOM].state == "off"
+        assert house.coordinator.support_valves == set()
+
+
+@pytest.mark.asyncio
+async def test_a_manual_off_during_the_handover_leaves_the_valve(hass, mock_config_entry):
+    house = await _handover(hass, mock_config_entry)
+    entity = RoomMindClimate(house.coordinator, "bedroom")
+    entity.hass = hass
+    house.calls.clear()
+    await entity._async_apply_manual_hvac_mode("off", 20, 24)
+    assert house.sent(BEDROOM) == []
+
+
+@pytest.mark.asyncio
+async def test_a_request_that_goes_on_ends_the_protection_at_once(hass, mock_config_entry):
+    """The room drives its valve in the next cycle; after that it is an ordinary radiator valve."""
+    house = await _handover(hass, mock_config_entry)
+    await house.cycle()
+    assert "off" not in house.sent(BEDROOM)
+    for _ in range(5):
+        assert house.coordinator.support_valves == set()
+        await house.cycle()
+        assert "off" not in house.sent(BEDROOM)
+    assert house.boiler.state == BoilerState.ON
+
+
+@pytest.mark.asyncio
+async def test_a_request_after_the_stop_waits_with_a_closed_valve(hass, mock_config_entry):
+    """No heat to hand over any more: the valve closes after post-circulation, then the room waits for a start."""
+    house = await House(hass, mock_config_entry, bedroom=IDLE_BEDROOM).running()
+    house.temperature("bath", 23.0)
+    while house.boiler.state == BoilerState.ON:
+        await house.cycle()
+    stopped = house.time
+    house.temperature("bedroom", 14.0)
+    closed = []
+    for _ in range(10):
+        await house.cycle()
+        closed += [t for t, eid, value in house.calls if (eid, value) == (BEDROOM, "off")]
+    assert closed and closed[0] >= stopped + 60
+    assert house.states[BEDROOM].state == "off"
+    assert house.coordinator.support_valves == set()
 
 
 @pytest.mark.asyncio

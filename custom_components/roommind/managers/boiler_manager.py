@@ -150,7 +150,7 @@ class BoilerManager:
         self._support_at: float | None = None
         # Settings of the last cycle: a removed boiler is stopped with them while a support valve is open
         self._settings: dict = {}
-        # Valves handed over to their asking room last cycle, until that room had its turn to command them
+        # Valves whose room asks for heat: still held here until that room really drives them
         self._support_handed: set[str] = set()
         # The boiler reported off after the last command sent to it; whether it was unreadable before that
         self._stop_confirmed = False
@@ -164,8 +164,8 @@ class BoilerManager:
 
     @property
     def support_valves(self) -> set[str]:
-        """Support valves this manager opened and has not seen closed again."""
-        return self._support | set(self._support_closing)
+        """Support valves this manager opened and neither saw closed again nor gave to their room."""
+        return self._support | set(self._support_closing) | self._support_handed
 
     def owned_valves(self, settings: dict) -> set[str]:
         """Valves room control must not write: the bypasses and the support valves."""
@@ -174,13 +174,18 @@ class BoilerManager:
             bypasses |= bypass_entities(self._settings)
         return bypasses | self.support_valves
 
+    def hand_over(self, settings: dict, valves: set[str]) -> None:
+        """Let a room that heats with these valves in this very cycle drive them from now on."""
+        if self.heat_available and not self._finishing_run(settings):
+            self._support_handed -= {eid for eid in valves if self._available(self.hass, eid)}
+
     def _finishing_run(self, settings: dict) -> bool:
         """Whether the boiler taken out of the settings still has to stop before its support valves close.
 
         One that is offline may still burn: until it reports off, its valves and settings stay.
         """
         return bool(
-            (self.support_valves or self._support_handed)
+            self.support_valves
             and self._boiler_entity
             and (settings.get("boiler_entity") or "") != self._boiler_entity
             and (
@@ -433,14 +438,13 @@ class BoilerManager:
         bypasses = bypass_entities(settings)
         others = self._asking_valves() | bypasses
         self._support_candidates = {eid: blocked for eid, blocked in candidates.items() if eid not in others}
-        # Handed over last cycle, but the valve dropped out or its room is not controlled any more
-        for eid in self._support_handed - bypasses:
-            lost = not self._available(self.hass, eid)
-            if lost or (eid not in others and self._support_candidates.get(eid, "room_off") == "room_off"):
-                self._support.add(eid)
+        # Offered last cycle, but the room did not take them: they stay support valves
+        self._support |= self._support_handed
+        self._support_handed.clear()
         # Their own room asks, or they became a bypass: that control takes them over as they are.
-        # A room cannot command a valve that is offline, so that one stays until it is back.
-        self._support_handed = {eid for eid in self.support_valves & others if self._available(self.hass, eid)}
+        # A room can only drive a valve that answers, while there is heat; until then it stays here.
+        if self.heat_available:
+            self._support_handed = {eid for eid in self.support_valves & others if self._available(self.hass, eid)}
         for eid in self._support_handed | (self.support_valves & bypasses):
             self._support.discard(eid)
             self._support_closing.pop(eid, None)
