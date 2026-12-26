@@ -6,9 +6,9 @@
 |------------------------------------------------------------------- | -------: | -------: | ------: | --------: |
 | custom\_components/roommind/\_\_init\_\_.py                        |      177 |       53 |     70% |59-62, 125-126, 132-170, 193-216, 247, 251-255, 266-267, 285-286 |
 | custom\_components/roommind/binary\_sensor.py                      |      155 |        4 |     97% |99, 135, 139, 150 |
-| custom\_components/roommind/climate.py                             |      655 |       77 |     88% |191, 371, 384, 390-394, 420, 422, 459, 466, 477, 499-501, 503-505, 515-517, 531-546, 561, 565, 569, 573, 577, 584, 601, 608, 611, 613, 619, 621, 666-667, 671, 676, 678, 751, 753, 810-811, 813, 843-854, 862, 865, 873, 886, 923, 935-943, 946-951, 954, 960, 963-964, 1007, 1030 |
+| custom\_components/roommind/climate.py                             |      659 |       77 |     88% |191, 371, 384, 390-394, 420, 422, 459, 466, 477, 499-501, 503-505, 515-517, 531-546, 561, 565, 569, 573, 577, 584, 601, 608, 611, 613, 619, 621, 666-667, 671, 676, 678, 755, 757, 814-815, 817, 849-860, 868, 871, 879, 892, 929, 941-949, 952-957, 960, 966, 969-970, 1013, 1036 |
 | custom\_components/roommind/config\_flow.py                        |       11 |       11 |      0% |      3-23 |
-| custom\_components/roommind/const.py                               |      236 |        0 |    100% |           |
+| custom\_components/roommind/const.py                               |      240 |        0 |    100% |           |
 | custom\_components/roommind/control/\_\_init\_\_.py                |        0 |        0 |    100% |           |
 | custom\_components/roommind/control/adaptive\_comfort.py           |       72 |        0 |    100% |           |
 | custom\_components/roommind/control/adaptive\_fan.py               |       61 |        4 |     93% |67, 71, 89-90 |
@@ -20,7 +20,7 @@
 | custom\_components/roommind/control/solar.py                       |       85 |        1 |     99% |        72 |
 | custom\_components/roommind/control/source\_response.py            |      129 |        0 |    100% |           |
 | custom\_components/roommind/control/thermal\_model.py              |      611 |       22 |     96% |59, 66, 75, 1089-1104, 1318-1322, 1400-1404 |
-| custom\_components/roommind/coordinator.py                         |     3520 |      189 |     95% |256-257, 457, 798-799, 812-813, 841-842, 1136-1137, 1194-1195, 1220, 1222-1223, 1591, 1625, 1636, 1660, 1669-1670, 1783, 1785, 1788-1798, 1849, 1913, 1926-1927, 1940-1941, 2056, 2073, 2089, 2350, 2430-2431, 2671, 2676, 2738, 2950-2951, 3031-3032, 3160, 3176-3177, 3807-3809, 3849, 3957, 3980, 3995, 4019, 4027, 4046, 4065, 4071, 4081, 4087-4088, 4101, 4118, 4354, 4754-4755, 4763-4765, 4767, 4769, 4771-4772, 4774, 4847-4849, 4909, 4926, 4928, 4942-4944, 4953, 4960, 4979-4980, 5050, 5334, 5382, 5400, 5450, 5556-5557, 5590-5591, 5665, 5713, 6038, 6052-6053, 6079, 6096-6097, 6106, 6277, 6279, 6431-6432, 6541, 6548-6551, 6554-6562, 6568-6575, 6581-6584, 6592-6595, 6613-6616, 6620-6623, 6679, 6682-6688, 6692-6695, 6896, 6904, 6906, 6908, 6940, 6944-6945, 6954, 7008, 7013, 7015, 7018, 7021, 7070, 7084, 7119, 7121, 7124, 7127, 7142, 7145-7146, 7163, 7273, 7322-7323, 7360-7361 |
+| custom\_components/roommind/coordinator.py                         |     3651 |      192 |     95% |290-291, 491, 838-839, 852-853, 881-882, 1179-1180, 1237-1238, 1263, 1265-1266, 1634, 1668, 1679, 1726, 1732, 1746, 1767, 1776-1777, 1890, 1892, 1895-1905, 1956, 2020, 2033-2034, 2047-2048, 2163, 2180, 2196, 2457, 2537-2538, 2778, 2783, 2845, 3073-3074, 3160-3161, 3300, 3316-3317, 3960-3962, 4002, 4110, 4133, 4148, 4172, 4180, 4199, 4218, 4224, 4234, 4240-4241, 4254, 4271, 4508, 4910-4911, 4919-4921, 4923, 4925, 4927-4928, 4930, 5003-5005, 5065, 5082, 5084, 5098-5100, 5109, 5116, 5135-5136, 5206, 5492, 5540, 5558, 5608, 5714-5715, 5748-5749, 5823, 5871, 6196, 6210-6211, 6237, 6254-6255, 6264, 6435, 6437, 6610-6611, 6720, 6727-6730, 6733-6741, 6747-6754, 6760-6763, 6771-6774, 6792-6795, 6799-6802, 6858, 6861-6867, 6871-6874, 7077, 7085, 7087, 7089, 7121, 7125-7126, 7135, 7238, 7243, 7245, 7248, 7251, 7300, 7314, 7349, 7351, 7354, 7357, 7372, 7375-7376, 7393, 7503, 7552-7553, 7590-7591 |
 | custom\_components/roommind/device\_hold\_services.py              |       38 |        0 |    100% |           |
 | custom\_components/roommind/diagnostics.py                         |      239 |        3 |     99% |115, 118, 130 |
 | custom\_components/roommind/fan.py                                 |       82 |       13 |     84% |77-78, 92, 109-113, 116-117, 121-122, 125 |
@@ -30,12 +30,12 @@
 | custom\_components/roommind/managers/\_\_init\_\_.py               |        0 |        0 |    100% |           |
 | custom\_components/roommind/managers/adaptive\_comfort\_manager.py |      263 |        2 |     99% |  189, 497 |
 | custom\_components/roommind/managers/air\_quality\_manager.py      |      128 |        0 |    100% |           |
-| custom\_components/roommind/managers/boiler\_manager.py            |      504 |       16 |     97% |359, 385, 387, 397-398, 418, 436, 472, 498-499, 518-520, 533-534, 785 |
+| custom\_components/roommind/managers/boiler\_manager.py            |      687 |       17 |     98% |452-453, 518, 531-532, 596, 622, 624, 634-635, 655, 673, 735-736, 791-792, 1066 |
 | custom\_components/roommind/managers/cold\_room\_manager.py        |       53 |        0 |    100% |           |
 | custom\_components/roommind/managers/compressor\_group\_manager.py |      360 |        8 |     98% |121, 182, 207, 266-267, 331, 339, 453 |
 | custom\_components/roommind/managers/cover\_manager.py             |      197 |        0 |    100% |           |
 | custom\_components/roommind/managers/cover\_orchestrator.py        |      165 |        1 |     99% |       176 |
-| custom\_components/roommind/managers/dehumidifier\_manager.py      |      879 |       14 |     98% |110-111, 113, 218, 259, 392, 633, 642, 644, 646, 873, 918-919, 1024 |
+| custom\_components/roommind/managers/dehumidifier\_manager.py      |      919 |       13 |     99% |113-114, 116, 223, 264, 397, 658, 667, 669, 671, 979-980, 1085 |
 | custom\_components/roommind/managers/device\_hold\_manager.py      |      125 |        0 |    100% |           |
 | custom\_components/roommind/managers/ekf\_training\_manager.py     |       70 |        0 |    100% |           |
 | custom\_components/roommind/managers/energy\_manager.py            |      377 |        5 |     99% |73, 222, 285, 336, 343 |
@@ -57,11 +57,11 @@
 | custom\_components/roommind/managers/window\_manager.py            |      195 |        3 |     98% |   285-287 |
 | custom\_components/roommind/repairs.py                             |       42 |        1 |     98% |        54 |
 | custom\_components/roommind/select.py                              |       83 |       14 |     83% |     27-43 |
-| custom\_components/roommind/sensor.py                              |      288 |       10 |     97% |83, 355-356, 360-361, 365-366, 499, 519-520 |
+| custom\_components/roommind/sensor.py                              |      288 |        8 |     97% |83, 355-356, 360-361, 365-366, 499 |
 | custom\_components/roommind/services/\_\_init\_\_.py               |        0 |        0 |    100% |           |
-| custom\_components/roommind/services/analytics\_service.py         |      362 |       38 |     90% |70, 74-75, 83-84, 99, 140, 180-192, 268, 273, 508, 638-639, 641-642, 644-645, 651-663, 716-724 |
+| custom\_components/roommind/services/analytics\_service.py         |      362 |       38 |     90% |70, 74-75, 83-84, 99, 140, 180-192, 268, 273, 509, 640-641, 643-644, 646-647, 653-665, 718-726 |
 | custom\_components/roommind/services/analytics\_stats.py           |      253 |        4 |     98% |94, 123, 131, 173 |
-| custom\_components/roommind/services/control\_preview.py           |       56 |        2 |     96% |    24, 42 |
+| custom\_components/roommind/services/control\_preview.py           |       56 |        1 |     98% |        24 |
 | custom\_components/roommind/services/heating\_cost.py              |       29 |        0 |    100% |           |
 | custom\_components/roommind/services/heating\_report.py            |      133 |        2 |     98% |   254-255 |
 | custom\_components/roommind/services/model\_backtest.py            |       70 |        0 |    100% |           |
@@ -83,11 +83,11 @@
 | custom\_components/roommind/utils/presence\_utils.py               |       51 |        0 |    100% |           |
 | custom\_components/roommind/utils/privacy.py                       |       10 |        0 |    100% |           |
 | custom\_components/roommind/utils/room\_insights.py                |       49 |        5 |     90% |27, 57, 59, 65, 67 |
-| custom\_components/roommind/utils/schedule\_utils.py               |      161 |        0 |    100% |           |
+| custom\_components/roommind/utils/schedule\_utils.py               |      177 |        0 |    100% |           |
 | custom\_components/roommind/utils/sensor\_utils.py                 |       41 |        2 |     95% |    21, 36 |
-| custom\_components/roommind/utils/temp\_utils.py                   |       69 |        9 |     87% |74-75, 86, 113-114, 120-123 |
-| custom\_components/roommind/websocket\_api.py                      |      563 |       20 |     96% |439, 453, 987-990, 1022-1023, 1052-1053, 1394-1399, 1558-1559, 1712-1713, 1762-1763, 1827-1828 |
-| **TOTAL**                                                          | **17201** |  **643** | **96%** |           |
+| custom\_components/roommind/utils/temp\_utils.py                   |       69 |        7 |     90% |74-75, 86, 113-114, 122-123 |
+| custom\_components/roommind/websocket\_api.py                      |      565 |       20 |     96% |447, 461, 1017-1020, 1052-1053, 1082-1083, 1428-1433, 1592-1593, 1746-1747, 1796-1797, 1861-1862 |
+| **TOTAL**                                                          | **17581** |  **641** | **96%** |           |
 
 
 ## Setup coverage badge
