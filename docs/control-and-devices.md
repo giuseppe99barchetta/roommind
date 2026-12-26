@@ -421,8 +421,8 @@ Nobody empties the tank of an empty house. Optional fields keep a dedicated dehu
 
 - At each time RoomMind looks at the wall in that moment. At the start figure or above (65% when empty) the device starts at once, without the sustained time and also where prevention itself would still wait. Below it, that time is skipped.
 - The cycle ends at the stop figure, after the longest cycle, at the daily maximum, or as soon as the device stops for any other reason (full tank, window, by hand, power overload). What is left of it is lost.
-- A time is skipped, not made up for, with a full tank, an open window, a device switched off by hand in the last hour or running by hand, or no minutes left for the day. Dry air (5 points below the room's humidity target) skips it too.
-- A start may come up to 15 minutes late: after a restart of Home Assistant, while the device or a sensor is unreachable, during the minimum off time or while the power budget is used up. After that the time is skipped. Times and cycles are saved, so a restart neither repeats a start nor makes a cycle longer.
+- A time is skipped, not made up for, with an unreachable device, a full tank, an open window, a device switched off by hand in the last hour or running by hand, or no minutes left for the day. Dry air (5 points below the room's humidity target) skips it too.
+- A start may come up to 15 minutes late: right after a restart of Home Assistant, while a sensor gives no reading, during the minimum off time or while the power budget is used up. After that the time is skipped. The wall still counts as it was at the start time, or at its first reading after it: one that rises above the start figure during the wait does not start the device. Times and cycles are saved, so a restart neither repeats a start nor makes a cycle longer.
 - When the clocks go forward, a time in the missing hour comes one hour later by the clock. When they go back, a time in the repeated hour counts once, the first time.
 - A time during a running cycle does not make it longer.
 - A time in the room's quiet hours works too, with the quiet speed.

@@ -1462,3 +1462,109 @@ async def test_the_three_hour_wait_after_dry_air_does_not_cost_a_start_time(time
     assert "bed" in timed.m._mold_dry
     await timed.until("09:00", 72.0, rh=58.0, request=True)
     assert timed.starts == ["09:00"]
+
+
+# what counts is the moment of the start time
+
+
+@pytest.mark.asyncio
+async def test_a_unit_offline_at_the_start_time_skips_it(timed):
+    timed.wall[0] -= 600
+    await timed.step(9, 85.0)
+    timed.unit.state = "unavailable"
+    await timed.until("09:04", 85.0)
+    timed.unit.state = "off"
+    await timed.until("17:59", 85.0)
+    assert timed.starts == []
+    await timed.step(1, 85.0)
+    assert timed.starts == ["18:00"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("boot", "starts"), [(5, ["09:05"]), (20, [])])
+async def test_a_unit_not_seen_since_a_restart_gets_a_short_time_to_come_back(timed, boot, starts):
+    """Restart *boot* minutes before 09:05, when the unit reports again."""
+    timed.unit.state = "unavailable"
+    timed.wall[0] += (5 - boot) * 60
+    await timed.until("09:04", 85.0)
+    timed.unit.state = "off"
+    await timed.until("17:59", 85.0)
+    assert timed.starts == starts
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("case", ["wall", "dry_air", "prevention_off"])
+async def test_a_start_time_refused_during_the_minimum_off_time_stays_refused(timed, case, restart):
+    timed.config["min_off_minutes"] = 600
+    timed.settings["mold_prevention_enabled"] = case != "prevention_off"
+    device = await timed.step(1, 67.0 if case == "wall" else 70.0, rh=51.0 if case == "dry_air" else 60.0)
+    assert device["reason"] == "min_off"
+    timed.settings["mold_prevention_enabled"] = True
+    if restart:
+        _restart(timed, minutes=1)
+    timed.config["min_off_minutes"] = 0
+    await timed.until("17:59", 70.0)
+    assert timed.starts == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("later", "starts"), [(67.0, ["09:05"]), (65.0, [])])
+async def test_a_start_time_accepted_during_the_minimum_off_time_stays_accepted(timed, later, starts):
+    """Unless the wall is already down to the stop figure."""
+    timed.config["min_off_minutes"] = 600
+    await timed.step(5, 70.0)
+    timed.config["min_off_minutes"] = 0
+    await timed.until("09:30", later)
+    assert timed.starts == starts
+
+
+@pytest.mark.asyncio
+async def test_a_room_below_the_start_does_not_join_a_delayed_cycle(timed):
+    timed.rooms["bath"] = {}
+    timed.config.update(served_area_ids=["bath"], min_off_minutes=600)
+    real, bath = timed.m.collect, [67.0]
+    timed.m.collect = lambda rooms, humidities, molds: real(
+        rooms, humidities, {**molds, "bath": ("ok", bath[0], False, None, None)}
+    )
+    await timed.step(3, 70.0)
+    bath[0], timed.config["min_off_minutes"] = 75.0, 0
+    device = await timed.step(1, 70.0)
+    assert timed.unit.state == "on" and device["requesting_rooms"] == ["bed"]
+
+
+@pytest.mark.asyncio
+async def test_a_dropout_over_another_start_time_does_not_end_the_running_cycle(timed):
+    timed.config["vacation_times"] = ["09:00", "09:30"]
+    await timed.until("09:29", 85.0)
+    timed.unit.state = "unavailable"
+    await timed.step(3, 85.0)
+    timed.unit.state = "on"
+    await timed.until("09:59", 85.0)
+    assert timed.unit.state == "on"
+    await timed.step(1, 85.0)
+    assert timed.unit.state == "off"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("open_at_nine", [True, False])
+async def test_a_window_behind_a_missing_sensor_still_skips_the_start_time(timed, open_at_nine):
+    await timed.step(1, 85.0, rh=None, windows={"bed": open_at_nine})
+    await timed.until("09:30", 85.0)
+    assert timed.starts == ([] if open_at_nine else ["09:01"])
+
+
+@pytest.mark.asyncio
+async def test_each_room_is_judged_at_its_own_first_reading(timed):
+    """One below the start is out at once, one without a reading may still ask."""
+    timed.rooms["bath"] = {}
+    timed.config["served_area_ids"] = ["bath"]
+    real, bath = timed.m.collect, [None]
+    timed.m.collect = lambda rooms, humidities, molds: real(
+        rooms, humidities, {**molds, "bath": ("ok", bath[0], False, None, None)}
+    )
+    await timed.step(2, 67.0)
+    assert timed.starts == []
+    bath[0] = 70.0
+    device = await timed.step(1, 80.0)
+    assert timed.starts == ["09:02"] and device["requesting_rooms"] == ["bath"]

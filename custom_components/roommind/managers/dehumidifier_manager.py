@@ -64,8 +64,9 @@ DEFAULT_LAUNDRY_MINUTES = 180
 DEFAULT_VACATION_CYCLE_MINUTES = 60
 # A vacation start time is still good this long (a restart, the minimum off time), then it is skipped.
 VACATION_CATCH_UP_S = 15 * 60
-# What may pass by itself within that time; anything else at a start time skips it.
-VACATION_WAIT_REASONS = ("unavailable", "sensor", "window_unknown", "min_off", "power_shed")
+# What may pass by itself within that time; anything else at a start time skips it. An unreachable unit
+# only counts right after a restart, before it was seen for the first time.
+VACATION_WAIT_REASONS = ("sensor", "window_unknown", "min_off", "power_shed")
 
 
 def served_areas(owner: str, config: dict) -> set[str]:
@@ -123,7 +124,8 @@ def _valid_cycle(raw: Any) -> dict | None:
     if not isinstance(until, (int, float)) or not math.isfinite(until):
         return None
     rooms = [a for a in raw["rooms"] if isinstance(a, str)]
-    return {"slot": raw["slot"], "until": float(until), "rooms": rooms, "ran": raw.get("ran") is True}
+    out = [a for a in (raw["out"] if isinstance(raw.get("out"), list) else []) if isinstance(a, str)]
+    return {"slot": raw["slot"], "until": float(until), "rooms": rooms, "out": out, "ran": raw.get("ran") is True}
 
 
 def _reliable(mold: tuple) -> bool:
@@ -197,6 +199,7 @@ class DeviceRuntime:
     shed_until: float = -math.inf  # switched off for a power overload: no restart before then
     on_wall: float = field(default_factory=time)  # on_since as a UTC timestamp, persisted for a mold run
     cycle_slot: str | None = None  # vacation start time a start would answer now
+    boot_until: float = -math.inf  # not seen since a restart: until then it may still come back
 
 
 class DehumidifierManager:
@@ -484,6 +487,7 @@ class DehumidifierManager:
                     owned_on=restored and (on or not available),
                     k=learned["k"],
                     k_n=learned["k_n"],
+                    boot_until=now + VACATION_CATCH_UP_S,
                 )
                 if restored and on and eid in self._mold_restored:
                     # Seen running after the restart: the mold run goes on with its rooms and start.
@@ -496,6 +500,8 @@ class DehumidifierManager:
             if available and not runtime.available and not on:
                 runtime.off_since = now
             was_available, runtime.available = runtime.available, available
+            if available:
+                runtime.boot_until = -math.inf
             tank = self.hass.states.get(config.get("tank_full_entity") or "")
             tank_full = tank is not None and tank.state == "on"
             # Switched on by hand between two polls: the ON is newer than our OFF, which was never seen.
@@ -879,7 +885,7 @@ class DehumidifierManager:
                     # A request that ended for safety stops the run at once, without its minimum run.
                     d["reason"] = next((reason for reason in invalid.values() if reason), None)
             if eid in cycles and not d["requested"]:
-                self._skip_slot(d, molds)
+                self._skip_slot(d)
                 if d["reason"] is None and (over or not self._running(d, runtime, now)):
                     d["reason"] = "vacation_schedule"
             if d["requested"]:
@@ -967,6 +973,7 @@ class DehumidifierManager:
         eid = d["entity_id"]
         runtime = self.runtime[eid]
         runtime.cycle_slot = None
+        self._judge_slot(d, molds, now)
         cycle = self.learned[eid].get("cycle")
         if not d["available"]:
             return set()
@@ -985,13 +992,9 @@ class DehumidifierManager:
                 return set()
             return {a for a in cycle["rooms"] if (walls.get(a) or 0.0) > d["vacation"]["stop_rh"]}
         runtime.cycle_slot = self._due_slot(d)
-        if runtime.cycle_slot is None:
+        if runtime.cycle_slot is None or cycle is None:
             return set()
-        return {
-            a
-            for a, wall in walls.items()
-            if wall is not None and _reliable(molds[a]) and wall >= d["vacation"]["start_rh"]
-        }
+        return {a for a in cycle["rooms"] if (walls.get(a) or 0.0) > d["vacation"]["stop_rh"]}
 
     def _due_slot(self, d: dict) -> str | None:
         """The start time still to answer: not skipped, and no run for it that the unit confirmed."""
@@ -999,17 +1002,60 @@ class DehumidifierManager:
         cycle = self.learned[d["entity_id"]].get("cycle") or {}
         return None if cycle.get("slot") == slot and cycle.get("ran") else slot
 
-    def _skip_slot(self, d: dict, molds: dict) -> None:
+    def _in_cycle(self, d: dict, now: float) -> bool:
+        """A run is on, or its unit dropped out and may come back to it."""
+        cycle = self.learned[d["entity_id"]].get("cycle") or {}
+        return self._running(d, self.runtime[d["entity_id"]], now) or (
+            not d["available"] and cycle.get("until", 0) > time()
+        )
+
+    def _judge_slot(self, d: dict, molds: dict, now: float) -> None:
+        """Decide each room once, at the start time or at its first reading after it.
+
+        Saved, so a start that has to wait neither takes in a wall that rises meanwhile nor forgets one.
+        """
+        slot = self._due_slot(d)
+        if slot is None or d["laundry_until"] is not None or self._in_cycle(d, now):
+            return
+        entry = self.learned[d["entity_id"]]
+        cycle = entry.get("cycle")
+        if cycle is None or cycle["slot"] != slot:
+            cycle = entry["cycle"] = {"slot": slot, "until": 0.0, "rooms": [], "out": [], "ran": False}
+            self.dirty = True
+        for area in d["served_area_ids"]:
+            mold = molds.get(area)
+            if area in cycle["rooms"] or area in cycle["out"]:
+                continue
+            if self._mold_allowed and (mold is None or mold[1] is None or not _reliable(mold)):
+                continue  # not known yet
+            wet = self._mold_allowed and mold is not None and mold[1] >= d["vacation"]["start_rh"]
+            cycle["rooms" if wet else "out"].append(area)
+            self.dirty = True
+
+    def _skip_slot(self, d: dict) -> None:
         """Give up a start time the unit could not answer, unless what is missing may still come in time."""
         eid = d["entity_id"]
-        if self._running(d, self.runtime[eid], monotonic()) or d["reason"] in VACATION_WAIT_REASONS:
-            return
+        now = monotonic()
         slot = self._due_slot(d)
-        known = all((m := molds.get(a)) and m[1] is not None and _reliable(m) for a in d["served_area_ids"])
-        if slot is None or (d["reason"] is None and self._mold_allowed and not known):
+        cycle = self.learned[eid].get("cycle")
+        if slot is None or cycle is None or cycle["slot"] != slot or self._in_cycle(d, now):
             return
-        self.learned[eid]["cycle"] = {"slot": slot, "until": 0.0, "rooms": [], "ran": True}
-        self.dirty = True
+        # Another reason hides these while the start waits: dry air, a served room's window
+        for area in [a for a in cycle["rooms"] if a in self._mold_dry or self._windows_open.get(a)]:
+            if area != d["owner_area_id"] or area in self._mold_dry:
+                cycle["rooms"].remove(area)
+                cycle["out"].append(area)
+                self.dirty = True
+        unknown = set(d["served_area_ids"]) - set(cycle["rooms"]) - set(cycle["out"])
+        waits = (
+            d["reason"] in VACATION_WAIT_REASONS
+            or (d["reason"] == "unavailable" and now < self.runtime[eid].boot_until)
+            or (d["reason"] is None and unknown)
+        )
+        # The host's window, with its delays, may be hidden too
+        if waits and (cycle["rooms"] or unknown) and not self._windows.is_paused(d["owner_area_id"]):
+            return
+        cycle["ran"] = self.dirty = True
 
     def _cycle_targets(self, cycles: dict, humidities: dict, molds: dict) -> dict:
         """Mold figures with the air humidity the wall needs, also where prevention itself does not ask yet.
@@ -1377,6 +1423,7 @@ class DehumidifierManager:
                         "slot": runtime.cycle_slot,
                         "until": time() + max(minutes * 60, self._min_run_s(device["config"], True)),
                         "rooms": list(device["requesting_rooms"]),
+                        "out": [a for a in device["served_area_ids"] if a not in device["requesting_rooms"]],
                         "ran": False,
                     }
                     self.dirty = True  # a restart must neither repeat the start time nor lose the end
