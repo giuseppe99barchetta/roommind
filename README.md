@@ -35,7 +35,7 @@
 | custom\_components/roommind/managers/compressor\_group\_manager.py |      360 |        8 |     98% |121, 182, 207, 266-267, 331, 339, 453 |
 | custom\_components/roommind/managers/cover\_manager.py             |      197 |        0 |    100% |           |
 | custom\_components/roommind/managers/cover\_orchestrator.py        |      165 |        1 |     99% |       176 |
-| custom\_components/roommind/managers/dehumidifier\_manager.py      |      919 |       13 |     99% |113-114, 116, 223, 264, 397, 658, 667, 669, 671, 979-980, 1085 |
+| custom\_components/roommind/managers/dehumidifier\_manager.py      |     1050 |       13 |     99% |152-153, 155, 264, 305, 440, 714, 723, 725, 727, 1174-1175, 1280 |
 | custom\_components/roommind/managers/device\_hold\_manager.py      |      125 |        0 |    100% |           |
 | custom\_components/roommind/managers/ekf\_training\_manager.py     |       70 |        0 |    100% |           |
 | custom\_components/roommind/managers/energy\_manager.py            |      377 |        5 |     99% |73, 222, 285, 336, 343 |
@@ -86,8 +86,8 @@
 | custom\_components/roommind/utils/schedule\_utils.py               |      177 |        0 |    100% |           |
 | custom\_components/roommind/utils/sensor\_utils.py                 |       41 |        2 |     95% |    21, 36 |
 | custom\_components/roommind/utils/temp\_utils.py                   |       69 |        7 |     90% |74-75, 86, 113-114, 122-123 |
-| custom\_components/roommind/websocket\_api.py                      |      565 |       20 |     96% |447, 461, 1017-1020, 1052-1053, 1082-1083, 1428-1433, 1592-1593, 1746-1747, 1796-1797, 1861-1862 |
-| **TOTAL**                                                          | **17581** |  **641** | **96%** |           |
+| custom\_components/roommind/websocket\_api.py                      |      569 |       20 |     96% |448, 462, 1027-1030, 1062-1063, 1092-1093, 1438-1443, 1602-1603, 1756-1757, 1806-1807, 1871-1872 |
+| **TOTAL**                                                          | **17716** |  **641** | **96%** |           |
 
 
 ## Setup coverage badge
