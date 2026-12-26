@@ -309,3 +309,62 @@ async def test_a_room_turned_outdoor_forgets_its_hour(mold):
     home.room["is_outdoor"] = True
     await home.cycle()
     assert home.coordinator._vacation_mold == {}
+
+
+class RealMoldHome(MoldHome):
+    """The same room with the real mold manager: 16 °C, 65% inside, -5 °C outside give a wall at 85%."""
+
+    def __init__(self, hass, entry, clock):
+        super().__init__(hass, entry, clock, mold_detection_enabled=True, mold_notifications_enabled=False)
+        self.room["humidity_sensor"] = "sensor.humidity"
+        self.weather(room=16.0, outdoor=-5.0)
+        self.states["sensor.humidity"] = SimpleNamespace(state="65", attributes={"unit_of_measurement": "%"})
+
+    def outdoor(self, value):
+        self.states["sensor.outdoor_temp"].state = str(value)
+
+    async def after(self, minutes):
+        self.clock.now += minutes * 60
+        return (await self.cycle())["heat_target"]
+
+
+@pytest.fixture
+def real_mold(hass, mock_config_entry, monkeypatch):
+    clock = Clock(monkeypatch)
+    monkeypatch.setattr("custom_components.roommind.managers.mold_manager.time.time", lambda: clock.now)
+    return RealMoldHome(hass, mock_config_entry, clock)
+
+
+@pytest.mark.asyncio
+async def test_an_outdoor_reading_lost_during_the_hour_stops_the_count(real_mold):
+    home = real_mold
+    assert await home.after(0) == 16.0
+    home.outdoor("unavailable")
+    assert [await home.after(m) for m in (1, 60, 60)] == [16.0] * 3
+    home.outdoor(-5.0)
+    assert [await home.after(m) for m in (1, 59)] == [16.0] * 2  # a new hour
+    assert await home.after(1) == 18.0
+
+
+@pytest.mark.asyncio
+async def test_an_outdoor_reading_lost_after_the_raise_ends_it(real_mold):
+    home = real_mold
+    await home.after(0)
+    assert await home.after(60) == 18.0
+    home.outdoor("unavailable")
+    assert [await home.after(m) for m in (1, 60)] == [16.0] * 2
+    home.outdoor(-5.0)
+    assert [await home.after(m) for m in (1, 59, 1)] == [16.0, 16.0, 18.0]
+
+
+@pytest.mark.asyncio
+async def test_the_weather_stands_in_for_the_outdoor_sensor(real_mold):
+    home = real_mold
+    home.settings["weather_entity"] = "weather.home"
+    home.states["weather.home"] = SimpleNamespace(
+        state="cloudy", attributes={"temperature": -5.0, "temperature_unit": "°C"}
+    )
+    await home.after(0)
+    home.outdoor("unavailable")
+    assert await home.after(60) == 18.0
+    assert home.coordinator.outdoor_temp_effective == -5.0

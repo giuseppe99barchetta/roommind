@@ -55,6 +55,67 @@ test("only the changed vacation settings are saved, a cleared one as null", asyn
   });
 });
 
+/** The settings page on a backend that stores what it gets; `fail` makes the next save fail. */
+async function pageOn(stored) {
+  const { RsSettings } = await load("components/rs-settings.ts");
+  const backend = { stored: { ...stored }, saves: [], fail: false };
+  const open = async () => {
+    const s = new RsSettings();
+    s.hass = {
+      ...hass,
+      callWS: async ({ type, ...values }) => {
+        if (type !== "roommind/settings/save") return { settings: { ...backend.stored } };
+        if (backend.fail) throw new Error("offline");
+        backend.saves.push(values);
+        Object.assign(backend.stored, values);
+        return {};
+      },
+    };
+    await s._loadSettings();
+    s._autoSave = () => {};
+    return s;
+  };
+  const change = async (s, key, value) => {
+    s._onSettingChanged({ detail: { key, value } });
+    await s._doSave();
+  };
+  return { backend, open, change };
+}
+
+test("the first vacation stores the temperature the page shows", async () => {
+  const { backend, open, change } = await pageOn({});
+  const s = await open();
+  await change(s, "vacationCoolingEnabled", false); // alone it starts nothing
+  assert.deepEqual(backend.saves, [{ vacation_cooling_enabled: false }]);
+  backend.fail = true;
+  await change(s, "vacationActive", true);
+  backend.fail = false;
+  await s._doSave(); // a failed save does not lose it
+  assert.equal(backend.stored.vacation_temp, 15);
+  assert.ok(backend.stored.vacation_until > 0);
+
+  const again = await open();
+  assert.equal(again._vacationActive, true);
+  assert.equal(again._vacationTemp, 15);
+  await change(again, "vacationActive", false);
+  await change(again, "vacationActive", true);
+  assert.deepEqual(
+    backend.saves.slice(2).map((v) => Object.keys(v)),
+    [["vacation_until"], ["vacation_until"]],
+  );
+});
+
+test("a stored temperature is not sent again, nor does another change start a vacation", async () => {
+  const kept = await pageOn({ vacation_temp: 16 });
+  await kept.change(await kept.open(), "vacationActive", true);
+  assert.deepEqual(Object.keys(kept.backend.saves[0]), ["vacation_until"]);
+
+  // An end without a temperature: the backend runs no vacation, and an unrelated change must not
+  const idle = await pageOn({ vacation_until: 4102444800 });
+  await idle.change(await idle.open(), "comfortWeight", 50);
+  assert.deepEqual(idle.backend.saves, [{ comfort_weight: 50 }]);
+});
+
 test("the vacation page can be prepared while no vacation runs", async () => {
   const { RsSettingsVacation } = await load("components/settings/rs-settings-vacation.ts");
   const p = new RsSettingsVacation();

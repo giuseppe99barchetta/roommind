@@ -3044,6 +3044,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             mold_surface_rh
             if target_reason == TARGET_REASON_VACATION
             and mold_estimate_reliable
+            and self.outdoor_temp_effective is not None  # the estimate itself lives on with the last reading
             and room.get("climate_mode") != CLIMATE_MODE_COOL_ONLY
             else None,
         )

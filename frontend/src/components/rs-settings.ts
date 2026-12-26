@@ -159,6 +159,8 @@ export class RsSettings extends LitElement {
   // Last payload known to the backend, per key (JSON); a save sends only keys that differ,
   // so a page left open does not undo changes made elsewhere.
   private _savedPayload: Record<string, string> | null = null;
+  // The backend has no vacation temperature yet, the page shows a default: without one no vacation runs.
+  private _vacationTempMissing = false;
   // Saves run one after another: each compares against what the previous one stored,
   // so reverting a value while a save is in flight still reaches the backend.
   private _saveQueue: Promise<void> = Promise.resolve();
@@ -274,6 +276,7 @@ export class RsSettings extends LitElement {
       this._overloadShedding = s.power_overload_shedding ?? true;
       this._heatSourceChoice = s.heat_source_choice;
       this._heatSourceChoiceMinutes = s.heat_source_choice_minutes ?? 120;
+      this._vacationTempMissing = s.vacation_temp == null;
       this._savedPayload = snapshotSettings(this._buildPayload());
     } catch (err) {
       // eslint-disable-next-line no-console
@@ -989,11 +992,15 @@ export class RsSettings extends LitElement {
       const full = this._buildPayload();
       const saved = this._savedPayload;
       const changed = changedSettings(full, saved);
+      if (this._vacationTempMissing && changed.vacation_until) {
+        changed.vacation_temp = full.vacation_temp;
+      }
       if (Object.keys(changed).length) {
         // eslint-disable-next-line no-console
         console.debug("RoomMind settings save payload", changed);
         await this.hass.callWS({ type: "roommind/settings/save", ...changed });
         Object.assign(saved, snapshotSettings(changed));
+        if ("vacation_temp" in changed) this._vacationTempMissing = false;
       }
       if (this._powerMode === full.power_sensor_mode) {
         this._powerModeDirty = false;
