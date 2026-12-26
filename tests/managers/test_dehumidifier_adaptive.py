@@ -1,14 +1,15 @@
 """Over-dry latch, pre-night drying, laundry runs and daily usage of the dehumidifier manager."""
 
 from copy import deepcopy
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from zoneinfo import ZoneInfo
 
 import pytest
 from homeassistant.util import dt as dt_util
 
-from custom_components.roommind.managers.dehumidifier_manager import DehumidifierManager
+from custom_components.roommind.managers.dehumidifier_manager import DehumidifierManager, open_vacation_slot
 from custom_components.roommind.managers.power_budget_manager import PowerBudgetManager
 
 MOD = "custom_components.roommind.managers.dehumidifier_manager"
@@ -977,3 +978,487 @@ async def test_a_new_vacation_start_counts_its_own_time(trip):
     assert trip.unit.state == "off"
     await trip.step(1, 75.0)
     assert trip.unit.state == "on"
+
+
+# --- vacation start times -------------------------------------------------------------------------
+
+ROME = ZoneInfo("Europe/Rome")
+
+
+@pytest.fixture
+def timed(trip, monkeypatch):
+    """The unit of an empty house at 08:59 with two start times; the wall clock drives the local time."""
+    trip.wall[0] = datetime(2026, 12, 27, 8, 59, tzinfo=ROME).timestamp()
+    monkeypatch.setattr(
+        f"{MOD}.dt_util", SimpleNamespace(now=lambda: datetime.fromtimestamp(trip.wall[0], ROME)), raising=True
+    )
+    trip.settings["vacation_until"] = trip.wall[0] + 30 * 86400
+    trip.config.update(
+        vacation_start_rh=68,
+        vacation_stop_rh=65,
+        vacation_max_minutes=120,
+        vacation_times=["09:00", "18:00"],
+        vacation_cycle_minutes=60,
+    )
+    trip.starts = []
+
+    async def step(minutes, wall, request=False, **kwargs):
+        """Minutes with prevention itself not asking, noting the local time of each start."""
+        device = None
+        for _ in range(minutes):
+            before = trip.unit.state
+            device = await trip.step(1, wall, request=request, **kwargs)
+            if before == "off" and trip.unit.state == "on":
+                trip.starts.append(f"{datetime.fromtimestamp(trip.wall[0], ROME):%H:%M}")
+        return device
+
+    async def until(clock, wall, **kwargs):
+        device = None
+        while f"{datetime.fromtimestamp(trip.wall[0], ROME):%H:%M}" != clock:
+            device = await step(1, wall, **kwargs)
+        return device
+
+    return SimpleNamespace(**{**vars(trip), "step": step, "until": until, "trip": trip})
+
+
+def _restart(timed, *, minutes=0, state=None):
+    """A restart of HA: a new manager with what the store holds, *minutes* later."""
+    old = timed.m
+    learned, owned, laundry = deepcopy(old.learned), deepcopy(old.owned_state()), deepcopy(old.laundry)
+    for area_map in (timed.clock, timed.wall):
+        area_map[0] += minutes * 60
+    if state is not None:
+        timed.unit.state = state
+    fresh = DehumidifierManager(old.hass)
+    old.__dict__.clear()
+    old.__dict__.update(fresh.__dict__)  # the rig keeps its reference
+    old.load_learned(learned)
+    old.load_owned(owned)
+    old.load_laundry(laundry)
+
+
+@pytest.mark.asyncio
+async def test_start_time_starts_at_once_without_prevention_asking(timed):
+    """68 % is enough by itself: no sustained time, no request of prevention; the unit really has to dry."""
+    device = await timed.step(1, 68.0, rh=58.0)
+    assert timed.starts == ["09:00"]
+    assert device["start_reason"] == "mold" and device["requesting_rooms"] == ["bed"]
+    # The wall at 60 % needs the air at 51 %: the comfort target of 56 % would let the unit idle
+    assert device["target_humidity"] == 51
+
+
+@pytest.mark.asyncio
+async def test_two_short_cycles_a_day_and_nothing_in_between(timed):
+    device = await timed.until("09:59", 85.0, rh=75.0, request=True)
+    assert timed.unit.state == "on" and device["vacation"]["stop_rh"] == 65
+    device = await timed.step(1, 85.0, rh=75.0, request=True)
+    assert timed.unit.state == "off" and device["stop_reason"] == "vacation_schedule"
+    device = await timed.until("17:59", 90.0, rh=75.0, request=True)
+    assert timed.starts == ["09:00"] and device["reason"] == "vacation_schedule"
+    device = await timed.until("08:59", 90.0, rh=75.0, request=True)
+    assert timed.starts == ["09:00", "18:00"]
+    assert device["yesterday"]["run_min"] == 120 and device["yesterday"]["cycles"] == 2
+    await timed.step(1, 90.0)
+    assert timed.starts == ["09:00", "18:00", "09:00"]
+
+
+@pytest.mark.asyncio
+async def test_wall_is_judged_at_the_start_time_only(timed):
+    device = await timed.step(1, 67.9)
+    assert timed.unit.state == "off" and device["reason"] == "vacation_schedule"
+    await timed.until("17:59", 80.0, request=True)
+    assert timed.starts == []
+    await timed.step(1, 80.0)
+    assert timed.starts == ["18:00"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["day", "night"])
+async def test_cycle_stops_at_the_stop_figure_and_does_not_come_back(timed, phase):
+    timed.phase[0] = phase
+    timed.config["fan_entity"] = "select.fan"
+    await timed.until("09:30", 65.1)  # below the start: it was not reached at 09:00
+    assert timed.starts == []
+    await timed.until("18:30", 68.0)
+    assert timed.starts == ["18:00"] and timed.unit.state == "on"
+    await timed.step(1, 65.1)
+    assert timed.unit.state == "on"
+    device = await timed.step(1, 65.0)
+    assert timed.unit.state == "off" and device["stop_reason"] in ("demand_met", "night")
+    await timed.step(60, 90.0, request=True)
+    assert timed.starts == ["18:00"]
+
+
+@pytest.mark.asyncio
+async def test_night_cycle_ends_on_time_with_a_wet_wall(timed):
+    """The ordinary night run would go on down to its stop."""
+    timed.phase[0] = "night"
+    timed.config["fan_entity"] = "select.fan"
+    await timed.until("10:00", 85.0, request=True)
+    assert timed.unit.state == "off" and timed.starts == ["09:00"]
+
+
+@pytest.mark.asyncio
+async def test_cycle_keeps_the_minimum_run(timed):
+    await timed.step(1, 68.0)
+    await timed.step(19, 60.0)
+    assert timed.unit.state == "on"
+    await timed.step(2, 60.0)
+    assert timed.unit.state == "off"
+
+
+@pytest.mark.asyncio
+async def test_empty_stop_start_and_length_use_the_defaults(timed):
+    for key in ("vacation_start_rh", "vacation_stop_rh", "vacation_cycle_minutes", "vacation_max_minutes"):
+        del timed.config[key]
+    await timed.step(1, 65.0)
+    device = await timed.until("09:59", 60.1)
+    assert timed.unit.state == "on" and (device["vacation"]["start_rh"], device["vacation"]["stop_rh"]) == (65, 60)
+    await timed.step(1, 60.1)
+    assert timed.unit.state == "off"
+
+
+@pytest.mark.asyncio
+async def test_default_length_covers_a_longer_minimum_run(timed):
+    del timed.config["vacation_cycle_minutes"], timed.config["vacation_max_minutes"]
+    timed.config["min_run_minutes"] = 90
+    await timed.until("10:29", 80.0)
+    assert timed.unit.state == "on"
+    await timed.step(1, 80.0)
+    assert timed.unit.state == "off"
+
+
+@pytest.mark.asyncio
+async def test_stop_figure_works_without_start_times_too(trip):
+    trip.config.update(vacation_start_rh=68, vacation_stop_rh=66)
+    await trip.step(60, 68.0)
+    assert trip.unit.state == "on"
+    await trip.step(1, 66.1)
+    assert trip.unit.state == "on"
+    await trip.step(1, 66.0)
+    assert trip.unit.state == "off"
+
+
+@pytest.mark.asyncio
+async def test_a_stop_figure_or_cycle_length_alone_changes_nothing(trip):
+    del trip.config["vacation_start_rh"], trip.config["vacation_max_minutes"]
+    trip.config.update(vacation_stop_rh=60, vacation_cycle_minutes=30, vacation_times=[])
+    device = await trip.step(1, 60.0, rh=75.0, request=False)
+    assert trip.unit.state == "on" and device["vacation"] is None and device["start_reason"] == "comfort"
+
+
+@pytest.mark.asyncio
+async def test_daily_maximum_holds_over_the_cycles(timed):
+    timed.config["vacation_max_minutes"] = 80
+    await timed.until("18:00", 85.0)
+    assert timed.starts == ["09:00", "18:00"]
+    device = await timed.step(25, 85.0)
+    assert timed.unit.state == "off" and device["stop_reason"] == "vacation_limit"
+    assert 79 <= device["today"]["run_min"] <= 82
+
+
+@pytest.mark.asyncio
+async def test_no_cycle_with_less_than_a_minimum_run_left(timed):
+    _ran(timed, 101)
+    await timed.step(5, 85.0)
+    assert timed.starts == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["tank_full", "window_open", "user_off", "manual_run", "prevention_off", "dry_air"])
+async def test_a_blocked_start_time_is_skipped_not_made_up_for(timed, case):
+    kwargs = {}
+    if case == "tank_full":
+        timed.config["tank_full_entity"] = "binary_sensor.tank"
+        timed.states["binary_sensor.tank"] = SimpleNamespace(state="on", attributes={})
+    elif case == "window_open":
+        kwargs["windows"] = {"bed": True}
+    elif case == "user_off":
+        timed.wall[0] -= 600
+        timed.m.prepare(timed.rooms, timed.settings, {"bed": 60.0}, {})
+        timed.m.runtime["humidifier.dry"].user_off_until = timed.clock[0] + 3600
+        await timed.step(10, 85.0)
+    elif case == "manual_run":
+        timed.m.prepare(timed.rooms, timed.settings, {"bed": 60.0}, {})
+        timed.unit.state = "on"
+    elif case == "prevention_off":
+        timed.settings["mold_prevention_enabled"] = False
+    else:
+        kwargs["rh"] = 51.0  # 5 below the room's target
+    await timed.step(2, 72.0, **kwargs)
+    assert timed.starts == []
+    # Everything fine again within the time a late start would still be allowed
+    if case == "tank_full":
+        timed.states["binary_sensor.tank"].state = "off"
+    elif case == "user_off":
+        timed.m.runtime["humidifier.dry"].user_off_until = -1.0
+    elif case == "manual_run":
+        timed.unit.state = "off"
+    timed.settings["mold_prevention_enabled"] = True
+    await timed.until("17:59", 85.0)
+    assert timed.starts == []
+    await timed.step(1, 85.0)
+    assert timed.starts == ["18:00"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["unavailable", "sensor", "wall", "guessed_wall", "min_off", "power_budget"])
+@pytest.mark.parametrize(("minutes", "starts"), [(14, ["09:14"]), (15, [])])
+async def test_what_may_pass_by_itself_delays_a_start_for_a_quarter_at_most(timed, case, minutes, starts, monkeypatch):
+    kwargs, wall = {}, 85.0
+    if case == "unavailable":
+        timed.unit.state = "unavailable"
+    elif case == "sensor":
+        kwargs["rh"] = None
+    elif case in ("wall", "guessed_wall"):
+        real = timed.m.collect
+        lost = (None,) * 5 if case == "wall" else ("critical", 85.0, False, None, None, False)
+        timed.m.collect = lambda rooms, humidities, molds: real(rooms, humidities, {"bed": lost})
+    elif case == "min_off":
+        timed.config["min_off_minutes"] = 600
+    else:
+        monkeypatch.setattr(PowerBudgetManager, "request_heat_pump", lambda *args, **kw: False)
+    await timed.step(minutes, wall, **kwargs)
+    assert timed.starts == [] and timed.unit.state != "on"
+    if case == "unavailable":
+        timed.unit.state = "off"
+    elif case in ("wall", "guessed_wall"):
+        timed.m.collect = real
+    elif case == "power_budget":
+        monkeypatch.setattr(PowerBudgetManager, "request_heat_pump", lambda *args, **kw: True)
+    timed.config["min_off_minutes"] = 0
+    await timed.step(30, 85.0)
+    assert timed.starts == starts
+
+
+@pytest.mark.asyncio
+async def test_a_start_the_unit_never_followed_is_sent_again(timed):
+    await timed.step(1, 85.0)
+    timed.unit.state = "off"  # the command got lost: it was never seen on
+    timed.starts.clear()
+    await timed.step(2, 85.0)
+    assert timed.starts == ["09:01"] or timed.starts == ["09:02"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["user", "tank", "tank_stays_on", "window", "shed", "laundry"])
+async def test_an_interrupted_cycle_is_over(timed, how):
+    timed.config["tank_full_entity"] = "binary_sensor.tank"
+    tank = timed.states["binary_sensor.tank"] = SimpleNamespace(state="off", attributes={})
+    await timed.step(25, 85.0)
+    assert timed.unit.state == "on"
+    kwargs = {}
+    if how in ("tank", "tank_stays_on"):
+        tank.state = "on"
+    if how in ("user", "tank"):
+        timed.unit.state = "off"
+    elif how == "window":
+        kwargs["windows"] = {"bed": True}
+    elif how == "shed":
+        await timed.m.shed("humidifier.dry", 60)
+        timed.unit.state = "off"
+    elif how == "laundry":
+        timed.m.start_laundry("humidifier.dry", 5)
+    await timed.step(2, 85.0, **kwargs)
+    tank.state = "off"
+    if how == "user":
+        timed.m.runtime["humidifier.dry"].user_off_until = -1.0
+    if how == "laundry":
+        await timed.step(8, 85.0)
+    timed.starts.clear()
+    await timed.step(1, 85.0)
+    assert timed.unit.state == "off"
+    await timed.until("17:59", 85.0)
+    assert timed.starts == []
+
+
+@pytest.mark.asyncio
+async def test_switching_off_by_hand_blocks_a_start_time_within_the_hour(timed):
+    timed.config["vacation_times"] = ["09:00", "09:40"]
+    await timed.until("09:30", 85.0)
+    timed.unit.state = "off"
+    device = await timed.step(5, 85.0)
+    assert device["reason"] == "user_off"
+    await timed.until("12:00", 85.0)
+    assert timed.starts == ["09:00"]
+
+
+@pytest.mark.asyncio
+async def test_a_start_time_during_a_cycle_does_not_make_it_longer(timed):
+    timed.config["vacation_times"] = ["09:00", "09:30"]
+    await timed.until("10:00", 85.0)
+    assert timed.unit.state == "off"
+    await timed.until("17:00", 85.0)
+    assert timed.starts == ["09:00"]
+
+
+# restarts
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("boot", ["on", "unavailable"])
+async def test_restart_during_a_cycle_keeps_its_end(timed, boot):
+    await timed.until("09:50", 70.0)
+    ran = timed.m._today("humidifier.dry")["run_min"]
+    _restart(timed, minutes=2, state=boot)
+    await timed.step(2, 66.0)  # below the start, above the stop
+    timed.unit.state = "on"
+    device = await timed.step(2, 66.0)
+    assert device["today"]["run_min"] >= round(ran) and device["today"]["cycles"] == 1
+    assert timed.unit.state == "on"
+    await timed.until("10:01", 85.0)
+    assert timed.unit.state == "off"
+    await timed.until("17:59", 85.0)
+    assert timed.starts == ["09:00"]
+
+
+@pytest.mark.asyncio
+async def test_restart_past_the_end_of_a_cycle_stops_the_unit(timed):
+    await timed.until("09:50", 85.0)
+    _restart(timed, minutes=30)
+    await timed.step(1, 85.0)
+    assert timed.unit.state == "off"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("start_wall", [85.0, 60.0])
+async def test_restart_right_after_a_start_time_does_not_repeat_it(timed, start_wall):
+    """Started and gone off meanwhile, or already skipped."""
+    await timed.step(3, start_wall)
+    timed.starts.clear()
+    _restart(timed, minutes=2, state="off")
+    await timed.until("17:59", 85.0)
+    assert timed.starts == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("down", "starts"), [(8, ["09:12"]), (20, [])])
+async def test_restart_over_a_start_time_catches_up_for_a_short_time(timed, down, starts):
+    """Down from 08:59; the minimum off time counts from the boot."""
+    timed.config["min_off_minutes"] = 5
+    timed.m.prepare(timed.rooms, timed.settings, {"bed": 60.0}, {})
+    _restart(timed, minutes=down - 1)
+    await timed.until("17:59", 85.0)
+    assert timed.starts == starts
+
+
+@pytest.mark.parametrize(
+    "cycle",
+    [None, "x", {}, {"slot": 1, "until": 0, "rooms": []}, {"slot": "a", "until": "b", "rooms": []}]
+    + [{"slot": "a", "until": float("nan"), "rooms": []}, {"slot": "a", "until": 0, "rooms": None}],
+)
+def test_a_malformed_saved_cycle_is_ignored(ctl, cycle):
+    ctl.cycle()
+    learned = deepcopy(ctl.m.learned)
+    learned["humidifier.dry"]["cycle"] = cycle
+    fresh = DehumidifierManager(ctl.m.hass)
+    fresh.load_learned(learned)
+    assert "humidifier.dry" in fresh.learned and "cycle" not in fresh.learned["humidifier.dry"]
+
+
+# clock
+
+
+def _slots(monkeypatch, start, hours, times):
+    """The start times of every minute from *start* on, each once, with the local time it opened at."""
+    seen = {}
+    for minute in range(hours * 60):
+        now = datetime.fromtimestamp(start.timestamp() + minute * 60, ROME)
+        monkeypatch.setattr(f"{MOD}.dt_util", SimpleNamespace(now=lambda now=now: now))
+        if (slot := open_vacation_slot(times)) is not None:
+            seen.setdefault(slot, []).append(minute)
+    assert all(minutes == list(range(minutes[0], minutes[0] + 15)) for minutes in seen.values())
+    return {s: f"{datetime.fromtimestamp(start.timestamp() + m[0] * 60, ROME):%H:%M%z}" for s, m in seen.items()}
+
+
+def test_clock_changes_neither_lose_nor_repeat_a_start_time(monkeypatch):
+    times = ["02:30", "09:00"]
+    assert _slots(monkeypatch, datetime(2027, 3, 28, tzinfo=ROME), 12, times) == {
+        "2027-03-28 02:30": "03:30+0200",
+        "2027-03-28 09:00": "09:00+0200",
+    }
+    assert _slots(monkeypatch, datetime(2027, 10, 31, tzinfo=ROME), 12, times) == {
+        "2027-10-31 02:30": "02:30+0200",
+        "2027-10-31 09:00": "09:00+0100",
+    }
+
+
+def test_a_start_time_before_midnight_is_still_open_after_it(monkeypatch):
+    assert _slots(monkeypatch, datetime(2026, 12, 31, 23, 50, tzinfo=ROME), 1, ["23:55"]) == {
+        "2026-12-31 23:55": "23:55+0100"
+    }
+
+
+# vacation and rooms
+
+
+@pytest.mark.asyncio
+async def test_end_of_vacation_during_a_cycle_hands_it_to_the_ordinary_rules(timed):
+    await timed.until("09:30", 85.0)
+    timed.settings["vacation_until"] = None
+    device = await timed.until("10:30", 66.0, request=True)  # prevention still asks: past the cycle's end
+    assert timed.unit.state == "on" and device["vacation"] is None
+    await timed.step(1, 60.0, rh=54.0)
+    assert timed.unit.state == "off"
+
+
+@pytest.mark.asyncio
+async def test_start_times_do_nothing_without_a_vacation_or_in_manual(timed):
+    timed.config["mode"] = "manual"
+    await timed.step(5, 85.0, request=True)
+    assert timed.starts == []
+    timed.config["mode"] = "auto"
+    timed.settings["vacation_until"] = None
+    await timed.until("11:00", 60.0, rh=54.0)
+    assert timed.starts == []
+    await timed.step(1, 72.0, request=True)  # the ordinary rules, at any time
+    assert timed.starts == ["11:01"]
+
+
+@pytest.mark.asyncio
+async def test_a_run_from_before_the_vacation_ends_between_start_times(timed):
+    timed.settings["vacation_until"] = None
+    timed.wall[0] += 3600
+    await timed.step(30, 72.0, request=True)
+    assert timed.unit.state == "on"
+    timed.settings["vacation_until"] = timed.wall[0] + 86400
+    await timed.step(2, 85.0, request=True)
+    assert timed.unit.state == "off"
+
+
+@pytest.mark.asyncio
+async def test_only_rooms_at_the_start_figure_get_the_cycle(timed):
+    timed.rooms["bath"] = {}
+    timed.config["served_area_ids"] = ["bath"]
+    real = timed.m.collect
+    bath = [67.0]
+    timed.m.collect = lambda rooms, humidities, molds: real(
+        rooms, humidities, {**molds, "bath": ("ok", bath[0], False, None, None)}
+    )
+    device = await timed.step(1, 70.0)
+    assert device["requesting_rooms"] == ["bed"]
+    await timed.step(25, 65.0)  # the other room is above the stop, but never asked
+    assert timed.unit.state == "off"
+
+
+@pytest.mark.asyncio
+async def test_a_night_run_from_before_the_vacation_ends_too(timed):
+    """Held neither by the night's own stop nor by the wet wall."""
+    timed.settings["vacation_until"] = None
+    timed.phase[0] = "night"
+    timed.config["fan_entity"] = "select.fan"
+    timed.wall[0] += 3600
+    await timed.step(30, 85.0, request=True)
+    assert timed.unit.state == "on"
+    timed.settings["vacation_until"] = timed.wall[0] + 86400
+    await timed.step(2, 85.0, request=True)
+    assert timed.unit.state == "off"
+
+
+@pytest.mark.asyncio
+async def test_the_three_hour_wait_after_dry_air_does_not_cost_a_start_time(timed):
+    timed.wall[0] -= 1800
+    await timed.step(5, 72.0, rh=50.0, request=True)  # prevention asks, the air is too dry: the wait begins
+    assert "bed" in timed.m._mold_dry
+    await timed.until("09:00", 72.0, rh=58.0, request=True)
+    assert timed.starts == ["09:00"]

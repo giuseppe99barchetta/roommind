@@ -37,6 +37,7 @@ from .const import (
     MAX_CO2_THRESHOLD,
     MIN_CO2_THRESHOLD,
     MOLD_DEHUMIDIFIER_MIN_RUN_MINUTES,
+    MOLD_SURFACE_RH_EARLY,
     OVERRIDE_TYPES,
     VENTILATION_DOMAINS,
     build_override_live,
@@ -474,6 +475,12 @@ def _validate_dehumidifier(hass: HomeAssistant, area_id: str, room: dict, rooms:
         < max(config.get("min_run_minutes", 0), MOLD_DEHUMIDIFIER_MIN_RUN_MINUTES)
     ):
         return "The daily vacation limit must be 0 or at least the minimum run time (20 minutes or more)"
+    if config.get("vacation_cycle_minutes", 1440) < max(
+        config.get("min_run_minutes", 0), MOLD_DEHUMIDIFIER_MIN_RUN_MINUTES
+    ):
+        return "A vacation cycle must last at least the minimum run time (20 minutes or more)"
+    if config.get("vacation_stop_rh", 0) >= config.get("vacation_start_rh", MOLD_SURFACE_RH_EARLY):
+        return "The vacation stop must be below the vacation start (65% when empty)"
     return None
 
 
@@ -756,6 +763,9 @@ async def websocket_list_rooms(
                 # Absent = no limit; no null, which versions before 1.40 refuse on their next save
                 vol.Optional("vacation_start_rh"): vol.All(_FLOAT, vol.Range(min=65, max=90)),
                 vol.Optional("vacation_max_minutes"): vol.All(_FLOAT, vol.Range(min=0, max=1440)),
+                vol.Optional("vacation_stop_rh"): vol.All(_FLOAT, vol.Range(min=45, max=89)),
+                vol.Optional("vacation_times"): vol.All([vol.Match(r"^([01]\d|2[0-3]):[0-5]\d\Z")], vol.Length(max=24)),
+                vol.Optional("vacation_cycle_minutes"): vol.All(_FLOAT, vol.Range(min=20, max=1440)),
             },
         ),
         vol.Optional("dry_entity_type"): vol.In(["switch", "humidifier"]),

@@ -401,20 +401,36 @@ The wall humidity is an estimate, not a measurement. The room page shows the rai
 
 ### Dehumidifier During Vacation
 
-Nobody empties the tank of an empty house. Two optional fields keep a dedicated dehumidifier short, under `Dehumidifier → Appliance protection and power`:
+Nobody empties the tank of an empty house. Optional fields keep a dedicated dehumidifier short, under `Dehumidifier → Appliance protection and power`:
 
 | Field | Meaning | Empty means |
 |---|---|---|
-| Start: wall humidity (65-90%) | A mold run starts once the wall has been there for the sustained time of mold prevention. It stops 5 points lower, at night too | Starts and stops as always |
+| Start: wall humidity (65-90%) | A mold run starts once the wall has been there for the sustained time of mold prevention. It stops at the stop figure, at night too | Starts and stops as always |
+| Stop: wall humidity (45-89%, below the start) | The run ends here, after its minimum run | 5 points below the start |
 | Max minutes per day (0-1440) | No more than this per day. 0 = never starts by itself. Otherwise at least the minimum run time, and never less than 20 | No limit |
+| Start times (up to 24, local time) | Runs start only at these times, see below | Any time |
+| Longest cycle (20-1440 min, at least the minimum run time) | A run from a start time ends after this long | 60 minutes |
 
-- They apply only during vacation and with the device in **Auto**. With either field set, humidity comfort is ignored and only mold counts, so mold prevention has to be on.
-- The start can only narrow what mold prevention asks for. It never starts a run that prevention would not.
+- They apply only during vacation and with the device in **Auto**. With a start, a daily maximum or a start time set, humidity comfort is ignored and only mold counts, so mold prevention has to be on.
+- Without start times, the start can only narrow what mold prevention asks for. It never starts a run that prevention would not.
 - The minutes count every run of the day, also laundry and runs by hand. No run starts with less than a minimum run left, and a running one keeps its minimum run. The count starts over at midnight and survives a restart.
 - The limit holds with a critical wall too. From there on only `Raise against mold` helps, and your mold notifications still arrive. The AC's Dry mode does not take over.
 - Laundry drying, runs by hand, the full tank, windows and the minimum times work as always. After the vacation the ordinary rules return by themselves, and a device in **Manual** stays there.
 
-To go back to an older version of RoomMind, empty both fields first.
+**Start times.** With one or more times set, the device runs in cycles and never starts in between:
+
+- At each time RoomMind looks at the wall in that moment. At the start figure or above (65% when empty) the device starts at once, without the sustained time and also where prevention itself would still wait. Below it, that time is skipped.
+- The cycle ends at the stop figure, after the longest cycle, at the daily maximum, or as soon as the device stops for any other reason (full tank, window, by hand, power overload). What is left of it is lost.
+- A time is skipped, not made up for, with a full tank, an open window, a device switched off by hand in the last hour or running by hand, or no minutes left for the day. Dry air (5 points below the room's humidity target) skips it too.
+- A start may come up to 15 minutes late: after a restart of Home Assistant, while the device or a sensor is unreachable, during the minimum off time or while the power budget is used up. After that the time is skipped. Times and cycles are saved, so a restart neither repeats a start nor makes a cycle longer.
+- When the clocks go forward, a time in the missing hour comes one hour later by the clock. When they go back, a time in the repeated hour counts once, the first time.
+- A time during a running cycle does not make it longer.
+- A time in the room's quiet hours works too, with the quiet speed.
+- When the vacation ends during a cycle, the ordinary rules take over.
+
+Example, two short cycles a day: start `68`, stop `65`, daily maximum `120`, start times `09:00` and `18:00`, longest cycle `60`.
+
+To go back to an older version of RoomMind, empty these fields first.
 
 ## Pet Comfort Mode
 

@@ -61,6 +61,11 @@ QUIET_HOLD_S = 60.0  # keep the media limit through short stops, track changes a
 RUN_HISTORY = 10  # completed runs kept for the predicted-vs-actual readout
 STATS_MAX_STEP_S = 120.0  # a longer gap between cycles (HA paused) is not counted as runtime
 DEFAULT_LAUNDRY_MINUTES = 180
+DEFAULT_VACATION_CYCLE_MINUTES = 60
+# A vacation start time is still good this long (a restart, the minimum off time), then it is skipped.
+VACATION_CATCH_UP_S = 15 * 60
+# What may pass by itself within that time; anything else at a start time skips it.
+VACATION_WAIT_REASONS = ("unavailable", "sensor", "window_unknown", "min_off", "power_shed")
 
 
 def served_areas(owner: str, config: dict) -> set[str]:
@@ -92,6 +97,38 @@ def valid_humidity(value: Any) -> float | None:
     except (TypeError, ValueError):
         return None
     return number if math.isfinite(number) and 0 <= number <= 100 else None
+
+
+def open_vacation_slot(times: list[str]) -> str | None:
+    """The latest local start time ("2026-12-27 09:00") of the last minutes, None when there is none.
+
+    Ages are real time: an hour the clock change repeats counts once, a skipped one comes an hour later.
+    """
+    now = dt_util.now()
+    due = []
+    for day in (now, now - timedelta(days=1)):  # yesterday's: just after midnight
+        for clock in times:
+            hour, minute = clock.split(":")
+            at = day.replace(hour=int(hour), minute=int(minute), second=0, microsecond=0, fold=0)
+            if 0 <= now.timestamp() - at.timestamp() < VACATION_CATCH_UP_S:
+                due.append((at.timestamp(), f"{at:%Y-%m-%d} {clock}"))
+    return max(due)[1] if due else None
+
+
+def _valid_cycle(raw: Any) -> dict | None:
+    """A persisted vacation cycle, or None when malformed."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("slot"), str) or not isinstance(raw.get("rooms"), list):
+        return None
+    until = raw.get("until")
+    if not isinstance(until, (int, float)) or not math.isfinite(until):
+        return None
+    rooms = [a for a in raw["rooms"] if isinstance(a, str)]
+    return {"slot": raw["slot"], "until": float(until), "rooms": rooms, "ran": raw.get("ran") is True}
+
+
+def _reliable(mold: tuple) -> bool:
+    """False while the wall is only guessed: no outdoor temperature known."""
+    return len(mold) < 6 or bool(mold[5])
 
 
 def _new_learning() -> dict:
@@ -159,6 +196,7 @@ class DeviceRuntime:
     tick: float | None = None  # last usage accounting time
     shed_until: float = -math.inf  # switched off for a power overload: no restart before then
     on_wall: float = field(default_factory=time)  # on_since as a UTC timestamp, persisted for a mold run
+    cycle_slot: str | None = None  # vacation start time a start would answer now
 
 
 class DehumidifierManager:
@@ -393,6 +431,8 @@ class DehumidifierManager:
             for key in ("today", "yesterday"):
                 if (day := _valid_day(entry.get(key))) is not None:
                     self.learned[eid][key] = day
+            if (cycle := _valid_cycle(entry.get("cycle"))) is not None:
+                self.learned[eid]["cycle"] = cycle
             if eid in self.runtime:
                 self.runtime[eid].k, self.runtime[eid].k_n = own["k"], own["k_n"]
 
@@ -602,9 +642,19 @@ class DehumidifierManager:
                 self.laundry_dirty |= int(before // 300) != int(laundry["paused"] // 300)  # persist every 5 min
             self._account(eid, runtime, config, on, night, elapsed, now)
             vacation: dict | None = None
-            limits = {"start_rh": config.get("vacation_start_rh"), "max_minutes": config.get("vacation_max_minutes")}
-            if on_vacation and config.get("mode", "auto") != "manual" and set(limits.values()) != {None}:
-                vacation = limits
+            limits = {
+                "start_rh": config.get("vacation_start_rh"),
+                "max_minutes": config.get("vacation_max_minutes"),
+                "times": config.get("vacation_times") or None,
+            }
+            if on_vacation and config.get("mode", "auto") != "manual" and any(v is not None for v in limits.values()):
+                if limits["times"] and limits["start_rh"] is None:
+                    limits["start_rh"] = MOLD_SURFACE_RH_EARLY  # where prevention starts a dedicated unit
+                start, stop = limits["start_rh"], config.get("vacation_stop_rh")
+                vacation = {
+                    **limits,
+                    "stop_rh": None if start is None else start - MOLD_HYSTERESIS if stop is None else stop,
+                }
             if reason is None and laundry is None and vacation and vacation["max_minutes"] is not None:
                 left = (vacation["max_minutes"] - self._today(eid)["run_min"]) * 60
                 if effective_on:  # the minimum run goes first
@@ -721,6 +771,12 @@ class DehumidifierManager:
             for area in d["served_area_ids"]
             if ((molds.get(area) or (None, None))[1] or 0.0) >= start
         }
+        cycles = {  # rooms each device with start times dries now
+            eid: self._cycle_rooms(d, molds, now)
+            for eid, d in self.devices.items()
+            if (d["vacation"] or {}).get("times")
+        }
+        molds = {**molds, **self._cycle_targets(cycles, humidities, molds)}
         demanding: set[str] = set()  # rooms with a demand, also one the vacation limits ignore
         for area_id, room in sorted(rooms.items()):
             if room.get("is_outdoor") or not room.get("climate_control_enabled", True):
@@ -740,7 +796,9 @@ class DehumidifierManager:
             elif humidity >= target + threshold:
                 self._comfort.add(area_id)
             mold = molds.get(area_id)
-            mold_request = bool(mold and mold[2] and mold[3] == "dehumidifier")
+            serving = [d for d in self.devices.values() if area_id in d["served_area_ids"]]
+            cycling = [d for d in serving if area_id in cycles.get(d["entity_id"], ())]
+            mold_request = bool(cycling or (mold and mold[2] and mold[3] == "dehumidifier"))
             # Air already well below comfort: a still-humid wall must not over-dry the room.
             # Stop at -5; resume above -3, and only after the latch unless the wall is critical
             # or quiet hours are about to start.
@@ -751,7 +809,8 @@ class DehumidifierManager:
                     # A wall where mold grows outweighs comfort: dry to what the wall needs, never below 45 %.
                     floor = min(floor, max(MOLD_DEHUMIDIFY_MIN_RH, wall_target or MOLD_DEHUMIDIFY_MIN_RH))
                 urgent = (
-                    risk == MOLD_RISK_CRITICAL
+                    bool(cycling)  # its start times already space the runs
+                    or risk == MOLD_RISK_CRITICAL
                     or (surface or 0.0) >= MOLD_OVERDRY_LATCH_MAX_SURFACE_RH
                     or night_phase(room, dt_util.now(), PREDRY_LEAD_MINUTES) == "pre_night"
                 )
@@ -767,8 +826,9 @@ class DehumidifierManager:
             if demand is None:
                 continue
             demanding.add(area_id)
-            serving = [d for d in self.devices.values() if area_id in d["served_area_ids"]]
             allowed = [d for d in serving if self._vacation_allows(d, area_id, demand, mold, now)]
+            if cycling and demand == "mold":
+                allowed = cycling
             if serving and not allowed:
                 continue
             self.requests[area_id] = demand
@@ -793,8 +853,13 @@ class DehumidifierManager:
             runtime = self.runtime[eid]
             if d["laundry_until"] is not None and d["reason"] is None:
                 d["requested"] = True  # laundry runs on its timer, not on a room's humidity
-            if d["reason"] == "user_off" and not any(
-                a in demanding or a in self.requests or humidities.get(a) is None for a in d["served_area_ids"]
+            # Between start times nothing asks, which says nothing of the user's OFF: it lasts its hour.
+            if (
+                d["reason"] == "user_off"
+                and eid not in cycles
+                and not any(
+                    a in demanding or a in self.requests or humidities.get(a) is None for a in d["served_area_ids"]
+                )
             ):
                 # The demand the user switched off is over (a missing reading proves nothing):
                 # resume automatic control next cycle.
@@ -802,9 +867,10 @@ class DehumidifierManager:
             # Every room of the last cycle not asking now is re-checked, also while another room still asks.
             ended = [a for a in self._previous_requests.get(eid, []) if a not in self.assignments]
             invalid = {a: self._invalid(a, d, rooms, humidities, molds) for a in ended}
+            over = eid in cycles and 0 < (self.learned[eid].get("cycle") or {}).get("until", 0) <= time()
             if d["reason"] is None:
                 for area in ended:
-                    if invalid[area] is None and self._mold_held(d, runtime, area, molds, now):
+                    if not over and invalid[area] is None and self._mold_held(d, runtime, area, molds, now):
                         self.requests[area] = "mold"
                         self.assignments[area] = eid
                         d["requesting_rooms"].append(area)
@@ -812,6 +878,10 @@ class DehumidifierManager:
                 if not d["requested"]:
                     # A request that ended for safety stops the run at once, without its minimum run.
                     d["reason"] = next((reason for reason in invalid.values() if reason), None)
+            if eid in cycles and not d["requested"]:
+                self._skip_slot(d, molds)
+                if d["reason"] is None and (over or not self._running(d, runtime, now)):
+                    d["reason"] = "vacation_schedule"
             if d["requested"]:
                 level = 0
                 for area in d["requesting_rooms"]:
@@ -873,16 +943,89 @@ class DehumidifierManager:
         """During vacation a limited device only dries for mold, between its own start and stop."""
         if d["vacation"] is None:
             return True
-        if demand != "mold":
+        if demand != "mold" or d["vacation"]["times"]:  # start times: only _cycle_rooms asks
             return False
         start = d["vacation"]["start_rh"]
         if start is None:
             return True
         surface = (mold or (None, None))[1]
         if self._mold_running(d, self.runtime[d["entity_id"]], area, now):
-            return surface is not None and surface > start - MOLD_HYSTERESIS
+            return surface is not None and surface > d["vacation"]["stop_rh"]
         since = self._vacation_wall_since.get((d["entity_id"], area, start))
         return since is not None and now - since >= self._sustained_s
+
+    @staticmethod
+    def _running(d: dict, runtime: DeviceRuntime, now: float) -> bool:
+        """Whether RoomMind's own run is on, or was just switched on."""
+        return bool(runtime.owned_on and (runtime.command if now - runtime.command_at < 60 else d["state"] == "on"))
+
+    def _cycle_rooms(self, d: dict, molds: dict, now: float) -> set[str]:
+        """Rooms a device with vacation start times dries now: at a start time, or while that run lasts.
+
+        Any stop ends the cycle: what is left of it is lost, not caught up.
+        """
+        eid = d["entity_id"]
+        runtime = self.runtime[eid]
+        runtime.cycle_slot = None
+        cycle = self.learned[eid].get("cycle")
+        if not d["available"]:
+            return set()
+        running = self._running(d, runtime, now)
+        if cycle is not None:
+            if running and d["state"] == "on" and not cycle["ran"]:
+                cycle["ran"] = self.dirty = True
+            if cycle["until"] and (not running or d["laundry_until"] is not None or d["reason"] == "tank_full"):
+                cycle["until"] = 0.0
+                self.dirty = True
+        if not self._mold_allowed or d["laundry_until"] is not None:
+            return set()
+        walls = {a: (molds.get(a) or (None, None))[1] for a in d["served_area_ids"]}
+        if running:
+            if cycle is None or time() >= cycle["until"]:
+                return set()
+            return {a for a in cycle["rooms"] if (walls.get(a) or 0.0) > d["vacation"]["stop_rh"]}
+        runtime.cycle_slot = self._due_slot(d)
+        if runtime.cycle_slot is None:
+            return set()
+        return {
+            a
+            for a, wall in walls.items()
+            if wall is not None and _reliable(molds[a]) and wall >= d["vacation"]["start_rh"]
+        }
+
+    def _due_slot(self, d: dict) -> str | None:
+        """The start time still to answer: not skipped, and no run for it that the unit confirmed."""
+        slot = open_vacation_slot(d["vacation"]["times"])
+        cycle = self.learned[d["entity_id"]].get("cycle") or {}
+        return None if cycle.get("slot") == slot and cycle.get("ran") else slot
+
+    def _skip_slot(self, d: dict, molds: dict) -> None:
+        """Give up a start time the unit could not answer, unless what is missing may still come in time."""
+        eid = d["entity_id"]
+        if self._running(d, self.runtime[eid], monotonic()) or d["reason"] in VACATION_WAIT_REASONS:
+            return
+        slot = self._due_slot(d)
+        known = all((m := molds.get(a)) and m[1] is not None and _reliable(m) for a in d["served_area_ids"])
+        if slot is None or (d["reason"] is None and self._mold_allowed and not known):
+            return
+        self.learned[eid]["cycle"] = {"slot": slot, "until": 0.0, "rooms": [], "ran": True}
+        self.dirty = True
+
+    def _cycle_targets(self, cycles: dict, humidities: dict, molds: dict) -> dict:
+        """Mold figures with the air humidity the wall needs, also where prevention itself does not ask yet.
+
+        Without it the unit's own humidistat gets the comfort target and may idle through the cycle.
+        """
+        figures = {}
+        for eid in cycles:
+            stop = min(self.devices[eid]["vacation"]["stop_rh"], MOLD_SURFACE_RH_EARLY - MOLD_HYSTERESIS)
+            for area in self.devices[eid]["served_area_ids"]:
+                mold, rh = molds.get(area), humidities.get(area)
+                if mold and mold[1] and rh is not None:
+                    # At the same temperatures the wall's humidity follows the air's in proportion
+                    needed = float(round(max(MOLD_DEHUMIDIFY_MIN_RH, rh * stop / mold[1])))
+                    figures[area] = (*mold[:4], needed, *mold[5:])
+        return figures
 
     def _window_blocks(self, area: str, d: dict) -> bool:
         """An open window blocks; an unknown one only blocks a new start."""
@@ -918,10 +1061,8 @@ class DehumidifierManager:
 
     def _mold_running(self, d: dict, runtime: DeviceRuntime, area: str, now: float) -> bool:
         """Whether RoomMind's own run was drying *area* against mold in the last cycle."""
-        on = runtime.command if now - runtime.command_at < 60 else d["state"] == "on"
-        return bool(
-            on
-            and runtime.owned_on
+        return (
+            self._running(d, runtime, now)
             and self._previous_kinds.get(area) == "mold"
             and area in self._previous_requests.get(d["entity_id"], [])
         )
@@ -931,10 +1072,11 @@ class DehumidifierManager:
         if not self._mold_running(d, runtime, area, now) or not self._mold_allowed or area in self._mold_dry:
             return False
         surface = (molds.get(area) or (None, None))[1]
-        start = (d["vacation"] or {}).get("start_rh")
-        night_stop = self._night_band[1] if start is None else start - MOLD_HYSTERESIS
+        vacation = d["vacation"] or {}
+        stop = vacation.get("stop_rh")
+        night_stop = self._night_band[1] if stop is None else stop
         return now - runtime.on_since < self._min_run_s(d["config"], True) or (
-            d["night"] and surface is not None and surface > night_stop
+            d["night"] and not vacation.get("times") and surface is not None and surface > night_stop
         )
 
     def _area_target(self, area: str, rooms: dict, molds: dict, season: str | None) -> float:
@@ -1229,6 +1371,15 @@ class DehumidifierManager:
                 runtime.mode_at = now
                 runtime.on_since = now
                 runtime.on_wall = time()
+                if runtime.cycle_slot is not None and device["laundry_until"] is None:
+                    minutes = float(device["config"].get("vacation_cycle_minutes") or DEFAULT_VACATION_CYCLE_MINUTES)
+                    self.learned[eid]["cycle"] = {
+                        "slot": runtime.cycle_slot,
+                        "until": time() + max(minutes * 60, self._min_run_s(device["config"], True)),
+                        "rooms": list(device["requesting_rooms"]),
+                        "ran": False,
+                    }
+                    self.dirty = True  # a restart must neither repeat the start time nor lose the end
                 runtime.mode_tries += await self._apply_start_mode(device) and laundry_night
             else:
                 runtime.stop_reason = device["reason"] or "demand_met"

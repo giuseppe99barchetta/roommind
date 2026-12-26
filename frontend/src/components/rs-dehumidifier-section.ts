@@ -32,6 +32,9 @@ export type HumiditySettings = Required<
 
 /** A mold run lasts at least this long (MOLD_DEHUMIDIFIER_MIN_RUN_MINUTES in the backend). */
 const MOLD_MIN_RUN = 20;
+/** Lowest vacation start, and the start when only times are set (MOLD_SURFACE_RH_EARLY in the backend). */
+const VACATION_START_RH = 65;
+const MAX_VACATION_TIMES = 24;
 
 const SEASONS: Season[] = ["winter", "spring", "summer", "autumn"];
 
@@ -364,7 +367,7 @@ export class RsDehumidifierSection extends LitElement {
   ) {
     if (this.config)
       this._deviceChanged(
-        this._withVacationMinutes({
+        this._withVacationLimits({
           ...this.config,
           [key]: Math.max(
             key === "laundry_minutes" ? 1 : 0,
@@ -374,53 +377,92 @@ export class RsDehumidifierSection extends LitElement {
       );
   }
 
-  /** The daily vacation minutes are 0 or fit a whole minimum run: the backend refuses less. */
-  private _withVacationMinutes(config: DehumidifierConfig): DehumidifierConfig {
-    const minutes = config.vacation_max_minutes;
-    if (!minutes) return config;
+  /** Vacation figures the backend accepts: minutes fit a whole minimum run, the stop is below the start. */
+  private _withVacationLimits(config: DehumidifierConfig): DehumidifierConfig {
+    const changed = { ...config };
     const least = Math.ceil(Math.max(config.min_run_minutes, MOLD_MIN_RUN));
-    return { ...config, vacation_max_minutes: Math.max(least, minutes) };
+    // 0 minutes per day = never by itself
+    if (changed.vacation_max_minutes)
+      changed.vacation_max_minutes = Math.max(least, changed.vacation_max_minutes);
+    if (changed.vacation_cycle_minutes != null)
+      changed.vacation_cycle_minutes = Math.max(least, changed.vacation_cycle_minutes);
+    if (changed.vacation_stop_rh != null)
+      changed.vacation_stop_rh = Math.min(
+        (changed.vacation_start_rh ?? VACATION_START_RH) - 1,
+        changed.vacation_stop_rh,
+      );
+    return changed;
+  }
+
+  private _vacationNumber(
+    config: DehumidifierConfig,
+    key:
+      | "vacation_start_rh"
+      | "vacation_stop_rh"
+      | "vacation_max_minutes"
+      | "vacation_cycle_minutes",
+    min: number,
+    max: number,
+    suffix: string,
+  ) {
+    return html`<rs-number-field
+      allow-empty
+      .hass=${this.hass}
+      .label=${this._label(`dehumidifier.${key}`)}
+      .value=${config[key] ?? null}
+      .min=${min}
+      .max=${max}
+      .step=${1}
+      .suffix=${suffix}
+      @value-changed=${(e: CustomEvent<{ value: number | null }>) => {
+        const changed = this._withVacationLimits({ ...config, [key]: e.detail.value ?? undefined });
+        // Moved back to the value it had, nothing re-renders: make the field drop the entry
+        const field = e.currentTarget as RsNumberField;
+        field.value = changed[key] ?? null;
+        field.requestUpdate("value", e.detail.value);
+        this._deviceChanged(changed);
+      }}
+    ></rs-number-field>`;
+  }
+
+  /** One field per start time and an empty one to add the next; an emptied field goes away. */
+  private _vacationTimes(config: DehumidifierConfig) {
+    const times = config.vacation_times ?? [];
+    const shown = times.length < MAX_VACATION_TIMES ? [...times, ""] : times;
+    return shown.map(
+      (time, i) =>
+        html`<ha-textfield
+          type="time"
+          .label=${time
+            ? `${this._label("dehumidifier.vacation_time")} ${i + 1}`
+            : this._label("dehumidifier.vacation_time_add")}
+          .value=${time}
+          @change=${(e: Event) => {
+            const field = e.target as HTMLInputElement;
+            const next = [...times];
+            if (field.value) next[i] = field.value.slice(0, 5);
+            else next.splice(i, 1);
+            field.value = next[i] ?? ""; // the next one moves up, also when it is the same time
+            this._deviceChanged({ ...config, vacation_times: next.length ? next : undefined });
+          }}
+        ></ha-textfield>`,
+    );
   }
 
   private _vacationFields(config: DehumidifierConfig) {
     const device = this.live?.devices.find((d) => d.entity_id === config.entity_id);
     return html`${this._heading("vacation.room_title")}
       <div class="numbers">
-        <rs-number-field
-          allow-empty
-          .hass=${this.hass}
-          .label=${this._label("dehumidifier.vacation_start_rh")}
-          .value=${config.vacation_start_rh ?? null}
-          .min=${65}
-          .max=${90}
-          .step=${1}
-          suffix="%"
-          @value-changed=${(e: CustomEvent<{ value: number | null }>) =>
-            this._deviceChanged({ ...config, vacation_start_rh: e.detail.value ?? undefined })}
-        ></rs-number-field>
-        <rs-number-field
-          allow-empty
-          .hass=${this.hass}
-          .label=${this._label("dehumidifier.vacation_max_minutes")}
-          .value=${config.vacation_max_minutes ?? null}
-          .min=${0}
-          .max=${1440}
-          .step=${1}
-          suffix="min"
-          @value-changed=${(e: CustomEvent<{ value: number | null }>) => {
-            const changed = this._withVacationMinutes({
-              ...config,
-              vacation_max_minutes: e.detail.value ?? undefined,
-            });
-            // Raised back to the value it had, nothing re-renders: make the field drop the entry
-            const field = e.currentTarget as RsNumberField;
-            field.value = changed.vacation_max_minutes ?? null;
-            field.requestUpdate("value", e.detail.value);
-            this._deviceChanged(changed);
-          }}
-        ></rs-number-field>
+        ${this._vacationNumber(config, "vacation_start_rh", VACATION_START_RH, 90, "%")}
+        ${this._vacationNumber(config, "vacation_stop_rh", 45, 89, "%")}
+        ${this._vacationNumber(config, "vacation_max_minutes", 0, 1440, "min")}
       </div>
       <p class="hint">${this._label("dehumidifier.vacation_hint")}</p>
+      <div class="numbers">
+        ${this._vacationTimes(config)}
+        ${this._vacationNumber(config, "vacation_cycle_minutes", MOLD_MIN_RUN, 1440, "min")}
+      </div>
+      <p class="hint">${this._label("dehumidifier.vacation_times_hint")}</p>
       ${config.mode === "manual"
         ? html`<p class="hint">${this._label("dehumidifier.vacation_manual")}</p>`
         : device

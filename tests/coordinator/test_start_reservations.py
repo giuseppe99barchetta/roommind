@@ -216,7 +216,7 @@ async def test_a_started_dehumidifier_is_reserved():
     hass = MagicMock()
     hass.services.async_call = AsyncMock()
     manager = DehumidifierManager(hass)
-    manager.runtime["switch.dryer"] = MagicMock(command_at=-1000.0, on_since=0.0)
+    manager.runtime["switch.dryer"] = MagicMock(command_at=-1000.0, on_since=0.0, cycle_slot=None)
     device = {
         "entity_id": "switch.dryer",
         "reason": None,

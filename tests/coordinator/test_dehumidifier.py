@@ -571,3 +571,31 @@ async def test_a_reading_between_two_dropouts_starts_a_new_grace_period(rig):
     rig.restart()
     assert [(await rig.cycle())["reason"] for _ in range(11)] == ["window_unknown"] * 10 + [None]
     assert rig.commands == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("humidity", "starts"), [("59.8", False), ("60.3", True)])
+async def test_vacation_start_time_with_the_real_wall_estimate(rig, monkeypatch, humidity, starts):
+    """Wall just below and above 68 % at 09:00, ten minutes after the boot: prevention itself is not asking yet."""
+    rig.now = datetime(2026, 12, 27, 8, 0, tzinfo=UTC).timestamp()
+    monkeypatch.setattr(
+        "custom_components.roommind.managers.dehumidifier_manager.dt_util",
+        SimpleNamespace(now=lambda: datetime.fromtimestamp(rig.now, UTC)),
+    )
+    base = make_mock_states_get(temp="20.0", humidity=humidity, outdoor_temp="10")
+    rig.hass.states.get = MagicMock(side_effect=lambda eid: rig.states.get(eid) or base(eid))
+    settings = rig.store.get_settings.return_value
+    settings.update(mold_prevention_enabled=True, vacation_temp=16, vacation_until=4e9)
+    rig.room["dehumidifier"].update(
+        vacation_start_rh=68, vacation_stop_rh=65, vacation_max_minutes=120, vacation_times=["09:00", "18:00"]
+    )
+    await rig.cycle(2970)  # 08:49:30
+    await rig.cycle(630)
+    surface = rig.coordinator.rooms[rig.room["area_id"]]["mold_surface_rh"]
+    assert (surface >= 68) is starts and abs(surface - 68) < 0.6
+    assert [c for c, _ in rig.commands] == (["turn_on"] if starts else [])
+    if starts:
+        while rig.commands[-1][0] == "turn_on":
+            await rig.cycle()
+        assert rig.commands[-1][1] - rig.commands[0][1] == 3600
+        assert rig.store.set_dehumidifier_data.call_args.args[0]["switch.dryer"]["cycle"]["slot"] == "2026-12-27 09:00"

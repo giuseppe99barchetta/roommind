@@ -125,6 +125,15 @@ async def test_missing_or_outdoor_beneficiary_rejected(registration, served):
         ("vacation_start_rh", 91),
         ("vacation_max_minutes", -1),
         ("vacation_max_minutes", 1441),
+        ("vacation_stop_rh", 44),
+        ("vacation_stop_rh", 90),
+        ("vacation_cycle_minutes", 19),
+        ("vacation_cycle_minutes", 1441),
+        ("vacation_times", "09:00"),
+        ("vacation_times", ["9:00"]),
+        ("vacation_times", ["24:00"]),
+        ("vacation_times", ["09:00\n"]),
+        ("vacation_times", ["09:00"] * 25),
     ],
 )
 def test_invalid_settings_fail_schema(field, value):
@@ -267,3 +276,26 @@ async def test_vacation_minutes_are_zero_or_at_least_a_minimum_run(registration,
         # Emptied again: nothing of the fields stays for an older version to refuse
         await save(registration, dehumidifier={"entity_id": "switch.dryer"})
         assert not any(key.startswith("vacation") for key in store.get_room("bed")["dehumidifier"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("fields", "ok"),
+    [
+        ({"vacation_start_rh": 68, "vacation_stop_rh": 65}, True),
+        ({"vacation_start_rh": 68, "vacation_stop_rh": 68}, False),
+        ({"vacation_stop_rh": 64}, True),
+        ({"vacation_stop_rh": 65}, False),  # an empty start is 65
+        ({"vacation_cycle_minutes": 30}, True),
+        ({"vacation_cycle_minutes": 29}, False),
+    ],
+)
+async def test_vacation_stop_and_cycle_fit_the_other_figures(registration, fields, ok):
+    _, store, conn, _ = registration
+    await store.async_load()
+    device = {"entity_id": "switch.dryer", "min_run_minutes": 30, "vacation_times": ["18:00", "09:00"], **fields}
+    await save(registration, dehumidifier=device)
+    assert conn.send_error.called is not ok
+    if ok:
+        saved = store.get_room("bed")["dehumidifier"]
+        assert {k: v for k, v in saved.items() if k in device} == {**device, "min_run_minutes": 30}

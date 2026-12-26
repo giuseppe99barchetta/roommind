@@ -446,11 +446,11 @@ test("every humidity and protection number is an rs-number-field with the old ra
   const view = section.render();
   assert.equal(bound(view, "<rs-threshold-field", ".value").length, 0);
   assert.equal(bound(view, "<rs-number-field", "@input").length, 0, "no event on input alone");
-  assert.deepEqual(bound(view, "<rs-number-field", ".min"), [30, 0, 30, 30, 30, 30, 0, 0, 0, 65, 0, 1]);
-  assert.deepEqual(bound(view, "<rs-number-field", ".max"), [80, 20, 80, 80, 80, 80, 1440, 1440, 100000, 90, 1440, 1440]);
-  assert.deepEqual(bound(view, "<rs-number-field", ".step"), [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 15]);
+  assert.deepEqual(bound(view, "<rs-number-field", ".min"), [30, 0, 30, 30, 30, 30, 0, 0, 0, 65, 45, 0, 20, 1]);
+  assert.deepEqual(bound(view, "<rs-number-field", ".max"), [80, 20, 80, 80, 80, 80, 1440, 1440, 100000, 90, 89, 1440, 1440, 1440]);
+  assert.deepEqual(bound(view, "<rs-number-field", ".step"), [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 15]);
   const handlers = bound(view, "<rs-number-field", "@value-changed");
-  [60, 8, 45, 50, 65, 50, 10, 12, 300, 75, 120, 0].forEach((value, i) => handlers[i]({ detail: { value }, currentTarget: { requestUpdate() {} } }));
+  [60, 8, 45, 50, 65, 50, 10, 12, 300, 75, 60, 120, 45, 0].forEach((value, i) => handlers[i]({ detail: { value }, currentTarget: { requestUpdate() {} } }));
   assert.deepEqual(events.map(e => e.detail), [
     { humidity_target: 60 },
     { humidity_tolerance: 8 },
@@ -462,7 +462,9 @@ test("every humidity and protection number is an rs-number-field with the old ra
     { ...config, min_off_minutes: 12 },
     { ...config, power_watts: 300 },
     { ...config, vacation_start_rh: 75 },
+    { ...config, vacation_stop_rh: 60 },
     { ...config, vacation_max_minutes: 120 },
+    { ...config, vacation_cycle_minutes: 45 },
     { ...config, laundry_minutes: 1 }, // clamped: a laundry run lasts at least a minute
   ]);
 });
@@ -624,4 +626,62 @@ test("the vacation minutes used today show while the limits apply, a note in man
   assert.ok(!text({}, { start_rh: null, max_minutes: 0 }, false).includes("min today"));
   assert.ok(text({ mode: "manual" }, null, true).includes("these limits do not apply"));
   assert.ok(!text({}, null, true).includes("these limits do not apply"));
+});
+
+test("the vacation stop stays below the start and a cycle fits a minimum run", () => {
+  const { section, events } = vacationSection({ min_run_minutes: 30, vacation_start_rh: 68, vacation_stop_rh: 65 });
+  const enter = (label, value) => {
+    numberField(section.render(), label)["value-changed"]({ detail: { value }, currentTarget: { requestUpdate() {} } });
+    return JSON.parse(JSON.stringify(events.at(-1)));
+  };
+  assert.equal(enter("Stop: wall humidity", 70).vacation_stop_rh, 67);
+  assert.equal(enter("Start: wall humidity", 65).vacation_stop_rh, 64);
+  assert.equal(enter("Start: wall humidity", null).vacation_stop_rh, 64); // empty = 65
+  assert.equal("vacation_stop_rh" in enter("Stop: wall humidity", null), false);
+  assert.equal(enter("Longest cycle", 20).vacation_cycle_minutes, 30);
+  assert.equal("vacation_cycle_minutes" in enter("Longest cycle", null), false);
+});
+
+/** The time fields of a rendered template: value, label and change handler. */
+function timeFields(value) {
+  if (Array.isArray(value)) return value.flatMap(timeFields);
+  if (!value?.strings) return [];
+  if (value.strings.join("").includes('type="time"')) return [value.values];
+  return value.values.flatMap(timeFields);
+}
+
+test("start times: one field each and an empty one to add the next, an emptied one goes away", () => {
+  const { section, events } = vacationSection({});
+  const enter = (index, value) => {
+    const field = { value };
+    timeFields(section.render())[index][2]({ target: field });
+    section.config = JSON.parse(JSON.stringify(events.at(-1)));
+    return [section.config.vacation_times, field.value];
+  };
+  assert.deepEqual(timeFields(section.render()).map((f) => f.slice(0, 2)), [["Add a start time", ""]]);
+  assert.deepEqual(enter(0, "09:00"), [["09:00"], "09:00"]);
+  assert.deepEqual(enter(1, "18:00:00"), [["09:00", "18:00"], "18:00"]);
+  assert.deepEqual(timeFields(section.render()).map((f) => f.slice(0, 2)),
+    [["Start time 1", "09:00"], ["Start time 2", "18:00"], ["Add a start time", ""]]);
+  assert.deepEqual(enter(1, "19:30"), [["09:00", "19:30"], "19:30"]);
+  assert.deepEqual(enter(0, ""), [["19:30"], "19:30"]);
+  enter(0, "");
+  assert.equal("vacation_times" in section.config, false);
+  section.config = { ...section.config, vacation_times: Array(24).fill("09:00") };
+  assert.equal(timeFields(section.render()).length, 24);
+});
+
+test("between start times the device says what it waits for", () => {
+  const { section } = vacationSection({}, { request: null, assigned_entity_id: null, devices: [{
+    entity_id: "humidifier.bed", owner_area_id: "bed", served_area_ids: ["bed"], state: "off", available: true,
+    reason: "vacation_schedule", commanded: false, requesting_rooms: [], pending_rooms: [], mode: "auto",
+    stop_reason: "vacation_schedule",
+    today: { run_min: 60, night_min: 0, cycles: 1, energy: null, energy_wh: null },
+    vacation: { start_rh: 68, stop_rh: 65, max_minutes: 120, times: ["09:00", "18:00"] },
+  }] });
+  section.editing = false;
+  const text = renderedText(section.render());
+  assert.ok(text.includes("starts only at the set times"));
+  assert.ok(text.includes("End of the vacation cycle"));
+  assert.ok(text.includes("Vacation: 60 of 120 min today"));
 });

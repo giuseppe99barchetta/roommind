@@ -260,6 +260,12 @@ export interface DehumidifierConfig {
   vacation_start_rh?: number;
   /** During vacation: most minutes per day, 0 = never by itself; absent = no limit. */
   vacation_max_minutes?: number;
+  /** During vacation: wall humidity (%) that ends a run; absent = 5 below the start. */
+  vacation_stop_rh?: number;
+  /** During vacation: the only local times ("09:00") a run may start at; absent = any time. */
+  vacation_times?: string[];
+  /** Longest run from a start time, in minutes; absent = 60. */
+  vacation_cycle_minutes?: number;
 }
 
 /** One day of dehumidifier use; energy is null when no power is known. */
@@ -293,6 +299,7 @@ export type DehumidifierPauseReason =
   | "night_no_quiet_speed"
   | "night_fan_stuck"
   | "vacation_limit"
+  | "vacation_schedule"
   | "error";
 
 export interface DehumidifierDeviceStatus {
@@ -331,7 +338,12 @@ export interface DehumidifierDeviceStatus {
   stop_reason?: string | null;
   today?: DehumidifierDayUsage | null;
   /** The device's vacation limits while they apply. */
-  vacation?: { start_rh: number | null; max_minutes: number | null } | null;
+  vacation?: {
+    start_rh: number | null;
+    stop_rh?: number | null;
+    max_minutes: number | null;
+    times?: string[] | null;
+  } | null;
   yesterday?: DehumidifierDayUsage | null;
 }
 
