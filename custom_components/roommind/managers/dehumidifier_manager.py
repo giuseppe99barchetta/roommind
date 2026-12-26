@@ -184,7 +184,7 @@ class DehumidifierManager:
         self._mold_allowed = False  # mold prevention may use a dedicated dehumidifier
         self._night_band = night_dehumidify_band({})
         self._sustained_s = 0.0  # how long a wall must stay at a device's vacation start
-        self._vacation_wall_since: dict[tuple[str, str], float] = {}  # (entity, area) -> since when it is
+        self._vacation_wall_since: dict[tuple[str, str, float], float] = {}  # (entity, area, start) -> since when
         self._windows_open: dict = {}  # raw window state per room, this cycle (None: not known yet)
         # Devices RoomMind was running before a restart; honoured on the first prepare() only.
         self._owned_restored: set[str] = set()
@@ -715,12 +715,13 @@ class DehumidifierManager:
         season = current_season(self.hass)
         now = monotonic()
         self._vacation_wall_since = {
-            (eid, area): self._vacation_wall_since.get((eid, area), now)
+            (eid, area, start): self._vacation_wall_since.get((eid, area, start), now)
             for eid, d in self.devices.items()
-            if d["vacation"] and d["vacation"]["start_rh"] is not None
+            if (start := (d["vacation"] or {}).get("start_rh")) is not None
             for area in d["served_area_ids"]
-            if ((molds.get(area) or (None, None))[1] or 0.0) >= d["vacation"]["start_rh"]
+            if ((molds.get(area) or (None, None))[1] or 0.0) >= start
         }
+        demanding: set[str] = set()  # rooms with a demand, also one the vacation limits ignore
         for area_id, room in sorted(rooms.items()):
             if room.get("is_outdoor") or not room.get("climate_control_enabled", True):
                 self._comfort.discard(area_id)
@@ -765,6 +766,7 @@ class DehumidifierManager:
             demand = "mold" if mold_request else "comfort" if area_id in self._comfort else None
             if demand is None:
                 continue
+            demanding.add(area_id)
             serving = [d for d in self.devices.values() if area_id in d["served_area_ids"]]
             allowed = [d for d in serving if self._vacation_allows(d, area_id, demand, mold, now)]
             if serving and not allowed:
@@ -792,7 +794,7 @@ class DehumidifierManager:
             if d["laundry_until"] is not None and d["reason"] is None:
                 d["requested"] = True  # laundry runs on its timer, not on a room's humidity
             if d["reason"] == "user_off" and not any(
-                a in self.requests or humidities.get(a) is None for a in d["served_area_ids"]
+                a in demanding or a in self.requests or humidities.get(a) is None for a in d["served_area_ids"]
             ):
                 # The demand the user switched off is over (a missing reading proves nothing):
                 # resume automatic control next cycle.
@@ -879,7 +881,7 @@ class DehumidifierManager:
         surface = (mold or (None, None))[1]
         if self._mold_running(d, self.runtime[d["entity_id"]], area, now):
             return surface is not None and surface > start - MOLD_HYSTERESIS
-        since = self._vacation_wall_since.get((d["entity_id"], area))
+        since = self._vacation_wall_since.get((d["entity_id"], area, start))
         return since is not None and now - since >= self._sustained_s
 
     def _window_blocks(self, area: str, d: dict) -> bool:

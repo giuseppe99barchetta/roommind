@@ -938,3 +938,42 @@ async def test_a_second_unit_without_limits_still_dries_for_comfort(trip):
     trip.states["switch.b"] = SimpleNamespace(state="off", attributes={})
     await trip.step(1, 60.0, rh=75.0, request=False)
     assert trip.m.assignments == {"bed": "switch.b"}
+
+
+@pytest.mark.asyncio
+async def test_switching_off_by_hand_holds_an_hour_between_the_vacation_figures(trip):
+    """The wall still asks as always, only the vacation start ignores it: the user's OFF is not over."""
+    await trip.step(33, 76.0)
+    await trip.step(1, 74.0)
+    assert trip.unit.state == "on"
+    trip.unit.state = "off"
+    device = await trip.step(1, 74.0)
+    assert device["reason"] == "user_off"
+    for _ in range(58):
+        device = await trip.step(1, 76.0)
+        assert trip.unit.state == "off" and device["reason"] == "user_off"
+    await trip.step(3, 76.0)
+    assert trip.unit.state == "on"
+
+
+@pytest.mark.asyncio
+async def test_switching_off_by_hand_is_over_once_nothing_asks_during_vacation(trip):
+    await trip.step(33, 76.0)
+    trip.unit.state = "off"
+    device = await trip.step(1, 74.0)
+    assert device["reason"] == "user_off"
+    await trip.step(1, 60.0, rh=50.0, request=False)
+    device = await trip.step(1, 60.0, rh=50.0, request=False)
+    assert device["reason"] != "user_off"
+
+
+@pytest.mark.asyncio
+async def test_a_new_vacation_start_counts_its_own_time(trip):
+    trip.config["vacation_start_rh"] = 65
+    await trip.step(30, 69.0)
+    assert trip.unit.state == "off"
+    trip.config["vacation_start_rh"] = 75
+    await trip.step(30, 75.0)
+    assert trip.unit.state == "off"
+    await trip.step(1, 75.0)
+    assert trip.unit.state == "on"
