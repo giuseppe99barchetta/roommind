@@ -95,7 +95,16 @@ def build_control_preview(
         "boiler_state": boiler.state.value,
         "boiler": {
             key: diagnostics[key]
-            for key in ("wait_reason", "fault_reason", "start_in_seconds", "retry_in_seconds", "pending_valves")
+            for key in (
+                "wait_reason",
+                "fault_reason",
+                "start_in_seconds",
+                "retry_in_seconds",
+                "pending_valves",
+                "support_open",
+                "support_candidates",
+                "support_in_seconds",
+            )
         },
         "boiler_demand_rooms": sorted(boiler.demand_rooms),
         "bypass_acknowledged": boiler.bypass_acknowledged,

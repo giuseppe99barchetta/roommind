@@ -10,7 +10,8 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 
 from ..const import make_roommind_context
-from ..control.direct_valve import BOILER_VALVE_OPEN_PERCENT, held_opening, read_percent
+from ..control.direct_valve import BOILER_VALVE_OPEN_PERCENT, async_release_valve, held_opening, read_percent
+from ..utils.climate_commands import async_climate_call
 from ..utils.device_utils import ValveEntities
 
 _LOGGER = logging.getLogger(__name__)
@@ -41,6 +42,10 @@ MIN_OPEN_PERCENT = BOILER_VALVE_OPEN_PERCENT
 SMART_CONTROL_STATES = frozenset({"smart_control", "smart_control_unknown"})
 # How long the thermostat may take to show the boiler as on after the command.
 BOILER_REPORT_GRACE_SECONDS = 90.0
+# A support valve that did not open, or stopped confirming, is left alone this long: every try costs battery.
+SUPPORT_PAUSE_SECONDS = 3600.0
+# States in which a support valve may (still) help
+SUPPORT_USABLE_STATES = frozenset({"ready", "opening", "open", "closing"})
 
 
 class BoilerState(StrEnum):
@@ -70,6 +75,11 @@ class BoilerManager:
     ``boiler_min_open_valves`` valves must be open, a bypass and another valve
     among them, both to start and to keep running. The bypass valves belong to this
     manager alone: room control never writes them while a boiler is configured.
+
+    Support valves are radiators the user allows this manager to open, up to a room
+    temperature, when a room has waited ``boiler_max_wait_minutes`` and too few valves can
+    open. They count like any other valve and loosen no check. Until they are closed again
+    they belong to this manager as well.
     """
 
     def __init__(self, hass: HomeAssistant) -> None:
@@ -125,11 +135,49 @@ class BoilerManager:
         self._start_at: float | None = None
         self._fault_at: float | None = None
         self._retry_at: float | None = None
+        # Support valves: those allowed (in order of preference, with why the room cannot lend it),
+        # held open for the boiler, being closed (time of the last OFF), and left alone until
+        self._support_candidates: dict[str, str | None] = {}
+        self._support: set[str] = set()
+        self._support_closing: dict[str, float | None] = {}
+        self._support_paused: dict[str, float] = {}
+        # Those a start or run may count on now, and those the next start opens
+        self._support_usable: set[str] = set()
+        self._support_planned: list[str] = []
+        # A held valve must close, but the running boiler needs it: stop after the minimum run
+        self._support_over = False
+        self._support_at: float | None = None
+        # Settings of the last cycle: a removed boiler is stopped with them while a support valve is open
+        self._settings: dict = {}
 
     @property
     def open_valves(self) -> set[str]:
         """Valves that count as open (each entity once, bypass or not)."""
         return {eid for eid, status in self.valve_status.items() if status == "open"}
+
+    @property
+    def support_valves(self) -> set[str]:
+        """Support valves this manager opened and has not seen closed again."""
+        return self._support | set(self._support_closing)
+
+    def owned_valves(self, settings: dict) -> set[str]:
+        """Valves room control must not write: the bypasses and the support valves."""
+        bypasses = bypass_entities(settings)
+        if self._finishing_run(settings):
+            bypasses |= bypass_entities(self._settings)
+        return bypasses | self.support_valves
+
+    def _finishing_run(self, settings: dict) -> bool:
+        """Whether the boiler taken out of the settings still has to stop before its support valves close."""
+        return bool(
+            self.support_valves
+            and (settings.get("boiler_entity") or "") != self._boiler_entity
+            and self._available(self.hass, self._boiler_entity)
+            and (
+                self.state != BoilerState.OFF
+                or self._cooling_down(monotonic(), float(self._settings.get("boiler_shutdown_delay_seconds", 60)))
+            )
+        )
 
     @property
     def reported_on(self) -> bool | None:
@@ -172,6 +220,12 @@ class BoilerManager:
             "fault_reason": self.fault_reason if self.state == BoilerState.FAULT else None,
             "last_fault_reason": self.fault_reason,
             "valves": dict(self.valve_status),
+            "support_open": sorted(self._support),
+            # Every valve the user allowed, with why it cannot help
+            "support_candidates": {
+                eid: self._support_state(eid, now) for eid in [*self._support_candidates, *sorted(self.support_valves)]
+            },
+            "support_in_seconds": left(self._support_at),
         }
 
     def radiators_must_stay(self, area_id: str, min_run_seconds: float) -> bool:
@@ -282,30 +336,35 @@ class BoilerManager:
     def _check_valves(self, settings: dict) -> None:
         bypasses = bypass_entities(settings)
         self.min_open_valves = max(1, int(settings.get("boiler_min_open_valves", DEFAULT_BOILER_MIN_OPEN_VALVES)))
-        valves = bypasses.union(*self._room_valves.values())
+        valves = bypasses.union(self.support_valves, *self._room_valves.values())
         self.valve_status = {eid: self._valve_state(eid) for eid in sorted(valves)}
-        opened = self.open_valves
-        self.valves_ok = self.min_open_valves <= 1 or (
+        self.valves_ok = self._path_open(self.open_valves - set(self._support_closing), bypasses)
+
+    def _path_open(self, opened: set[str], bypasses: set[str]) -> bool:
+        """Whether these valves meet the minimum, a bypass and another valve among them."""
+        return self.min_open_valves <= 1 or (
             len(opened) >= self.min_open_valves and bool(opened & bypasses) and bool(opened - bypasses)
         )
 
-    def _start_valves(self, settings: dict) -> set[str]:
-        """Valves that a start could use: those open now, bypasses and those of asking rooms."""
-        bypasses = bypass_entities(settings)
-        asking = {eid for room in self.demand_rooms for eid in self._room_valves.get(room, [])}
+    def _asking_valves(self) -> set[str]:
+        return {eid for room in self.demand_rooms for eid in self._room_valves.get(room, [])}
+
+    def _can_open(self, entity_id: str) -> bool:
+        """Whether this valve could open and then count, as far as its present state tells."""
+        status = self.valve_status.get(entity_id)
         # RoomMind moves the degrees of a valve it controls directly; any other limit stays as it is
-        usable = {
-            eid
-            for eid in asking
-            if self.valve_status.get(eid) != "unavailable"
-            and (
-                eid in self._valve_entities
-                or self.valve_status.get(eid) not in ("opening_limited", "position_unknown", "no_feedback")
-            )
-        }
+        return status != "unavailable" and (
+            entity_id in self._valve_entities or status not in ("opening_limited", "position_unknown", "no_feedback")
+        )
+
+    def _start_valves(self, settings: dict) -> set[str]:
+        """Valves that a start could use: those open now, bypasses, those of asking rooms and the support."""
+        bypasses = bypass_entities(settings)
+        usable = {eid for eid in self._asking_valves() if self._can_open(eid)}
         # RoomMind cannot turn smart control off, so such a valve never counts, bypass or not
         smart = {eid for eid, status in self.valve_status.items() if status in SMART_CONTROL_STATES}
-        return (self.open_valves | bypasses | usable) - smart
+        opened = self.open_valves - self.support_valves  # these count only while their room allows it
+        return (opened | bypasses | usable | self._support_usable) - smart
 
     def _enough_valves_can_open(self, settings: dict) -> bool:
         """Whether a start could meet the minimum number of open valves."""
@@ -330,11 +389,167 @@ class BoilerManager:
         return self.radiator_watts >= self.min_radiator_watts
 
     async def _open_path(self, settings: dict) -> bool:
-        """Hold the bypass open, then check it and the number of open valves."""
+        """Hold the bypass and the support valves open, then check them and the number of open valves."""
         self.bypass_acknowledged = await self._set_bypass(settings, True)
+        await self._open_support(settings)
         self._check_valves(settings)
         self.path_safe = self.bypass_acknowledged and self.valves_ok
         return self.path_safe
+
+    def _support_state(self, entity_id: str, now: float) -> str:
+        """Whether a support valve may help, or why not."""
+        blocked = self._support_candidates.get(entity_id, "room_off")
+        if blocked is not None:
+            return blocked
+        if now < self._support_paused.get(entity_id, 0.0):
+            return "paused"
+        status = self.valve_status.get(entity_id, "unavailable")
+        if status in SMART_CONTROL_STATES or not self._can_open(entity_id):
+            return status
+        if entity_id in self._support_closing:
+            return "closing"
+        if entity_id in self._support:
+            return "open" if status == "open" else "opening"
+        return "ready"
+
+    def _pause_support(self, valves: set[str], now: float) -> None:
+        self._support_paused.update(dict.fromkeys(valves, now + SUPPORT_PAUSE_SECONDS))
+
+    def _track_support(
+        self, settings: dict, candidates: dict[str, str | None], starved: list[str], max_wait: float, now: float
+    ) -> None:
+        """Let go of support valves that may not help any more, and choose those the next start opens."""
+        bypasses = bypass_entities(settings)
+        others = self._asking_valves() | bypasses
+        self._support_candidates = {eid: blocked for eid, blocked in candidates.items() if eid not in others}
+        # Their own room asks, or they became a bypass: that control takes them over as they are
+        for eid in self.support_valves & others:
+            self._support.discard(eid)
+            self._support_closing.pop(eid, None)
+            if eid in bypasses:
+                self._released_bypasses.discard(eid)
+                self._bypass_released = False
+
+        if self.state == BoilerState.ON:
+            self._pause_support(self._support - self.open_valves, now)
+        elif self.state == BoilerState.PREOPENING:
+            self._pause_support({eid for eid in self._support if not self._can_open(eid)}, now)
+        self._support_over = False
+        for eid in sorted(self._support):
+            if self._support_state(eid, now) in SUPPORT_USABLE_STATES:
+                continue
+            rest = self.open_valves - set(self._support_closing) - {eid}
+            if self.state == BoilerState.ON and not self._path_open(rest, bypasses):
+                self._support_over = True
+            else:
+                self._support.discard(eid)
+                self._support_closing[eid] = None
+
+        running = self.state in (BoilerState.PREOPENING, BoilerState.ON)
+        self._support_usable = {e for e in self._support if self._support_state(e, now) in SUPPORT_USABLE_STATES}
+        self._support_planned = [] if running or self._manual_off else self._plan_support(settings, now)
+        self._support_at = (
+            min(self._demand_since.values()) + max_wait if self._support_planned and not starved else None
+        )
+        if not starved:
+            self._support_planned = []
+            if self.state != BoilerState.ON:
+                self._support_usable = set()
+        self._support_usable |= set(self._support_planned)
+
+    def _plan_support(self, settings: dict, now: float) -> list[str]:
+        """The support valves a start is short of, none when they would not be enough."""
+        bypasses = bypass_entities(settings)
+        if not self._demand_since or self._enough_valves_can_open(settings):
+            return []
+        if not any(self._available(self.hass, eid) for eid in bypasses):
+            return []
+        reach = {eid for eid in self._start_valves(settings) if self.valve_status.get(eid) != "unavailable"}
+        missing = max(self.min_open_valves - len(reach), 0 if reach - bypasses else 1)
+        ready = [
+            eid
+            for eid in self._support_candidates
+            if eid not in reach and self._support_state(eid, now) in SUPPORT_USABLE_STATES
+        ]
+        return ready[:missing] if len(ready) >= missing else []
+
+    def _begin_support(self) -> None:
+        """The boiler is about to start: from now on the planned valves are held open."""
+        for eid in self._support_planned:
+            _LOGGER.info("Opening '%s' as a support valve: too few valves for the waiting rooms", eid)
+            self._support.add(eid)
+            self._support_closing.pop(eid, None)
+            self._last_bypass_command.pop(eid, None)
+
+    async def _open_support(self, settings: dict) -> None:
+        """Open the support valves like the bypass, one try per minute. No child lock: only a loan."""
+        for eid in sorted(self._support):
+            if not self._available(self.hass, eid):
+                continue
+            target = float(settings.get("hydraulic_bypass_open_temperature", 28.0))
+            limit = self.hass.states.get(eid).attributes.get("max_temp")
+            if isinstance(limit, (int, float)):
+                target = min(target, limit)
+            if self._bypass_confirmed(eid, target):
+                continue
+            if monotonic() - self._last_bypass_command.get(eid, float("-inf")) < 60:
+                continue
+            self._last_bypass_command[eid] = monotonic()
+            try:
+                if (pair := self._valve_entities.get(eid)) is not None:
+                    await async_release_valve(
+                        self.hass, eid, pair.opening, pair.closing, area_id="boiler", idle_opening=pair.idle_opening
+                    )
+                context = make_roommind_context()
+                for service, data in (
+                    ("set_hvac_mode", {"entity_id": eid, "hvac_mode": "heat"}),
+                    ("set_temperature", {"entity_id": eid, "temperature": target}),
+                ):
+                    await async_climate_call(self.hass, service, data, blocking=True, context=context)
+            except Exception:
+                _LOGGER.warning("Unable to open support valve '%s'", eid, exc_info=True)
+
+    async def _close_support(self, now: float, post_delay: float) -> None:
+        """Close the support valves that are done, never while the boiler needs them.
+
+        A valve stays on record until it took an OFF and reports closed: one that drops out
+        while open would otherwise stay open for good.
+        """
+        if not self._boiler_entity:
+            safe = True
+        elif self.state == BoilerState.ON:
+            safe = self.valves_ok
+        else:
+            safe = (
+                not self._shutdown_pending
+                and not self._cooling_down(now, post_delay)
+                and self._boiler_running() is False
+            )
+        if safe and self.state in (BoilerState.OFF, BoilerState.FAULT):
+            self._support_closing.update(dict.fromkeys(self._support))
+            self._support.clear()
+        for eid, sent_at in list(self._support_closing.items()):
+            if not self._available(self.hass, eid):
+                continue
+            attributes = self.hass.states.get(eid).attributes
+            modes, minimum = attributes.get("hvac_modes") or [], attributes.get("min_temp")
+            # Without an off mode the lowest setpoint closes the valve
+            if modes and ("off" not in modes or set(modes) == {"off"}) and minimum is not None:
+                closed = attributes.get("temperature") == minimum
+                service, data = "set_temperature", {"entity_id": eid, "temperature": minimum}
+            else:
+                closed = self.hass.states.get(eid).state == "off"
+                service, data = "set_hvac_mode", {"entity_id": eid, "hvac_mode": "off"}
+            if closed and sent_at is not None:
+                del self._support_closing[eid]
+                continue
+            if not safe or (sent_at is not None and now - sent_at < 60):
+                continue
+            try:
+                if await async_climate_call(self.hass, service, data, blocking=True, context=make_roommind_context()):
+                    self._support_closing[eid] = now
+            except Exception:
+                _LOGGER.warning("Unable to close support valve '%s'", eid, exc_info=True)
 
     def _cooling_down(self, now: float, post_delay: float) -> bool:
         return self._off_since is not None and now - self._off_since < post_delay
@@ -535,6 +750,8 @@ class BoilerManager:
 
     async def _enter_fault(self, settings: dict, reason: str, now: float) -> None:
         was_running = self.state == BoilerState.ON
+        if not was_running:
+            self._pause_support(self._support, now)
         self._shutdown_pending = not await self._set_boiler(settings, False)
         if self._shutdown_pending:
             _LOGGER.error("Boiler fault (%s) and the OFF command failed; retrying every cycle", reason)
@@ -619,6 +836,7 @@ class BoilerManager:
         room_valves: dict[str, list[str]] | None = None,
         valve_entities: dict[str, ValveEntities] | None = None,
         radiator_watts: dict[str, float] | None = None,
+        support: dict[str, str | None] | None = None,
     ) -> None:
         """Advance one safe transition. Missing safety configuration disables boiler.
 
@@ -627,7 +845,13 @@ class BoilerManager:
         ``room_valves`` lists the TRVs of every room, asking or not, and
         ``valve_entities`` the degrees of those RoomMind controls directly:
         they decide which valves are open. ``radiator_watts`` is the power of their radiators.
+        ``support`` lists the valves allowed to open for other rooms, the preferred ones first,
+        each with why its room cannot lend it now (None when it can).
         """
+        if self._finishing_run(settings):
+            # Taken out of the settings while a support valve is open: stop it in the usual order first
+            settings, demand_rooms, support = {**self._settings, "climate_control_active": False}, set(), None
+        self._settings = settings
         if not settings.get("climate_control_active", True):
             demand_rooms = set()
         self.demand_rooms = set(demand_rooms)
@@ -648,7 +872,9 @@ class BoilerManager:
             self.state = BoilerState.OFF
             self.path_safe = self.valves_ok = self.bypass_acknowledged = False
             self.valve_status = {}
-            self.blocked_reason = self.wait_reason = None
+            self.blocked_reason = self.wait_reason = self._support_at = None
+            self._support_candidates = {}
+            await self._close_support(monotonic(), 0.0)
             return
         self._check_valves(settings)
         now = monotonic()
@@ -659,6 +885,7 @@ class BoilerManager:
         starved = sorted(r for r, since in self._demand_since.items() if max_wait > 0 and now - since >= max_wait)
         if not demand:
             self._manual_off = False
+        self._track_support(settings, (support or {}) if max_wait > 0 else {}, starved, max_wait, now)
         # The long-wait waiver replaces the quorum and the radiator power, never the open valves
         enough_requests = self.demand_count >= min_rooms
         enough_power = self._check_radiator_power(settings)
@@ -688,6 +915,7 @@ class BoilerManager:
             await self._async_step(
                 settings, now, demand, quorum, min_rooms, pre_delay, post_delay, min_run, min_off, fault_retry
             )
+            await self._close_support(now, post_delay)
         finally:
             self._note_wait(now, quorum, enough_requests, starved, pre_delay, min_off, fault_retry)
 
@@ -744,6 +972,7 @@ class BoilerManager:
                 if not settings.get("hydraulic_bypass_entities"):
                     await self._enter_fault(settings, "Nessuna valvola di bypass configurata", now)
                     return
+                self._begin_support()
                 await self._open_path(settings)
                 # Allow state-report propagation during PREOPENING; never turn the
                 # boiler on before HA confirms the bypass mode and setpoint.
@@ -789,7 +1018,9 @@ class BoilerManager:
                 # Safety beats the minimum run time.
                 _LOGGER.error("Hydraulic path lost while boiler active; shutting boiler down")
                 await self._enter_fault(settings, "Il bypass idraulico ha perso la posizione aperta", now)
-            elif not self.valves_ok or (not demand and (self._on_since is None or now - self._on_since >= min_run)):
+            elif not self.valves_ok or (
+                (not demand or self._support_over) and (self._on_since is None or now - self._on_since >= min_run)
+            ):
                 if not self.valves_ok:
                     # So does the number of open valves, whatever the rooms still ask for.
                     _LOGGER.warning(
@@ -804,6 +1035,7 @@ class BoilerManager:
                     self.state, self._state_since = BoilerState.POSTSTOP, now
         elif self.state == BoilerState.POSTSTOP:
             if quorum and self._off_long_enough(now, min_off):
+                self._begin_support()
                 await self._open_path(settings)
                 self.state, self._state_since = BoilerState.PREOPENING, now
             elif now - self._state_since >= post_delay:

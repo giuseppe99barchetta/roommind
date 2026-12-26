@@ -60,6 +60,8 @@ export class RoomMindPanel extends LitElement {
   @state() private _climateControlActive = true;
   @state() private _presenceEnabled = false;
   @state() private _valveProtectionEnabled = false;
+  @state() private _boilerEntity = "";
+  @state() private _bypassEntities: string[] = [];
   @state() private _anyoneHome = true;
   @state() private _occupancy: Occupancy | null = null;
   @state() private _petComfort: HousePetComfort | null = null;
@@ -700,6 +702,8 @@ export class RoomMindPanel extends LitElement {
             .presencePersons=${this._presencePersons}
             .climateControlActive=${this._climateControlActive}
             .valveProtectionEnabled=${this._valveProtectionEnabled}
+            .boilerEntity=${this._boilerEntity}
+            .bypassEntities=${this._bypassEntities}
             .presenceAwayAction=${this._presenceAwayAction}
             .petComfort=${this._petComfort}
             .scheduleOffAction=${this._scheduleOffAction}
@@ -834,6 +838,8 @@ export class RoomMindPanel extends LitElement {
         presence_away_action: "eco" | "off";
         schedule_off_action: "eco" | "off";
         valve_protection_enabled: boolean;
+        boiler_entity?: string;
+        hydraulic_bypass_entities?: string[];
       }>({
         type: "roommind/rooms/list",
       });
@@ -854,6 +860,8 @@ export class RoomMindPanel extends LitElement {
       this._climateControlActive = result.climate_control_active ?? true;
       this._presenceEnabled = result.presence_enabled ?? false;
       this._valveProtectionEnabled = result.valve_protection_enabled ?? false;
+      this._boilerEntity = result.boiler_entity ?? "";
+      this._bypassEntities = result.hydraulic_bypass_entities ?? [];
       this._anyoneHome = result.anyone_home ?? true;
       this._occupancy = result.occupancy ?? null;
       this._petComfort = result.pet_comfort ?? null;

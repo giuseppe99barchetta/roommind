@@ -3,6 +3,7 @@ import { html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import type { HomeAssistant } from "../../types";
 import { formatMinutes } from "../../utils/format";
+import { entityName } from "../../utils/heating-statistics";
 import { localize, type TranslationKey } from "../../utils/localize";
 import { DECISION_KEYS } from "../rs-room-insights";
 import { RsSettingsBase } from "./rs-settings-base";
@@ -39,6 +40,10 @@ interface ControlPreview {
     fault_reason: string | null;
     start_in_seconds: number | null;
     retry_in_seconds: number | null;
+    /** Support valves: open now, every candidate's state, seconds until one may open. */
+    support_open?: string[];
+    support_candidates?: Record<string, string>;
+    support_in_seconds?: number | null;
   };
   bypass_acknowledged: boolean;
   boiler_demand_rooms: string[];
@@ -72,6 +77,37 @@ export class RsSettingsPreview extends RsSettingsBase {
         }),
       );
     return parts.join(" · ");
+  }
+
+  /** The valves the boiler may open: when it would, and each one's state or reason. */
+  private _renderSupport(r: ControlPreview, lang: string) {
+    const b = r.boiler;
+    // An open valve can have left the candidates (limit removed) until the boiler stops
+    const states = {
+      ...Object.fromEntries((b?.support_open ?? []).map((id) => [id, "open"])),
+      ...b?.support_candidates,
+    };
+    const valves = Object.entries(states);
+    if (!valves.length) return nothing;
+    return html`<rs-list-row
+        wrap
+        icon="mdi:valve-open"
+        .heading=${localize("settings.boiler.support_valves", lang)}
+        .secondary=${b?.support_in_seconds != null
+          ? localize("preview.support_in", lang, {
+              time: formatMinutes(Math.ceil(b.support_in_seconds / 60), lang),
+            })
+          : ""}
+      ></rs-list-row>
+      ${valves.map(
+        ([id, state]) =>
+          html`<rs-list-row
+            wrap
+            icon="mdi:radiator"
+            .heading=${entityName(id, this.hass)}
+            .secondary=${localize(`insights.boiler.valve_${state}` as TranslationKey, lang)}
+          ></rs-list-row>`,
+      )}`;
   }
 
   private async _refresh() {
@@ -156,6 +192,7 @@ export class RsSettingsPreview extends RsSettingsBase {
                   ? localize("preview.acknowledged", lang)
                   : localize("preview.not_acknowledged", lang)}
               ></rs-list-row>
+              ${this._renderSupport(r, lang)}
             </div>
             <div class="settings-section">
               ${Object.entries(r.rooms).map(

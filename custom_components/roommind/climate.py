@@ -698,12 +698,16 @@ class RoomMindClimate(RoomMindOverrideClimate):
         self._prioritize_user_request()
         await self.coordinator.async_request_refresh()
 
+    def _own_trvs(self, devices: list[dict]) -> list[str]:
+        """The room's TRVs, without a support valve: the boiler manager closes that one once it is safe."""
+        return [eid for eid in get_trv_eids(devices) if eid not in self.coordinator.support_valves]
+
     async def _async_apply_manual_temperature(self, selected: HVACMode, heat: float, cool: float) -> None:
         room = self._room() or {}
         devices = room.get("devices", [])
         hass = self.coordinator.hass
         acs = get_ac_eids(devices)
-        trvs = get_trv_eids(devices)
+        trvs = self._own_trvs(devices)
 
         # AUTO edits are overrides handled by RoomMind's control loop.
         direction = selected.value
@@ -828,10 +832,12 @@ class RoomMindClimate(RoomMindOverrideClimate):
         devices = room.get("devices", [])
         hass = self.coordinator.hass
         acs = get_ac_eids(devices)
-        trvs = get_trv_eids(devices)
+        trvs = self._own_trvs(devices)
 
         if mode == "off":
             for entity_id in get_all_entity_ids(devices):
+                if entity_id in self.coordinator.support_valves:
+                    continue
                 await async_turn_off_climate(hass, entity_id, area_id=self._area_id)
                 self.coordinator._stop_member(entity_id)
             return []

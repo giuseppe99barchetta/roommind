@@ -130,6 +130,7 @@ export class RsSettings extends LitElement {
   @state() private _minOffMinutes = 3;
   @state() private _faultRetryMinutes = 5;
   @state() private _maxWaitMinutes = 120;
+  @state() private _boilerAlertMinutes = 360;
   @state() private _budgetEnabled = false;
   @state() private _powerSensor = "";
   @state() private _powerMode: "available" | "consumption" = "available";
@@ -246,6 +247,7 @@ export class RsSettings extends LitElement {
       this._minOffMinutes = s.boiler_min_off_minutes ?? 3;
       this._faultRetryMinutes = s.boiler_fault_retry_minutes ?? 5;
       this._maxWaitMinutes = s.boiler_max_wait_minutes ?? 120;
+      this._boilerAlertMinutes = s.boiler_alert_minutes ?? 360;
       this._budgetEnabled = s.power_budget_enabled ?? false;
       this._powerSensor = s.power_sensor ?? "";
       if (!this._powerModeDirty) {
@@ -381,6 +383,8 @@ export class RsSettings extends LitElement {
           .minOffMinutes=${this._minOffMinutes}
           .faultRetryMinutes=${this._faultRetryMinutes}
           .maxWaitMinutes=${this._maxWaitMinutes}
+          .boilerAlertMinutes=${this._boilerAlertMinutes}
+          .rooms=${this.rooms}
           .budgetEnabled=${this._budgetEnabled}
           .powerSensor=${this._powerSensor}
           .powerMode=${this._powerMode}
@@ -522,6 +526,7 @@ export class RsSettings extends LitElement {
           .moldPreventionNotify=${this._moldPreventionNotify}
           .windowOpenNotificationMinutes=${this._windowOpenNotificationMinutes}
           .coldAlerts=${this._hasRoomAlerts()}
+          .boilerAlert=${this._hasBoilerAlert()}
           @setting-changed=${this._onSettingChanged}
         ></rs-settings-notifications>
       </div>
@@ -744,9 +749,10 @@ export class RsSettings extends LitElement {
       }
       case "notifications": {
         if (!this._moldNotificationsEnabled) return { text: off, on: false };
-        // Mold detection, the prevention, open-window and cold-room notices send from this page
+        // Mold detection, the prevention, open-window, cold-room and boiler notices send from this page
         if (
           !this._hasRoomAlerts() &&
+          !this._hasBoilerAlert() &&
           !this._moldDetectionEnabled &&
           !(this._moldPreventionEnabled && this._moldPreventionNotify) &&
           !this._windowOpenNotificationMinutes
@@ -783,6 +789,10 @@ export class RsSettings extends LitElement {
         (!!r.temperature_sensor || (r.devices?.length ?? 0) > 0) &&
         (r.cold_alert_temperature ?? DEFAULT_COLD_ALERT_TEMPERATURE) > 0,
     );
+  }
+
+  private _hasBoilerAlert(): boolean {
+    return !!this._boilerEntity && this._boilerAlertMinutes > 0;
   }
 
   private _hasOrphans(): boolean {
@@ -908,6 +918,7 @@ export class RsSettings extends LitElement {
       boiler_min_off_minutes: this._minOffMinutes,
       boiler_fault_retry_minutes: this._faultRetryMinutes,
       boiler_max_wait_minutes: this._maxWaitMinutes,
+      boiler_alert_minutes: this._boilerAlertMinutes,
       power_budget_enabled: this._budgetEnabled,
       power_sensor: this._powerSensor,
       power_sensor_mode: powerSensorMode,

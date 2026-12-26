@@ -26,6 +26,8 @@ export class RsSettingsNotifications extends RsSettingsBase {
   @property({ type: Number }) public windowOpenNotificationMinutes = 0;
   /** At least one room has its cold room alert on (set in the room). */
   @property({ type: Boolean }) public coldAlerts = false;
+  /** The stopped-boiler alert is on (set in the heating system). */
+  @property({ type: Boolean }) public boilerAlert = false;
 
   render() {
     const l = this.hass.language;
@@ -44,7 +46,8 @@ export class RsSettingsNotifications extends RsSettingsBase {
         ${this.notificationsEnabled &&
         !this.moldDetectionEnabled &&
         !this.windowOpenNotificationMinutes &&
-        !this.coldAlerts
+        !this.coldAlerts &&
+        !this.boilerAlert
           ? this._renderMoldOff()
           : nothing}
       </div>

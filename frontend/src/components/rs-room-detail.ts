@@ -86,6 +86,8 @@ export class RsRoomDetail extends LitElement {
   @property({ type: Boolean }) public climateControlActive = true;
 
   @property({ type: Boolean }) public valveProtectionEnabled = false;
+  @property({ type: String }) public boilerEntity = "";
+  @property({ attribute: false }) public bypassEntities: string[] = [];
   @property({ type: String }) public presenceAwayAction: "eco" | "off" = "eco";
   /** The house's Pet Comfort Mode; null or disabled: nothing about it is shown. */
   @property({ attribute: false }) public petComfort: HousePetComfort | null = null;
@@ -1280,6 +1282,8 @@ export class RsRoomDetail extends LitElement {
             .selectedTempSensor=${this._selectedTempSensor}
             .valveProtectionExclude=${this._valveProtectionExclude}
             .valveProtectionEnabled=${this.valveProtectionEnabled}
+            .boilerEntity=${this.boilerEntity}
+            .bypassEntities=${this.bypassEntities}
             .focusEntity=${this._focusDevice}
             @device-changed=${this._onDeviceChanged}
             @valve-protection-exclude-toggle=${this._onValveProtectionExcludeToggle}

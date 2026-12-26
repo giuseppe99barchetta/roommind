@@ -148,4 +148,13 @@ describe("deviceChainLine and the boiler", () => {
     expect(line.secondary).toContain("valvola tenuta al 15%");
     expect(line.secondary).toContain("caldaia: apertura confermata");
   });
+
+  test("a valve opened for the boiler says so, only then", () => {
+    const text = (over: Partial<DeviceChainEntry>) =>
+      deviceChainLine(entry({ type: "thermostat", requested: "idle", ...over }), hass, "it", 0)
+        .secondary;
+    expect(text({ boiler_support: true })).toContain("aperta per la caldaia");
+    expect(text({ boiler_support: false })).not.toContain("aperta per la caldaia");
+    expect(text({})).not.toContain("aperta per la caldaia");
+  });
 });

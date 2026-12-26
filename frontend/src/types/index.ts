@@ -64,6 +64,8 @@ export interface DeviceChainEntry {
   opening?: number | null;
   /** Thermostats with a boiler: whether the boiler counts the valve open, or why not. */
   boiler_valve?: string | null;
+  /** Opened only so the boiler has enough open valves. */
+  boiler_support?: boolean;
   /** boiler_waiting: why the boiler gives no hot water now, and when a fault retries. */
   wait_detail?: string | null;
   retry_in_seconds?: number | null;
@@ -355,6 +357,8 @@ export interface DeviceConfig {
   valve_closing_mode?: "closing_degree" | "idle_opening";
   /** Nominal power of the TRV's radiator (W), for the boiler start; missing = unknown. */
   radiator_power_watts?: number;
+  /** TRV: the boiler may open it while its room stays below this (°C); missing = never. */
+  boiler_support_max_temp?: number;
 }
 
 export type ConflictResolution =
@@ -560,6 +564,8 @@ export interface GlobalSettings extends Partial<PetSettings>, Partial<AdaptiveSe
   boiler_min_off_minutes?: number;
   boiler_fault_retry_minutes?: number;
   boiler_max_wait_minutes?: number;
+  /** Notify when rooms wait this long with the boiler off; 0 = off. */
+  boiler_alert_minutes?: number;
   power_budget_enabled?: boolean;
   power_sensor?: string;
   power_sensor_mode?: "available" | "consumption";

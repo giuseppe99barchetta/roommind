@@ -161,6 +161,7 @@ test("the fork's own settings are reachable from their panels and land in the pa
     ["bypassChildLock", "hydraulic_bypass_child_lock"],
     ["budgetEnabled", "power_budget_enabled"],
     ["minRadiatorWatts", "boiler_min_radiator_watts"],
+    ["boilerAlertMinutes", "boiler_alert_minutes"],
     ["gasPricePerM3", "gas_price_per_m3"],
     ["gasKwhPerM3", "gas_kwh_per_m3"],
     ["boilerEfficiency", "boiler_efficiency_percent"],
@@ -315,24 +316,24 @@ test("heating system: number fields keep the backend ranges, keys and fractional
   const at = (name) => ownBindings(view, "<rs-number-field", name);
   assert.deepEqual(
     at(".min"),
-    [0, 0, 5, 1, 1, 0, 0, 0, 0, 1, 0, 0.3, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0],
+    [0, 0, 5, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0.3, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0],
   );
   assert.deepEqual(
     at(".max"),
     [
-      3600, 3600, 50, 20, 20, 100000, 1440, 120, 120, 240, 10080, 5, 240, 240, 100, 100, 50, 110,
-      10, 10, 100000, 100000,
+      3600, 3600, 50, 20, 20, 100000, 1440, 120, 120, 240, 1440, 10080, 5, 240, 240, 100, 100, 50,
+      110, 10, 10, 100000, 100000,
     ],
   );
   assert.deepEqual(
     at(".step"),
     [
-      0.1, 0.1, 0.1, 1, 1, 50, 0.1, 0.1, 0.1, 0.1, 15, 0.1, 1, 1, 0.0001, 0.0001, 0.01, 0.1, 0.01,
-      0.01, 1, 1,
+      0.1, 0.1, 0.1, 1, 1, 50, 0.1, 0.1, 0.1, 0.1, 1, 15, 0.1, 1, 1, 0.0001, 0.0001, 0.01, 0.1,
+      0.01, 0.01, 1, 1,
     ],
   );
   const typed = [
-    12.5, 60, 28.5, 2, 3, 2500, 30, 2.5, 3, 5, 90, 1.5, 30, 45, 0.2857, 1.15, 10.69, 92.5, 3.8, 2.4,
+    12.5, 60, 28.5, 2, 3, 2500, 30, 2.5, 3, 5, 240, 90, 1.5, 30, 45, 0.2857, 1.15, 10.69, 92.5, 3.8, 2.4,
     3300, 200,
   ];
   at("@value-changed").forEach((fn, i) => fn({ detail: { value: typed[i] } }));
@@ -349,6 +350,7 @@ test("heating system: number fields keep the backend ranges, keys and fractional
       "minRunMinutes",
       "minOffMinutes",
       "faultRetryMinutes",
+      "boilerAlertMinutes",
       "heatSourceChoiceMinutes",
       "outdoorHysteresis",
       "minSwitchMinutes",
@@ -508,4 +510,84 @@ test("the most heads running together is set per group", () => {
     .filter((e) => e.key === "compressorGroups")
     .flatMap((e) => e.value);
   assert.ok(groups.some((group) => group.max_active_members === 7));
+});
+
+test("the stopped-boiler alert loads, defaults to 360, saves 0 and counts as a notice", async () => {
+  const load = async (stored) => {
+    const s = new Settings();
+    s.hass = {
+      ...hass,
+      callWS: async () => ({ settings: { boiler_entity: "climate.boiler", ...stored } }),
+    };
+    s._autoSave = () => {};
+    await s._loadSettings();
+    return s;
+  };
+  assert.equal((await load({}))._buildPayload().boiler_alert_minutes, 360);
+  const s = await load({ boiler_alert_minutes: 90 });
+  assert.equal(s._buildPayload().boiler_alert_minutes, 90);
+  assert.equal(s._summary("notifications").on, true);
+  s._onSettingChanged({ detail: { key: "boilerAlertMinutes", value: 0 } });
+  assert.equal(s._buildPayload().boiler_alert_minutes, 0);
+  assert.equal(s._summary("notifications").on, false);
+});
+
+test("heating system: the support valves and their limits, without bypasses, inactive at wait 0", () => {
+  const p = new panels["heating-system"]();
+  const trv = (entity_id, boiler_support_max_temp) => ({
+    entity_id,
+    type: "trv",
+    role: "auto",
+    boiler_support_max_temp,
+  });
+  Object.assign(p, {
+    hass: {
+      ...hass,
+      states: { "climate.studio": { state: "heat", attributes: { friendly_name: "Studio" } } },
+    },
+    boilerEntity: "climate.boiler",
+    bypassEntities: ["climate.bagno"],
+    rooms: {
+      studio: { devices: [trv("climate.studio", 20.5), trv("climate.other")] },
+      bagno: { devices: [trv("climate.bagno", 22)] },
+      empty: {},
+    },
+  });
+  const line = () => ownBindings(p._renderSupportValves(), "<rs-list-row", ".secondary")[0];
+  assert.equal(line(), "Studio: 20.5 °C");
+  p.maxWaitMinutes = 0;
+  assert.equal(line(), "Studio: 20.5 °C · inactive: maximum wait is\u00a00");
+  p.hass = { ...p.hass, config: { unit_system: { temperature: "°F" } } };
+  assert.ok(line().startsWith("Studio: 68.9 °F"), line());
+  p.rooms = { bagno: p.rooms.bagno };
+  assert.equal(line(), undefined, "only a bypass: no row");
+});
+
+test("safety preview: support valves show the countdown and every candidate's reason", async () => {
+  const mod = await server.ssrLoadModule("/src/components/settings/rs-settings-preview.ts");
+  const p = new mod.RsSettingsPreview();
+  p.hass = hass;
+  const lines = (boiler) =>
+    ownBindings(p._renderSupport({ boiler }, "en"), "<rs-list-row", ".secondary");
+  assert.deepEqual(lines(undefined), []);
+  assert.deepEqual(lines({ wait_reason: null }), [], "older backend");
+  assert.deepEqual(
+    lines({
+      support_open: ["climate.left"],
+      support_candidates: { "climate.a": "window_open", "climate.b": "position_unknown" },
+      support_in_seconds: 700,
+    }),
+    [
+      "opens in 12\u00a0min",
+      "boiler: open confirmed",
+      "boiler: window open",
+      "boiler: position unknown",
+    ],
+  );
+  const states =
+    "ready opening open closing room_off window_open no_temperature too_warm suspended cycling paused unavailable opening_limited position_unknown no_feedback smart_control smart_control_unknown off not_heating";
+  for (const state of states.split(" ")) {
+    const [, text] = lines({ support_candidates: { "climate.a": state } });
+    assert.ok(text.startsWith("boiler: "), `${state}: ${text}`);
+  }
 });

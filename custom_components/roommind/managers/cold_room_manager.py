@@ -14,7 +14,7 @@ NO_READING = "no_reading"
 HYSTERESIS_K = 0.5
 # Alerts that are due again as soon as the condition returns; the others follow sensors that
 # come and go, and must not repeat each time
-RESTART_KINDS = (COLD, "pet_cold", "pet_stuck", "pet_hot")
+RESTART_KINDS = (COLD, "pet_cold", "pet_stuck", "pet_hot", "boiler_stopped")
 REPEAT_S = 12 * 3600
 
 

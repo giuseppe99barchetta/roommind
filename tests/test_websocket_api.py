@@ -156,6 +156,8 @@ async def test_list_rooms_empty(ws_hass, store, connection):
                 "night_behavior": "keep",
             },
             "valve_protection_enabled": False,
+            "boiler_entity": "",
+            "hydraulic_bypass_entities": [],
             "compressor_groups": [],
         },
     )

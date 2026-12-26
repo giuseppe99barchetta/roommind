@@ -327,3 +327,48 @@ test("a closing-only valve entity next to a recognised pair keeps the pickers", 
   const pickers = bindings(s._renderValveGroup(trv), "<ha-entity-picker", ".value");
   assert.ok(pickers.includes("number.trv_valve_closing_degree"), JSON.stringify(pickers));
 });
+
+test("boiler support: hidden without a boiler, a note for a bypass, emptying drops the key", () => {
+  const device = {
+    entity_id: "climate.trv",
+    type: "trv",
+    role: "auto",
+    boiler_support_max_temp: 20,
+  };
+  const label = "Boiler support: maximum room temperature";
+  assert.ok(!flat(section([device]).s._renderRadiatorPower(device)).includes(label));
+
+  const bypass = section([device], {
+    boilerEntity: "climate.boiler",
+    bypassEntities: ["climate.trv"],
+  });
+  const note = flat(bypass.s._renderRadiatorPower(device));
+  assert.ok(!note.includes(label) && note.includes("this valve is a bypass"), note);
+
+  const { s, fired } = section([device], { boilerEntity: "climate.boiler" });
+  const field = s._renderBoilerSupport(device);
+  assert.ok(flat(field).includes(label));
+  assert.deepEqual(bindings(field, "<rs-number-field", ".value"), [20]);
+  const [change] = bindings(field, "<rs-number-field", "@value-changed");
+  change({ detail: { value: 18.5 } });
+  change({ detail: { value: null } });
+  s._onDeviceTypeChange("climate.trv", "ac");
+  const [set, emptied, ac] = fired.map((e) => e.detail.devices[0]);
+  assert.equal(set.boiler_support_max_temp, 18.5);
+  assert.equal("boiler_support_max_temp" in emptied, false);
+  assert.equal("boiler_support_max_temp" in ac, false, "TRV only");
+});
+
+test("the room page hands the boiler and its bypasses to the devices dialog", () => {
+  const detail = new RoomDetail();
+  Object.assign(detail, {
+    hass,
+    area: hass.areas.sala,
+    boilerEntity: "climate.boiler",
+    bypassEntities: ["climate.trv"],
+    _editing: "devices",
+  });
+  const dialog = detail._renderEditDialog();
+  assert.deepEqual(bindings(dialog, "<rs-device-section", ".boilerEntity"), ["climate.boiler"]);
+  assert.deepEqual(bindings(dialog, "<rs-device-section", ".bypassEntities"), [["climate.trv"]]);
+});

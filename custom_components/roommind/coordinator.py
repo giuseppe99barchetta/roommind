@@ -38,6 +38,7 @@ from .const import (
     COMFORT_SENSOR_STALE_MINUTES,
     COMPRESSOR_STATE_SETTLE_SECONDS,
     DEFAULT_ADAPTIVE_COMFORT_MAX_OFFSET,
+    DEFAULT_BOILER_ALERT_MINUTES,
     DEFAULT_CO2_THRESHOLD,
     DEFAULT_COLD_ALERT_MINUTES,
     DEFAULT_COLD_ALERT_TEMPERATURE,
@@ -139,7 +140,13 @@ from .control.solar import compute_q_solar_norm
 from .control.thermal_model import RoomModelManager
 from .managers.adaptive_comfort_manager import AdaptiveComfortManager, RoomComfort, comfort_history_sample
 from .managers.air_quality_manager import AirQualityTracker, VentilationController
-from .managers.boiler_manager import DEFAULT_BOILER_MIN_RUN_MINUTES, BoilerManager, BoilerState, bypass_entities
+from .managers.boiler_manager import (
+    DEFAULT_BOILER_MIN_RUN_MINUTES,
+    SUPPORT_USABLE_STATES,
+    BoilerManager,
+    BoilerState,
+    bypass_entities,
+)
 from .managers.cold_room_manager import COLD, ColdRoomManager
 from .managers.compressor_group_manager import (
     CompressorGroupConfig,
@@ -230,6 +237,30 @@ _SOURCE_HINTS = {
     "heat_pump": "ac",
     "both": "both",
     "hybrid": "both",
+}
+
+# A support valve opens only this far below its room's limit (K), and its radiator stays warm this long after
+SUPPORT_START_MARGIN = 0.5
+SUPPORT_HEAT_SECONDS = 3600.0
+
+# Why the boiler stays off, and why a support valve cannot help, as the alert says it (Italian, English)
+_BOILER_ALERT_REASONS = {
+    "not_enough_valves": ("non si aprono abbastanza valvole", "not enough valves can open"),
+    "not_enough_power": ("i radiatori aperti hanno troppo poca potenza", "the open radiators take too little power"),
+    "manual_off": ("la caldaia è stata spenta a mano", "the boiler was turned off by hand"),
+    "quorum": ("troppo poche richieste per accenderla", "too few requests to start it"),
+    "fault": ("avvio non riuscito", "the start failed"),
+    "min_off": ("pausa minima tra due accensioni", "minimum pause between two runs"),
+}
+_SUPPORT_REASONS = {
+    "room_off": ("stanza spenta", "room off"),
+    "window_open": ("finestra aperta", "window open"),
+    "no_temperature": ("temperatura mancante", "no temperature"),
+    "too_warm": ("stanza già calda", "room already warm"),
+    "suspended": ("sospesa", "suspended"),
+    "cycling": ("ciclo antiblocco", "valve exercise"),
+    "paused": ("in pausa dopo un guasto", "paused after a failure"),
+    "unavailable": ("non risponde", "not responding"),
 }
 
 
@@ -619,6 +650,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         # People, pets or nobody at home, and the pet targets that follow from it
         self.occupancy = OccupancyManager(hass)
         self._pet_alerts = ColdRoomManager()
+        self._boiler_alerts = ColdRoomManager()
+        self._boiler_waiting: set[str] = set()  # rooms waiting for the boiler, for its alert
+        # area -> monotonic time until which its radiator may still give heat opened for the boiler
+        self._support_heat_until: dict[str, float] = {}
         self._pet_entity_uids: set[str] = set()
         # Track which rooms already have entity platform entities registered
         self._entity_areas: set[str] = set()
@@ -1003,7 +1038,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 self.hass,
                 configured_valves(running_rooms),
                 hand_back=self._live_climate_control_active(),
-                skip=set(bypass_entities(live_settings)),
+                skip=self._boiler_manager.owned_valves(live_settings),
                 # A resting room's valve goes back without its old target (#494)
                 no_hand_back={
                     e
@@ -1048,6 +1083,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         # Control master devices based on aggregate room demand
         await self._async_control_master_devices(room_states, rooms, settings)
         boiler_demand = self._boiler_demand_rooms(room_states, rooms, settings)
+        boiler_was_starting = self._boiler_manager.state == BoilerState.PREOPENING
         await self._boiler_manager.async_reconcile(
             settings,
             boiler_demand,
@@ -1060,9 +1096,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 for device in room.get("devices", [])
                 if device.get("type") == DEVICE_TYPE_TRV and device.get("entity_id")
             },
+            support=self._boiler_support_candidates(rooms, room_states, settings),
         )
 
         await self._async_check_cold_rooms(rooms, settings)
+        await self._async_check_boiler_alert(room_states, settings, boiler_was_starting)
         await self._async_check_pet_alerts(rooms, room_states, settings)
 
         try:
@@ -1208,7 +1246,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 {area_id: room for area_id, room in rooms.items() if area_id in live_rooms},
                 settings,
                 # Re-checked before each command: a room resting or deleted meanwhile (#494)
-                still_owned=lambda eid: eid in self._running_devices(),
+                still_owned=lambda eid: eid in self._running_devices() and eid not in self.support_valves,
             )
 
         # Persist learned AC head offsets (piggyback on thermal save cycle)
@@ -1642,6 +1680,70 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             f"RoomMind: no temperature – {room}",
             f"No usable temperature for at least {minutes} minutes: RoomMind cannot notice if the room gets cold.",
         )
+
+    async def _async_check_boiler_alert(self, room_states: dict[str, dict], settings: dict, was_starting: bool) -> None:
+        """One alert for the house while rooms wait for a boiler that does not come on."""
+        boiler = self._boiler_manager
+        minutes = float(settings.get("boiler_alert_minutes", DEFAULT_BOILER_ALERT_MINUTES))
+        # A room does not count as waiting while its valves open for a start. The time goes on
+        # through that, or the retries after a fault would restart it every few minutes.
+        still = self._boiler_waiting & boiler.demand_rooms if was_starting else set()
+        waiting = {area_id for area_id, state in room_states.items() if state.get("boiler_wait")} | still
+        if (
+            not settings.get("boiler_entity")
+            or minutes <= 0
+            or not settings.get("mold_notifications_enabled", True)
+            or boiler.state == BoilerState.ON
+        ):
+            waiting = set()
+        self._boiler_waiting = waiting
+        house, kind = "_house", "boiler_stopped"
+        try:
+            due = self._boiler_alerts.follow(house, kind, bool(waiting), minutes * 60)
+            if due is None:
+                return
+            if not due:
+                dismiss_mold_notification(self.hass, house, kind)
+                return
+            title, message = self._boiler_alert_text(waiting, minutes)
+            # The house may be empty: "only when home" would never let one through
+            targets = [{**target, "notify_when": "always"} for target in settings.get("mold_notification_targets", [])]
+            await async_send_mold_notification(self.hass, house, targets, message=message, title=title, tag_suffix=kind)
+        except Exception:
+            _LOGGER.exception("Checking the boiler alert failed")
+
+    def _boiler_alert_text(self, waiting: set[str], minutes: float) -> tuple[str, str]:
+        """Title and message, Italian for Italian installs and English otherwise."""
+        lang = 0 if str(self.hass.config.language or "").startswith("it") else 1
+        info = self._boiler_manager.diagnostics()
+        reason = info["wait_reason"] or ""
+        if reason in ("", "starting") and info["last_fault_reason"]:
+            reason = "fault"  # one more try after a fault: that is still why it is off
+        rooms = ", ".join(sorted(_get_room_display_name(self.hass, area_id) for area_id in waiting))
+        hours, rest = divmod(round(minutes), 60)
+        if rest or not hours:
+            time_text = (f"{round(minutes)} minuti", f"{round(minutes)} minutes")[lang]
+        elif hours == 1:
+            time_text = ("1 ora", "1 hour")[lang]
+        else:
+            time_text = (f"{hours} ore", f"{hours} hours")[lang]
+        why = _BOILER_ALERT_REASONS.get(reason, ("sconosciuto", "unknown"))[lang]
+        excluded = []
+        for eid, status in info["support_candidates"].items():
+            if status not in SUPPORT_USABLE_STATES:
+                valve = self.hass.states.get(eid)
+                name = valve.attributes.get("friendly_name", eid) if valve is not None else eid
+                excluded.append(f"{name} ({_SUPPORT_REASONS.get(status, ('non utilizzabile', 'not usable'))[lang]})")
+        support = ", ".join(excluded)
+        if lang == 0:
+            message = f"Aspettano calore da almeno {time_text}: {rooms}. Motivo: {why}."
+            if support:
+                message += f" Valvole di supporto: {support}."
+            return "RoomMind: caldaia ferma", message
+        message = f"Waiting for heat for at least {time_text}: {rooms}. Reason: {why}."
+        if support:
+            message += f" Support valves: {support}."
+        return "RoomMind: boiler is not running", message
 
     async def _async_check_pet_alerts(
         self, rooms: dict[str, dict], room_states: dict[str, dict], settings: dict
@@ -3689,8 +3791,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         # opening a valve with no hot water wastes battery and teaches the
         # thermal model that the radiator does nothing.  Bypass TRVs are owned
         # by the boiler manager and are never written by room control.
-        boiler_bypass_eids = bypass_entities(settings)
+        # So is a support valve it opened, until it is closed again.
+        boiler_bypass_eids = self._boiler_manager.owned_valves(settings)
         room_trv_eids = set(get_trv_eids(room.get("devices", [])))
+        if room_trv_eids & self.support_valves:
+            self._support_heat_until[area_id] = time.monotonic() + SUPPORT_HEAT_SECONDS
         radiators_blocked = bool(
             settings.get("boiler_entity")
             and climate_active
@@ -3789,7 +3894,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             # all the same with the room target, or the TRV could not regulate on its own (#413).
             mode = MODE_IDLE
             power_fraction = 0.0
-            await self._async_release_valves(area_id, room.get("devices", []), hand_back=True)
+            await self._async_release_valves(
+                area_id,
+                [d for d in room.get("devices", []) if d.get("entity_id") not in self.support_valves],
+                hand_back=True,
+            )
         elif waiting_for_data:
             mode = MODE_IDLE
             power_fraction = 0.0
@@ -4553,7 +4662,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         # A suspended AC delivers nothing the model could recognise, and some units
         # (no hvac_action) would be trained as heating while they only blow air.
         energy_held = any(is_held(eid) for eid in get_ac_eids(room.get("devices", [])))
-        learning_active = area_id not in learning_disabled and not energy_held
+        # Nor does heat from a radiator opened for the boiler come from this room's commands
+        support_heat = time.monotonic() < self._support_heat_until.get(area_id, 0.0)
+        learning_active = area_id not in learning_disabled and not energy_held and not support_heat
         if learning_active and current_temp_raw is not None and self.outdoor_temp_effective is not None:
             can_heat, can_cool = get_can_heat_cool(room, acs_can_heat=check_acs_can_heat(self.hass, room))
             self._ekf_training.process(
@@ -4625,7 +4736,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             self._observe_head_offsets(room, current_temp_raw, mode)
 
         # After the mode tracking: learning code never stands between a cycle and its bookkeeping
-        if track_mode and not energy_held:
+        if track_mode and not energy_held and not support_heat:
             self._step_residual_learner(
                 area_id=area_id,
                 room=room,
@@ -4644,7 +4755,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 compressor_forced_on=compressor_forced_on,
             )
         else:
-            # Superseded by a manual command, or a device is held: this cycle cannot be learned from
+            # Superseded by a manual command, a held device or support heat: this cycle cannot be learned from
             self._residual_learner.remove_room(area_id)
             self._afterglow_reading.remove_room(area_id)
 
@@ -5177,6 +5288,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 opening = held_opening(eid)
                 entry["opening"] = None if opening is None else round(opening * 100)
                 entry["boiler_valve"] = self._boiler_manager.valve_status.get(eid)
+                if eid in self.support_valves:
+                    entry["boiler_support"] = True
             if wait == "boiler_waiting":
                 boiler = self._boiler_manager.diagnostics()
                 entry["wait_detail"] = boiler["wait_reason"]
@@ -6039,8 +6152,8 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         # Re-read after the wait: a resume or another pass may have settled or dropped it
         if entry is None or not entry["areas"] or entry["outcome"] is not None:
             return
-        # The boiler manager owns the hydraulic bypass TRVs: it opens and releases them
-        if eid in self._running_devices() or eid in bypass_entities(store.get_settings()):
+        # The boiler manager owns the hydraulic bypass and support TRVs: it opens and releases them
+        if eid in self._running_devices() or eid in self._boiler_manager.owned_valves(store.get_settings()):
             pending.resolve(eid, "driven")
             return
         area_id = entry["areas"][0]
@@ -6801,6 +6914,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._insufficient_since.pop(area_id, None)
         self._strategy_fallback.pop(area_id, None)
         self._boiler_standin_acs.pop(area_id, None)
+        self._support_heat_until.pop(area_id, None)
         self._comfort_history.pop(area_id, None)
         self.adaptive_comfort.remove_room(area_id)
         self.room_comfort.pop(area_id, None)
@@ -6961,6 +7075,54 @@ class RoomMindCoordinator(DataUpdateCoordinator):
     def _boiler_valves_per_room(demand_rooms: set[str], rooms: dict) -> dict[str, int]:
         """Radiator valves in each room asking the boiler for heat (weights the start quorum)."""
         return {area_id: len(get_trv_eids(rooms.get(area_id, {}).get("devices", []))) for area_id in demand_rooms}
+
+    @property
+    def support_valves(self) -> set[str]:
+        """Radiator valves held open for the boiler, or not seen closed again yet."""
+        return self._boiler_manager.support_valves
+
+    def _boiler_support_candidates(
+        self, rooms: dict[str, dict], room_states: dict[str, dict], settings: dict
+    ) -> dict[str, str | None]:
+        """Valves the user lets the boiler open up to a room temperature, the preferred ones first.
+
+        The value is why the room cannot lend its valve now, None when it can.
+        """
+        ranked: list[tuple[tuple[bool, float, float, str], str | None]] = []
+        in_use = self.support_valves if self._boiler_manager.heat_available else set()
+        for area_id, room in rooms.items():
+            for device in room.get("devices", []):
+                eid, cap = device.get("entity_id"), device.get("boiler_support_max_temp")
+                if not eid or cap is None or device.get("type") != DEVICE_TYPE_TRV:
+                    continue
+                state = room_states.get(area_id, {})
+                # The room's own sensor only: the one in the valve sits beside the radiator
+                temp = self._read_room_sensors(room, area_id)[0] if room.get("temperature_sensor") else None
+                blocked: str | None = None
+                if (
+                    not state
+                    or room.get("is_outdoor")
+                    or not room.get("climate_control_enabled", True)
+                    or not settings.get("climate_control_active", True)
+                    or state.get("force_off")
+                    or state.get("commanded_mode") == MODE_COOLING
+                ):
+                    blocked = "room_off"
+                elif state.get("window_open") or state.get("window_pending"):
+                    blocked = "window_open"
+                elif temp is None or self._room_sensor_is_stale(room):
+                    blocked = "no_temperature"
+                elif temp >= cap if eid in in_use else temp > cap - SUPPORT_START_MARGIN:
+                    blocked = "too_warm"
+                elif is_held(eid):
+                    blocked = "suspended"
+                elif self._valve_manager.is_entity_cycling(eid):
+                    blocked = "cycling"
+                target = state.get("heat_target")
+                below = temp is not None and target is not None and temp < target
+                wall = state.get("mold_surface_rh") or 0.0
+                ranked.append(((not below, -wall, (temp or 0.0) - cap, eid), blocked))
+        return {key[-1]: blocked for key, blocked in sorted(ranked, key=lambda entry: entry[0])}
 
     def _boiler_demand_rooms(
         self, room_states: dict[str, dict], rooms_config: dict[str, dict], settings: dict

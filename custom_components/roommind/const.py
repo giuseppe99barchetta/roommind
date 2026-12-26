@@ -63,6 +63,7 @@ DEFAULT_PET_AWAY_DELAY_MINUTES = 30
 PET_COMFORT_DEADBAND = 2.0  # K between the pet heating and cooling targets
 PRESENCE_UNCERTAIN_HOLD_SECONDS = 1800  # An absence that was certain outlives unknown trackers this long
 DEFAULT_PET_ALERT_MINUTES = 60
+DEFAULT_BOILER_ALERT_MINUTES = 360  # rooms wait for the boiler this long: alert, 0 = off
 DEFAULT_PET_ALERT_DEVIATION = 2.0  # K below the pet heating target
 
 

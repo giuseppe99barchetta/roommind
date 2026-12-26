@@ -47,6 +47,8 @@ export class RsDeviceSection extends LitElement {
   @property({ type: String }) public selectedTempSensor = "";
   @property({ attribute: false }) public valveProtectionExclude: Set<string> = new Set();
   @property({ type: Boolean }) public valveProtectionEnabled = false;
+  @property({ type: String }) public boilerEntity = "";
+  @property({ attribute: false }) public bypassEntities: string[] = [];
   @property({ type: Boolean }) public editing = false;
   /** Device the edit view opens with (e.g. the row the user tapped). */
   @property({ type: String }) public focusEntity = "";
@@ -621,7 +623,35 @@ export class RsDeviceSection extends LitElement {
             ),
           )}
       ></rs-number-field>
+      ${this.boilerEntity ? this._renderBoilerSupport(device) : nothing}
     </div>`;
+  }
+
+  private _renderBoilerSupport(device: DeviceConfig) {
+    const l = this.hass.language;
+    if (this.bypassEntities.includes(device.entity_id))
+      return html`<p class="note">${localize("devices.boiler_support_bypass", l)}</p>`;
+    return html`<rs-number-field
+      .hass=${this.hass}
+      kind="temperature"
+      allow-empty
+      .label=${localize("devices.boiler_support", l)}
+      .hint=${localize("devices.boiler_support_hint", l)}
+      .min=${10}
+      .max=${25}
+      .value=${device.boiler_support_max_temp ?? null}
+      @value-changed=${(e: CustomEvent<{ value: number | null }>) =>
+        this._fireDeviceChanged(
+          this.devices.map((d) => {
+            if (d.entity_id !== device.entity_id) return d;
+            const updated: DeviceConfig = { ...d };
+            // The backend rejects null: an emptied field drops the key
+            if (e.detail.value === null) delete updated.boiler_support_max_temp;
+            else updated.boiler_support_max_temp = e.detail.value;
+            return updated;
+          }),
+        )}
+    ></rs-number-field>`;
   }
 
   private _renderControlGroup(device: DeviceConfig) {
@@ -1035,6 +1065,7 @@ export class RsDeviceSection extends LitElement {
         delete updated.valve_opening_entity;
         delete updated.valve_closing_entity;
         delete updated.valve_closing_mode;
+        delete updated.boiler_support_max_temp;
       }
       return updated;
     });

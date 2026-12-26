@@ -369,6 +369,42 @@ async def test_the_new_room_settings_are_stored_and_have_defaults(ws_hass, store
     assert (room["cold_alert_temperature"], room["cold_alert_minutes"]) == (0, 60)
 
 
+@pytest.mark.parametrize("value", [10, 18.5, 25])
+def test_a_support_valve_has_a_highest_room_temperature(value):
+    device = {"entity_id": "climate.trv", "type": "trv", "boiler_support_max_temp": value}
+    assert _room(devices=[device])["devices"][0]["boiler_support_max_temp"] == value
+
+
+@pytest.mark.parametrize("value", [9.9, 25.1, None, "nan"])
+def test_a_support_temperature_out_of_range_is_refused(value):
+    """Empty means the key is missing, so that an older version still accepts the device."""
+    device = {"entity_id": "climate.trv", "type": "trv", "boiler_support_max_temp": value}
+    with pytest.raises(vol.Invalid):
+        _room(devices=[device])
+
+
+def test_a_device_without_support_stays_as_it_was():
+    device = {"entity_id": "climate.trv", "type": "trv"}
+    assert "boiler_support_max_temp" not in _room(devices=[device])["devices"][0]
+
+
+def test_the_boiler_alert_time_is_limited():
+    assert _settings(boiler_alert_minutes=0)["boiler_alert_minutes"] == 0
+    assert _settings(boiler_alert_minutes=1440)["boiler_alert_minutes"] == 1440
+    for value in (-1, 1441):
+        with pytest.raises(vol.Invalid):
+            _settings(boiler_alert_minutes=value)
+
+
+async def test_the_support_temperature_and_alert_are_stored(ws_hass, store):
+    device = {"entity_id": "climate.trv", "type": "trv", "boiler_support_max_temp": 18}
+    await _save(ws_hass, 1, "study", devices=[device])
+    assert store.get_room("study")["devices"][0]["boiler_support_max_temp"] == 18
+    del device["boiler_support_max_temp"]
+    await _save(ws_hass, 2, "study", devices=[device])
+    assert "boiler_support_max_temp" not in store.get_room("study")["devices"][0]
+
+
 def test_heat_source_strategy_values():
     _room(heat_source_strategy="prefer_ac", heat_source_fallback_power=True)
     with pytest.raises(vol.Invalid):

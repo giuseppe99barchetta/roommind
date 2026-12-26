@@ -1,6 +1,6 @@
 import { LitElement, html, css, nothing, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import type { HomeAssistant, HeatSourceChoice } from "../../types";
+import type { HomeAssistant, HeatSourceChoice, RoomConfig } from "../../types";
 import {
   normalizeBypassEntities,
   selectPowerSensorMode,
@@ -8,7 +8,9 @@ import {
   type PowerSensorModeState,
 } from "../../utils/heating-settings";
 import { getSelectValue } from "../../utils/events";
+import { entityName } from "../../utils/heating-statistics";
 import { localize } from "../../utils/localize";
+import { formatTempLocale, tempUnit } from "../../utils/temperature";
 import { DEFAULT_GAS_KWH_PER_M3 } from "../../utils/constants";
 import "../shared/rs-heat-source-choice";
 import "../shared/rs-list-row";
@@ -42,6 +44,8 @@ export class RsSettingsHeatingSystem extends LitElement {
   @property({ type: Number }) public minOffMinutes = 3;
   @property({ type: Number }) public faultRetryMinutes = 5;
   @property({ type: Number }) public maxWaitMinutes = 120;
+  @property({ type: Number }) public boilerAlertMinutes = 360;
+  @property({ attribute: false }) public rooms: Record<string, RoomConfig> = {};
   @property({ type: Boolean }) public budgetEnabled = false;
   @property({ type: String }) public powerSensor = "";
   @property({ type: String }) public powerMode: "available" | "consumption" = "available";
@@ -68,6 +72,28 @@ export class RsSettingsHeatingSystem extends LitElement {
     if (changedProperties.has("powerMode")) {
       this._powerModeState = syncPowerSensorMode(this._powerModeState, this.powerMode);
     }
+  }
+
+  /** Read-only: the valves the boiler may open (set in their rooms) and their limits. */
+  private _renderSupportValves() {
+    const l = this.hass.language;
+    const valves = Object.values(this.rooms)
+      .flatMap((room) => room.devices ?? [])
+      .filter(
+        (d) => d.boiler_support_max_temp != null && !this.bypassEntities.includes(d.entity_id),
+      )
+      .map(
+        (d) =>
+          `${entityName(d.entity_id, this.hass)}: ${formatTempLocale(d.boiler_support_max_temp!, this.hass, 0, 1)} ${tempUnit(this.hass)}`,
+      );
+    if (!valves.length) return nothing;
+    if (this.maxWaitMinutes === 0) valves.push(localize("settings.boiler.support_inactive", l));
+    return html`<rs-list-row
+      wrap
+      icon="mdi:valve"
+      .heading=${localize("settings.boiler.support_valves", l)}
+      .secondary=${valves.join(" · ")}
+    ></rs-list-row>`;
   }
 
   render() {
@@ -274,6 +300,7 @@ export class RsSettingsHeatingSystem extends LitElement {
                 0.1,
                 { hint: localize("settings.boiler.max_wait_hint", l) },
               )}
+              ${this._renderSupportValves()}
               <div class="grid">
                 ${number(
                   "minRunMinutes",
@@ -299,6 +326,15 @@ export class RsSettingsHeatingSystem extends LitElement {
                 1,
                 240,
                 0.1,
+              )}
+              ${number(
+                "boilerAlertMinutes",
+                this.boilerAlertMinutes,
+                localize("settings.boiler.alert_minutes", l),
+                0,
+                1440,
+                1,
+                { hint: localize("settings.boiler.alert_hint", l) },
               )}`
           : nothing}
       </div>

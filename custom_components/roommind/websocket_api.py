@@ -364,6 +364,7 @@ _SETTINGS_SAVE_FIELDS = (
     "boiler_min_off_minutes",
     "boiler_fault_retry_minutes",
     "boiler_max_wait_minutes",
+    "boiler_alert_minutes",
     "power_budget_enabled",
     "power_sensor",
     "power_sensor_mode",
@@ -649,6 +650,8 @@ async def websocket_list_rooms(
                 "night_behavior": settings.get("pet_night_behavior", "keep"),
             },
             "valve_protection_enabled": settings.get("valve_protection_enabled", False),
+            "boiler_entity": settings.get("boiler_entity") or "",
+            "hydraulic_bypass_entities": settings.get("hydraulic_bypass_entities", []),
             "compressor_groups": settings.get("compressor_groups", []),
         },
     )
@@ -693,6 +696,8 @@ async def websocket_list_rooms(
                     vol.Optional("valve_closing_entity"): _number_entity_or_empty,
                     vol.Optional("valve_closing_mode"): vol.In(VALVE_CLOSING_MODES),
                     vol.Optional("radiator_power_watts"): vol.All(_FLOAT, vol.Range(min=0, max=20000)),
+                    # Missing = the boiler never opens this valve for other rooms
+                    vol.Optional("boiler_support_max_temp"): vol.All(_FLOAT, vol.Range(min=10, max=25)),
                 },
                 _validate_device_idle_action,
                 _validate_device_valve,
@@ -1338,6 +1343,7 @@ SETTINGS_SAVE_SCHEMA = {
     vol.Optional("boiler_min_off_minutes"): vol.All(_FLOAT, vol.Range(min=0, max=120)),
     vol.Optional("boiler_fault_retry_minutes"): vol.All(_FLOAT, vol.Range(min=1, max=240)),
     vol.Optional("boiler_max_wait_minutes"): vol.All(_FLOAT, vol.Range(min=0, max=1440)),
+    vol.Optional("boiler_alert_minutes"): vol.All(vol.Coerce(int), vol.Range(min=0, max=1440)),
     vol.Optional("power_budget_enabled"): bool,
     vol.Optional("power_sensor"): str,
     vol.Optional("power_sensor_mode"): vol.In(["available", "consumption"]),

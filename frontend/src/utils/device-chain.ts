@@ -56,6 +56,7 @@ export function deviceChainLine(
     );
   if (entry.opening != null)
     parts.push(localize("insights.device.opening", language, { pct: entry.opening }));
+  if (entry.boiler_support) parts.push(localize("insights.device.boiler_support", language));
   if (entry.boiler_valve)
     parts.push(localize(`insights.boiler.valve_${entry.boiler_valve}` as TranslationKey, language));
   parts.push(

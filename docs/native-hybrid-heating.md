@@ -12,7 +12,7 @@ Configure the global **Heating system** section before enabling a central boiler
 
 - The open valves must include a bypass and another valve. All configured radiator valves are checked, whether or not their room asks for heat. Each valve counts once, including a bypass whose room asks for heat.
 - With 1, RoomMind checks only that the bypass confirms its mode and setpoint, as in earlier versions. **After an update, the default of 2 applies unless you change it.**
-- If there are not enough valves that could open, the boiler does not start, even after the maximum wait. A room on its own can then stay cold, so plan for frost.
+- If there are not enough valves that could open, the boiler does not start, even after the maximum wait. A room on its own can then stay cold, so plan for frost, or choose [support valves](#support-valves).
 
 A valve counts as open only if it is available, not `off`, and:
 
@@ -27,7 +27,45 @@ A valve with smart temperature control (such as the SONOFF TRVZB) counts only wh
 
 Anything missing or unclear counts as closed. A heat mode or a setpoint alone is never enough. **These checks do not measure water flow.** For example, the SONOFF TRVZB does not report its valve position. Its opening and closing degrees are settings, and it can report `heating` with an opening degree of 0%. The plant still needs its own hydraulic protection.
 
-**If the boiler is switched outside RoomMind:**
+## Support valves
+
+When one room asks alone, for example a bathroom whose only valve is the bypass, too few valves can open and the boiler never starts. A **support valve** is a radiator in another room that RoomMind may open in that case. You choose the valves; RoomMind never opens any other.
+
+Set **Boiler support: maximum room temperature** (`boiler_support_max_temp`, 10–25 °C) on the TRV in its room. Empty, the default, means never. To switch the function off, empty the field.
+
+**Before you choose a valve, check by hand that its radiator really gets warm.** The confirmation is the valve's own word, not a measurement of the water flow. If the radiator is shut at its lockshield or full of air, the valve still reports open and the water flows only through the bypass.
+
+RoomMind opens support valves only when all of this is true:
+
+- a room has asked for radiator heat for the **maximum wait** (`boiler_max_wait_minutes`). With 0, support valves are never used;
+- the minimum open valves cannot be reached without them;
+- at least one bypass is available;
+- enough support valves are usable. Only the missing ones open; if they would not be enough together, none opens.
+
+A support valve is usable while its room is on, not outdoors and not cooling, its windows are closed, and the room's own temperature sensor reports at least 0.5 °C below the limit. The sensor in the valve does not count: it sits beside the radiator. Rooms below their own target come first, then those with the dampest wall, then those furthest below their limit.
+
+**No boiler protection changes.** Support valves count like any other valve: the boiler waits for their confirmation, and stops at the next check if one that it needs is lost.
+
+- **While it helps**, the valve belongs to the boiler, like a bypass: its room does not command it, and the room's thermal learning pauses until one hour after.
+- **At the limit, or with an open window**, the valve closes at once if the other open valves are enough. Otherwise the boiler finishes its minimum run and stops, and the valve closes only after the post-stop delay. The room can therefore get a little warmer than the limit.
+- **If its own room starts to ask** for radiator heat, the room takes the valve over as it is.
+- **If a valve does not confirm**, or stops confirming, it is left alone for an hour and the next one is tried, to spare its battery.
+- **If a valve goes offline while open**, RoomMind closes it when it comes back, also with climate control off. This is kept in memory: after a restart of Home Assistant, the room's normal control closes it, so with climate control off you must check it yourself.
+- If Home Assistant stops while the boiler runs, the support valve stays open, as the bypass does.
+
+`sensor.roommind_boiler_open_valves` shows `support_open`, `support_candidates` (each valve with its state or why it cannot help) and `support_in_seconds` (time until they open).
+
+**Going back to a version before 1.38.0:** empty these fields first. The older version loads them, but refuses to save a room that still has one.
+
+## Stopped boiler alert
+
+If at least one room waits for radiator heat and the boiler stays off for 6 hours, RoomMind sends one alert with the rooms and the reason. Change the time in **Settings → Heating system** (`boiler_alert_minutes`, 0–1440, default 360, 0 = off).
+
+- Failed starts do not restart the time. It starts again when the boiler comes on or no room waits, for example because an AC heats it. The alert is then taken back.
+- It uses the recipients and the on/off switch in **Settings → Notifications**, and is always sent, also when nobody is home. Without a recipient it appears in Home Assistant only. It repeats every 12 hours.
+- It only informs. The time starts again with Home Assistant.
+
+## Boiler switched outside RoomMind
 
 - **Turned off:** RoomMind keeps the bypass open for the post-stop delay. It does not start the boiler again until every request has ended, or until climate control is turned off and on again. The same applies if the boiler still has not reported on 90 seconds after a start. This block does not survive a restart.
 - **Turned on:** RoomMind takes over and applies the same checks, so it turns the boiler off if too few valves are open. With climate control off, it leaves the boiler as it is and does not close the bypass.
@@ -40,7 +78,7 @@ Each room now exposes the canonical `climate.roommind_<area>` entity. It owns th
 
 `climate.roommind_<area>_override` remains as a disabled-by-default compatibility entity for existing automations. Do not expose it to HomeKit and migrate automations to the canonical entity. The canonical entity exposes only modes its configured hardware can provide: TRV-only rooms expose heat; AC-only modes (cool, dry, fan-only, fan/swing controls) are routed only to the AC. Heat/cool continues to use MPC and the source planner on heating demand.
 
-Diagnostics include `sensor.roommind_<area>_heat_source`, its reason sensor, `sensor.roommind_boiler_demand`, `sensor.roommind_boiler_open_valves` (its attributes show the minimum, why a start is blocked and why each valve does not count), available/reserved power, and boiler/hydraulic binary sensors.
+Diagnostics include `sensor.roommind_<area>_heat_source`, its reason sensor, `sensor.roommind_boiler_demand`, `sensor.roommind_boiler_open_valves` (its attributes show the minimum, why a start is blocked, why each valve does not count and the support valves), available/reserved power, and boiler/hydraulic binary sensors.
 
 ## Migration
 
