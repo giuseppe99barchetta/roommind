@@ -58,7 +58,7 @@ echo "Installing Home Assistant..."
 pip install homeassistant
 
 echo "Installing development dependencies..."
-pip install pytest-homeassistant-custom-component
+pip install -r "${WORKSPACE}/requirements-dev.txt"
 
 pip install \
     pytest \
