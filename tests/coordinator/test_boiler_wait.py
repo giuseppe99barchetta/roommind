@@ -305,3 +305,20 @@ async def test_a_pinned_valve_is_released_while_the_boiler_is_waited_for(hass, m
     assert result["boiler_wait"] is True
     assert direct_valve.held_opening("climate.living_room") is None
     assert ("set_value", {"entity_id": opening, "value": 100.0}) in _writes_to(hass, opening)
+
+
+@pytest.mark.asyncio
+async def test_stuck_boiler_alerts_once_and_is_not_learned_as_heating(hass, mock_config_entry):
+    coordinator, store = _setup(hass, mock_config_entry, SAMPLE_ROOM, BOILER)
+    coordinator._boiler_manager.state = BoilerState.ON
+    coordinator._boiler_manager.stuck = True
+    coordinator._ekf_training.process = MagicMock()
+    coordinator.outdoor_temp_effective = 5.0
+
+    await coordinator._async_process_room(SAMPLE_ROOM, store.get_settings(), [])
+    assert coordinator._ekf_training.process.call_args.kwargs["ekf_mode"] == "idle"
+    settings = {"boiler_entity": "climate.boiler"}
+    with patch("custom_components.roommind.coordinator.async_send_mold_notification", new_callable=AsyncMock) as send:
+        await coordinator._async_check_boiler_idle(settings)
+        await coordinator._async_check_boiler_idle(settings)
+    assert send.await_count == 1

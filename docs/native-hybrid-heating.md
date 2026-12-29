@@ -66,9 +66,14 @@ If at least one room waits for radiator heat and the boiler stays off for 6 hour
 - It uses the recipients and the on/off switch in **Settings → Notifications**, and is always sent, also when nobody is home. Without a recipient it appears in Home Assistant only. It repeats every 12 hours.
 - It only informs. The time starts again with Home Assistant.
 
+## Boiler thermostat on but idle
+
+RoomMind tells "commanded on" apart from "heating" by the thermostat's `hvac_action`. If it stays `idle` for 5 minutes although its setpoint is at least 1 degree above its temperature, RoomMind turns it off and, after the post-stop delay and the minimum off time, on again: once per demand. If it then stays idle for another 5 minutes, RoomMind leaves it on with the valves open and sends an alert to the recipients in **Settings → Notifications**. A switch boiler, or a thermostat without `hvac_action` or temperatures, is not checked.
+
 ## Boiler switched outside RoomMind
 
 - **Turned off:** RoomMind keeps the bypass open for the post-stop delay. It does not start the boiler again until every request has ended, or until climate control is turned off and on again. The same applies if the boiler still has not reported on 90 seconds after a start. This block does not survive a restart.
+- **Unavailable, then off:** this is a restart of the device, not a manual off. RoomMind starts it again after the minimum off time.
 - **Turned on:** RoomMind takes over and applies the same checks, so it turns the boiler off if too few valves are open. With climate control off, it leaves the boiler as it is and does not close the bypass.
 
 A bypass TRV is held at the configured bypass-open temperature while the boiler needs a hydraulic path, then released after its post-stop delay, once the boiler reports off. This also applies after a fault. Do not also use that same TRV as a normally controlled room valve: its room target would be overridden whenever the boiler runs. Use a dedicated bypass circuit, or remove the bathroom TRV from the bypass list if the bathroom must be independently controlled.

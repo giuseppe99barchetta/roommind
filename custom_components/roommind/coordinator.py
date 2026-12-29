@@ -1106,6 +1106,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
 
         await self._async_check_cold_rooms(rooms, settings)
         await self._async_check_boiler_alert(room_states, settings, boiler_was_starting)
+        await self._async_check_boiler_idle(settings)
         await self._async_check_pet_alerts(rooms, room_states, settings)
 
         try:
@@ -1347,7 +1348,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         units: dict[str, bool | None] = {eid: self._is_set_to_heat(eid) for eid in acs}
         boiler = settings.get("boiler_entity") or ""
         if boiler:
-            units[boiler] = self._boiler_manager.reported_on
+            units[boiler] = False if self._boiler_manager.stuck else self._boiler_manager.reported_on
         controlled = settings.get("climate_control_active", True)
         samples = {
             area_id: sample
@@ -1716,6 +1717,34 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             await async_send_mold_notification(self.hass, house, targets, message=message, title=title, tag_suffix=kind)
         except Exception:
             _LOGGER.exception("Checking the boiler alert failed")
+
+    async def _async_check_boiler_idle(self, settings: dict) -> None:
+        """One alert while the boiler thermostat is on and stays idle, also after its restart."""
+        active = self._boiler_manager.stuck and settings.get("mold_notifications_enabled", True)
+        house, kind = "_house", "boiler_idle"
+        try:
+            due = self._boiler_alerts.follow(house, kind, bool(active), 0)
+            if due is None:
+                return
+            if not due:
+                dismiss_mold_notification(self.hass, house, kind)
+                return
+            if str(self.hass.config.language or "").startswith("it"):
+                title = "RoomMind: la caldaia non scalda"
+                message = (
+                    "Il termostato della caldaia è acceso ma resta fermo sotto la temperatura impostata, "
+                    "anche dopo un riavvio. Controlla il termostato e la caldaia."
+                )
+            else:
+                title = "RoomMind: boiler is not heating"
+                message = (
+                    "The boiler thermostat is on but stays idle below its setpoint, also after a restart. "
+                    "Check the thermostat and the boiler."
+                )
+            targets = [{**target, "notify_when": "always"} for target in settings.get("mold_notification_targets", [])]
+            await async_send_mold_notification(self.hass, house, targets, message=message, title=title, tag_suffix=kind)
+        except Exception:
+            _LOGGER.exception("Checking the idle boiler alert failed")
 
     def _boiler_alert_text(self, waiting: set[str], minutes: float) -> tuple[str, str]:
         """Title and message, Italian for Italian installs and English otherwise."""
@@ -4342,7 +4371,9 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             has_external_sensor=has_external_sensor,
             heat_source_plan=heat_source_plan,
             climate_active=climate_active,
-            boiler_wait=boiler_wait,
+            # A stuck boiler heats no radiator either: not to be shown or learned as heating
+            boiler_wait=boiler_wait
+            or bool(self._boiler_manager.stuck and mode == MODE_HEATING and room_trv_eids and not heating_acs),
             track_mode=apply_control,
             compressor_forced_on=bool(compressor_forced_on),
             afterglow_plan=afterglow_plan,

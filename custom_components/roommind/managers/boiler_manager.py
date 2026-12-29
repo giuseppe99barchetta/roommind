@@ -43,6 +43,10 @@ MIN_OPEN_PERCENT = BOILER_VALVE_OPEN_PERCENT
 SMART_CONTROL_STATES = frozenset({"smart_control", "smart_control_unknown"})
 # How long the thermostat may take to show the boiler as on after the command.
 BOILER_REPORT_GRACE_SECONDS = 90.0
+# shortcut: fixed values, make them settings if a thermostat idles longer in normal use. A thermostat
+# still idle this long, this far below its setpoint, is not modulating: it is stuck.
+BOILER_IDLE_SECONDS = 300.0
+BOILER_IDLE_MARGIN = 1.0
 # A support valve that did not open, or stopped confirming, is left alone this long: every try costs battery.
 SUPPORT_PAUSE_SECONDS = 3600.0
 # States in which a support valve may (still) help
@@ -119,6 +123,13 @@ class BoilerManager:
         self._seen_on = False
         # Turned off outside RoomMind: no new start until every request has ended
         self._manual_off = False
+        # Unreadable during this run and not seen on since: an "off" now is its restart
+        self._dropped = False
+        # Commanded on but idle although it should heat: since when, whether this demand already
+        # had its restart, and whether that did not help
+        self._idle_since: float | None = None
+        self._idle_restarted = False
+        self.stuck = False
         self._boiler_entity = ""
         self._room_valves: dict[str, list[str]] = {}
         self._valve_entities: dict[str, ValveEntities] = {}
@@ -200,6 +211,11 @@ class BoilerManager:
         """Whether the boiler entity reports on, None while it is unavailable."""
         return self._boiler_running()
 
+    @property
+    def manual_off(self) -> bool:
+        """Whether it was turned off outside RoomMind and waits for new requests."""
+        return self._manual_off
+
     def diagnostics(self) -> dict[str, Any]:
         """Requests, open valves and why the other valves do not count."""
         now = monotonic()
@@ -223,6 +239,8 @@ class BoilerManager:
             "fault_in_seconds": left(self._fault_at) if self.state == BoilerState.PREOPENING else None,
             "retry_in_seconds": left(self._retry_at) if self.state == BoilerState.FAULT else None,
             "boiler_reported_on": self._boiler_running(),
+            "boiler_hvac_action": self._boiler_attributes().get("hvac_action"),
+            "stuck": self.stuck,
             "demand_rooms": sorted(self.demand_rooms),
             "demand_count": self.demand_count,
             "open_valves": len(self.open_valves),
@@ -284,6 +302,31 @@ class BoilerManager:
         if not self._boiler_entity or not self._available(self.hass, self._boiler_entity):
             return None
         return bool(self.hass.states.get(self._boiler_entity).state != "off")
+
+    def _boiler_attributes(self) -> Any:
+        state = self.hass.states.get(self._boiler_entity) if self._boiler_entity else None
+        return state.attributes if state is not None else {}
+
+    def _idle_too_long(self, now: float) -> bool:
+        """Whether the thermostat has been idle too long although its setpoint asks for heat.
+
+        "on" is only the command. Without hvac_action or temperatures (a switch) nothing can be told,
+        and idle at the setpoint is normal.
+        """
+        attributes = self._boiler_attributes()
+        action = attributes.get("hvac_action")
+        if action == "heating":
+            self._idle_restarted = False
+        try:
+            gap = float(attributes.get("temperature")) - float(attributes.get("current_temperature"))
+        except (TypeError, ValueError):
+            gap = 0.0
+        if not (self._boiler_running() and action == "idle" and gap >= BOILER_IDLE_MARGIN):
+            self._idle_since = None
+            return False
+        if self._idle_since is None:
+            self._idle_since = now
+        return now - self._idle_since >= BOILER_IDLE_SECONDS
 
     def _valve_state(self, entity_id: str) -> str:
         """ "open", or why the valve does not count as open.
@@ -844,7 +887,18 @@ class BoilerManager:
         if self.state == BoilerState.ON:
             if running:
                 self._seen_on = True
-            elif running is False:
+                self._dropped = False
+            elif running is None:
+                self._dropped = True
+            elif self._dropped:
+                # It lost power or the connection and came back off: nobody turned it off. Start
+                # again the usual way, after the minimum off time.
+                _LOGGER.warning("Boiler came back off after being unavailable; starting it again")
+                self._off_since = now
+                self.state, self._state_since = BoilerState.POSTSTOP, now
+                await self._open_path(settings)
+                return True
+            else:
                 since = self._on_since if self._on_since is not None else self._state_since
                 if self._seen_on or now - since >= BOILER_REPORT_GRACE_SECONDS:
                     # Turned off outside RoomMind, or the start never got through. Either
@@ -936,7 +990,7 @@ class BoilerManager:
         max_wait = float(settings.get("boiler_max_wait_minutes", DEFAULT_BOILER_MAX_WAIT_MINUTES)) * 60
         starved = sorted(r for r, since in self._demand_since.items() if max_wait > 0 and now - since >= max_wait)
         if not demand:
-            self._manual_off = False
+            self._manual_off = self._idle_restarted = False
         self._track_support(settings, (support or {}) if max_wait > 0 else {}, starved, max_wait, now)
         # The long-wait waiver replaces the quorum and the radiator power, never the open valves
         enough_requests = self.demand_count >= min_rooms
@@ -969,6 +1023,8 @@ class BoilerManager:
             )
             await self._close_support(now, post_delay)
         finally:
+            if self.state != BoilerState.ON:
+                self._idle_since, self.stuck = None, False
             self._note_wait(now, quorum, enough_requests, starved, pre_delay, min_off, fault_retry)
 
     def _note_wait(
@@ -1058,7 +1114,7 @@ class BoilerManager:
                 elif await self._set_boiler(settings, True):
                     self.state, self._state_since = BoilerState.ON, now
                     self._on_since = now
-                    self._seen_on = False
+                    self._seen_on = self._dropped = False
                     self.fault_reason = None
                     self._notify(None)
                     _LOGGER.info("Boiler hydraulic path verified; starting boiler")
@@ -1085,6 +1141,17 @@ class BoilerManager:
                 if await self._set_boiler(settings, False):
                     self._off_since = now
                     self.state, self._state_since = BoilerState.POSTSTOP, now
+            elif not self._idle_too_long(now):
+                self.stuck = False
+            elif self._idle_restarted:
+                # The restart did not help: stay on with the path open, it may still fire
+                self.stuck = True
+            elif demand and await self._set_boiler(settings, False):
+                # One restart per demand, through the normal stop: post-circulation and minimum off time
+                _LOGGER.warning("Boiler thermostat stays idle below its setpoint; restarting it once")
+                self._idle_restarted = True
+                self._off_since = now
+                self.state, self._state_since = BoilerState.POSTSTOP, now
         elif self.state == BoilerState.POSTSTOP:
             if quorum and self._off_long_enough(now, min_off):
                 self._begin_support()
