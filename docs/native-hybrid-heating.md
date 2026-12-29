@@ -68,7 +68,7 @@ If at least one room waits for radiator heat and the boiler stays off for 6 hour
 
 ## Boiler thermostat on but idle
 
-RoomMind tells "commanded on" apart from "heating" by the thermostat's `hvac_action`. If it stays `idle` for 5 minutes although its setpoint is at least 1 degree above its temperature, RoomMind turns it off and, after the post-stop delay and the minimum off time, on again: once per demand. If it then stays idle for another 5 minutes, RoomMind leaves it on with the valves open and sends an alert to the recipients in **Settings → Notifications**. A switch boiler, or a thermostat without `hvac_action` or temperatures, is not checked.
+RoomMind tells "commanded on" apart from "heating" by the thermostat's `hvac_action`. If it stays `idle` for 5 minutes although its setpoint is at least 1 degree above its temperature, RoomMind turns it off (not before the minimum run time) and, after the post-stop delay and the minimum off time, on again: once per demand, also if it heats for a while in between (a new demand starts after all requests have ended). If it then stays idle for another 5 minutes, RoomMind leaves it on with the valves open and sends an alert to the recipients in **Settings → Notifications**. A switch boiler, or a thermostat without `hvac_action` or temperatures, is not checked.
 
 ## Boiler switched outside RoomMind
 

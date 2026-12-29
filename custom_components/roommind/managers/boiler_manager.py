@@ -315,8 +315,6 @@ class BoilerManager:
         """
         attributes = self._boiler_attributes()
         action = attributes.get("hvac_action")
-        if action == "heating":
-            self._idle_restarted = False
         try:
             gap = float(attributes.get("temperature")) - float(attributes.get("current_temperature"))
         except (TypeError, ValueError):
@@ -1146,7 +1144,11 @@ class BoilerManager:
             elif self._idle_restarted:
                 # The restart did not help: stay on with the path open, it may still fire
                 self.stuck = True
-            elif demand and await self._set_boiler(settings, False):
+            elif (
+                demand
+                and (self._on_since is None or now - self._on_since >= min_run)
+                and await self._set_boiler(settings, False)
+            ):
                 # One restart per demand, through the normal stop: post-circulation and minimum off time
                 _LOGGER.warning("Boiler thermostat stays idle below its setpoint; restarting it once")
                 self._idle_restarted = True
