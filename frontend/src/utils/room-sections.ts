@@ -4,6 +4,7 @@ import type { TranslationKey } from "./localize";
 export const ROOM_SECTIONS = {
   control: "room.section.control",
   schedule: "room.section.schedule",
+  comfort: "room.section.comfort",
 } satisfies Record<string, TranslationKey>;
 
 export type RoomSection = keyof typeof ROOM_SECTIONS;

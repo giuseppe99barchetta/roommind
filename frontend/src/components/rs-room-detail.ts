@@ -870,6 +870,11 @@ export class RsRoomDetail extends LitElement {
           `${localize("override.eco", l)} ${formatTempLocale(this._ecoHeat, this.hass, 0, 1)}°`,
         ].join(" · "),
       },
+      {
+        id: "comfort",
+        icon: "mdi:weather-night",
+        secondary: localize(this._nightModeEnabled ? "room.sum.night_on" : "room.sum.night_off", l),
+      },
     ];
   }
 
@@ -1006,6 +1011,29 @@ export class RsRoomDetail extends LitElement {
             @eco-heat-changed=${this._onEcoHeatChanged}
             @eco-cool-changed=${this._onEcoCoolChanged}
           ></rs-target-temps>
+        </ha-card>`;
+      case "comfort":
+        return html`<ha-card class="editor">
+          <rs-comfort-section
+            .hass=${this.hass}
+            .activeProfile=${this._activeProfile}
+            .profileTargets=${this.config?.profile_targets ?? {}}
+            .climateMode=${this._climateMode}
+            .nightModeEnabled=${this._nightModeEnabled}
+            .nightStart=${this._nightStart}
+            .nightEnd=${this._nightEnd}
+            .nightHeatDelta=${this._nightHeatDelta}
+            .nightCoolDelta=${this._nightCoolDelta}
+            .nightRampMinutes=${this._nightRampMinutes}
+            @setting-changed=${this._onComfortSettingChanged}
+          ></rs-comfort-section>
+          <rs-adaptive-comfort-section
+            .hass=${this.hass}
+            .settings=${this._adaptive}
+            .estimate=${this.config?.live?.adaptive_comfort ?? null}
+            .currentTemp=${this.config?.live?.current_temp ?? null}
+            @adaptive-changed=${this._onAdaptiveChanged}
+          ></rs-adaptive-comfort-section>
         </ha-card>`;
     }
   }
@@ -1190,31 +1218,6 @@ export class RsRoomDetail extends LitElement {
     const l = this.hass.language;
     const live = this.config?.live;
     return html`
-      <rs-list-card .heading=${localize("room.section.comfort", l)}>
-        <div class="fork-section">
-          <rs-comfort-section
-            .hass=${this.hass}
-            .activeProfile=${this._activeProfile}
-            .profileTargets=${this.config?.profile_targets ?? {}}
-            .climateMode=${this._climateMode}
-            .nightModeEnabled=${this._nightModeEnabled}
-            .nightStart=${this._nightStart}
-            .nightEnd=${this._nightEnd}
-            .nightHeatDelta=${this._nightHeatDelta}
-            .nightCoolDelta=${this._nightCoolDelta}
-            .nightRampMinutes=${this._nightRampMinutes}
-            @setting-changed=${this._onComfortSettingChanged}
-          ></rs-comfort-section>
-          <rs-adaptive-comfort-section
-            .hass=${this.hass}
-            .settings=${this._adaptive}
-            .estimate=${live?.adaptive_comfort ?? null}
-            .currentTemp=${live?.current_temp ?? null}
-            @adaptive-changed=${this._onAdaptiveChanged}
-          ></rs-adaptive-comfort-section>
-        </div>
-      </rs-list-card>
-
       <rs-list-card .heading=${localize("room.section.devices", l)}>
         ${this._editButton("devices")}
         <rs-device-section
