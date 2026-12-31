@@ -879,6 +879,13 @@ export class RsRoomDetail extends LitElement {
           l,
         ),
       },
+      {
+        id: "covers",
+        icon: "mdi:blinds-horizontal",
+        secondary: this._selectedCovers.size
+          ? localize("room.sum.covers", l, { count: String(this._selectedCovers.size) })
+          : localize("room.sum.not_set", l),
+      },
     ];
   }
 
@@ -1118,6 +1125,74 @@ export class RsRoomDetail extends LitElement {
           <div class="status">${this._renderDehumidifier(false)}</div>
           ${this._renderDehumidifier(true)}
         </ha-card>`;
+      case "covers":
+        return html`<ha-card class="editor">
+          ${this._renderHelp(html`
+            <div>
+              <b>${localize("covers.info.selection_title", l)}</b><br />
+              ${localize("covers.info.selection_body", l)}
+              <br /><br />
+              <b>${localize("covers.info.schedule_title", l)}</b><br />
+              ${localize("covers.info.schedule_body", l)}
+              <div class="yaml-block">
+                ${unsafeHTML(
+                  '<span class="yaml-key">schedule</span>:\n' +
+                    '  <span class="yaml-key">cover_evening</span>:\n' +
+                    '    <span class="yaml-key">name</span>: <span class="yaml-value">Cover Evening</span>\n' +
+                    '    <span class="yaml-key">monday</span>:\n' +
+                    '      - <span class="yaml-key">from</span>: <span class="yaml-value">"20:00:00"</span>\n' +
+                    '        <span class="yaml-key">to</span>: <span class="yaml-value">"06:00:00"</span>\n' +
+                    '        <span class="yaml-key">data</span>:\n' +
+                    '          <span class="yaml-key">position</span>: <span class="yaml-value">10</span>',
+                )}
+              </div>
+              <b>${localize("covers.info.solar_title", l)}</b><br />
+              ${localize("covers.info.solar_body", l)}
+              <br /><br />
+              <b>${localize("covers.info.night_title", l)}</b><br />
+              ${localize("covers.info.night_body", l)}
+              <br /><br />
+              <b>${localize("covers.info.override_title", l)}</b><br />
+              ${localize("covers.info.override_body", l)}
+              <br /><br />
+              <b>${localize("covers.info.priority_title", l)}</b><br />
+              ${localize("covers.info.priority_body", l)}
+              <br /><br />
+              <b>${localize("covers.info.entities_title", l)}</b><br />
+              ${localize("covers.info.entities_body", l)}
+            </div>
+          `)}
+          <rs-covers-section
+            @open-schedule-editor=${this._onOpenScheduleEditor}
+            .hass=${this.hass}
+            .area=${this.area}
+            .editing=${true}
+            .selectedCovers=${this._selectedCovers}
+            .autoEnabled=${this._coversAutoEnabled}
+            .deployThreshold=${this._coversDeployThreshold}
+            .minPosition=${this._coversMinPosition}
+            .overrideMinutes=${this._coversOverrideMinutes}
+            .coverSchedules=${this._coverSchedules}
+            .coverScheduleSelectorEntity=${this._coverScheduleSelectorEntity}
+            .activeCoverScheduleIndex=${this.config?.live?.active_cover_schedule_index ?? -1}
+            .nightClose=${this._coversNightClose}
+            .nightPosition=${this._coversNightPosition}
+            .snapDeploy=${this._coversSnapDeploy}
+            .forcedReason=${this.config?.live?.cover_forced_reason ?? ""}
+            .autoPaused=${this._optimisticCoverResume
+              ? false
+              : (this.config?.live?.cover_auto_paused ?? false)}
+            .overrideUntil=${this.config?.live?.cover_override_until ?? null}
+            .coverOrientations=${this._coverOrientations}
+            .nightCloseElevation=${this._coversNightCloseElevation}
+            .nightCloseOffsetMinutes=${this._coversNightCloseOffsetMinutes}
+            .outdoorMinTemp=${this._coversOutdoorMinTemp}
+            .coverMinPositions=${this._coverMinPositions}
+            @covers-toggle=${this._onCoversToggle}
+            @setting-changed=${this._onCoverSettingChanged}
+            @cover-resume-auto=${this._onCoverResumeAuto}
+          ></rs-covers-section>
+        </ha-card>`;
     }
   }
 
@@ -1333,25 +1408,6 @@ export class RsRoomDetail extends LitElement {
         ></rs-vacation-section>
       </rs-list-card>
 
-      <rs-list-card .heading=${localize("room.section.covers", l)}>
-        <rs-covers-section
-          .hass=${this.hass}
-          .rooms=${this.rooms}
-          .area=${this.area}
-          .editing=${false}
-          .selectedCovers=${this._selectedCovers}
-          .autoEnabled=${this._coversAutoEnabled}
-          .forcedReason=${live?.cover_forced_reason ?? ""}
-          .coverReason=${live?.cover_reason ?? ""}
-          .autoPaused=${this._optimisticCoverResume ? false : (live?.cover_auto_paused ?? false)}
-          .overrideUntil=${live?.cover_override_until ?? null}
-          .coverOrientations=${this._coverOrientations}
-          .coverMinPositions=${this._coverMinPositions}
-          @edit-click=${this._openEdit("covers")}
-          @cover-resume-auto=${this._onCoverResumeAuto}
-        ></rs-covers-section>
-      </rs-list-card>
-
       ${this._selectedTempSensor && this._devices.some((d) => d.type === "ac")
         ? html`<rs-list-card .heading=${localize("room.section.heat_source", l)}>
             ${this._editButton("heatSource")}
@@ -1431,79 +1487,6 @@ export class RsRoomDetail extends LitElement {
             .language=${this.hass.language}
             @vacation-changed=${this._onVacationChanged}
           ></rs-vacation-section>
-        </rs-edit-dialog>`;
-      case "covers":
-        return html`<rs-edit-dialog
-          open
-          icon="mdi:blinds-horizontal"
-          .heading=${localize("room.section.covers", lang)}
-          hasInfo
-          @rs-dialog-closed=${this._closeEdit}
-        >
-          ${this._error ? html`<div class="error" role="alert">${this._error}</div>` : nothing}
-          <div slot="info">
-            <b>${localize("covers.info.selection_title", lang)}</b><br />
-            ${localize("covers.info.selection_body", lang)}
-            <br /><br />
-            <b>${localize("covers.info.schedule_title", lang)}</b><br />
-            ${localize("covers.info.schedule_body", lang)}
-            <div class="yaml-block">
-              ${unsafeHTML(
-                '<span class="yaml-key">schedule</span>:\n' +
-                  '  <span class="yaml-key">cover_evening</span>:\n' +
-                  '    <span class="yaml-key">name</span>: <span class="yaml-value">Cover Evening</span>\n' +
-                  '    <span class="yaml-key">monday</span>:\n' +
-                  '      - <span class="yaml-key">from</span>: <span class="yaml-value">"20:00:00"</span>\n' +
-                  '        <span class="yaml-key">to</span>: <span class="yaml-value">"06:00:00"</span>\n' +
-                  '        <span class="yaml-key">data</span>:\n' +
-                  '          <span class="yaml-key">position</span>: <span class="yaml-value">10</span>',
-              )}
-            </div>
-            <b>${localize("covers.info.solar_title", lang)}</b><br />
-            ${localize("covers.info.solar_body", lang)}
-            <br /><br />
-            <b>${localize("covers.info.night_title", lang)}</b><br />
-            ${localize("covers.info.night_body", lang)}
-            <br /><br />
-            <b>${localize("covers.info.override_title", lang)}</b><br />
-            ${localize("covers.info.override_body", lang)}
-            <br /><br />
-            <b>${localize("covers.info.priority_title", lang)}</b><br />
-            ${localize("covers.info.priority_body", lang)}
-            <br /><br />
-            <b>${localize("covers.info.entities_title", lang)}</b><br />
-            ${localize("covers.info.entities_body", lang)}
-          </div>
-          <rs-covers-section
-            @open-schedule-editor=${this._onOpenScheduleEditor}
-            .hass=${this.hass}
-            .area=${this.area}
-            .editing=${true}
-            .selectedCovers=${this._selectedCovers}
-            .autoEnabled=${this._coversAutoEnabled}
-            .deployThreshold=${this._coversDeployThreshold}
-            .minPosition=${this._coversMinPosition}
-            .overrideMinutes=${this._coversOverrideMinutes}
-            .coverSchedules=${this._coverSchedules}
-            .coverScheduleSelectorEntity=${this._coverScheduleSelectorEntity}
-            .activeCoverScheduleIndex=${this.config?.live?.active_cover_schedule_index ?? -1}
-            .nightClose=${this._coversNightClose}
-            .nightPosition=${this._coversNightPosition}
-            .snapDeploy=${this._coversSnapDeploy}
-            .forcedReason=${this.config?.live?.cover_forced_reason ?? ""}
-            .autoPaused=${this._optimisticCoverResume
-              ? false
-              : (this.config?.live?.cover_auto_paused ?? false)}
-            .overrideUntil=${this.config?.live?.cover_override_until ?? null}
-            .coverOrientations=${this._coverOrientations}
-            .nightCloseElevation=${this._coversNightCloseElevation}
-            .nightCloseOffsetMinutes=${this._coversNightCloseOffsetMinutes}
-            .outdoorMinTemp=${this._coversOutdoorMinTemp}
-            .coverMinPositions=${this._coverMinPositions}
-            @covers-toggle=${this._onCoversToggle}
-            @setting-changed=${this._onCoverSettingChanged}
-            @cover-resume-auto=${this._onCoverResumeAuto}
-          ></rs-covers-section>
         </rs-edit-dialog>`;
       case "heatSource":
         return html`<rs-edit-dialog
