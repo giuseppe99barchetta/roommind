@@ -1,0 +1,200 @@
+{
+  "control": [
+    {
+      "type": "roommind/rooms/save",
+      "area_id": "sala",
+      "climate_control_enabled": false
+    }
+  ],
+  "mode": [
+    {
+      "type": "roommind/rooms/save",
+      "area_id": "sala",
+      "climate_mode": "heat_only"
+    }
+  ],
+  "schedule": [
+    {
+      "type": "roommind/rooms/save",
+      "area_id": "sala",
+      "schedules": []
+    }
+  ],
+  "temperatures": [
+    {
+      "type": "roommind/rooms/save",
+      "area_id": "sala",
+      "comfort_heat": 25,
+      "comfort_cool": 25
+    }
+  ],
+  "comfort": [
+    {
+      "type": "roommind/rooms/save",
+      "area_id": "sala",
+      "night_mode_enabled": true
+    }
+  ],
+  "devices": [
+    {
+      "type": "roommind/rooms/save",
+      "area_id": "sala",
+      "devices": [
+        {
+          "entity_id": "climate.trv",
+          "type": "trv",
+          "role": "auto"
+        }
+      ]
+    }
+  ],
+  "sensors": [
+    {
+      "type": "roommind/rooms/save",
+      "area_id": "sala",
+      "window_open_delay": 30
+    }
+  ],
+  "presence": [
+    {
+      "type": "roommind/rooms/save",
+      "area_id": "sala",
+      "ignore_presence": true
+    }
+  ],
+  "covers": [
+    {
+      "type": "roommind/rooms/save",
+      "area_id": "sala",
+      "covers": [
+        "cover.sala"
+      ]
+    }
+  ],
+  "heatSource": [
+    {
+      "type": "roommind/rooms/save",
+      "area_id": "sala",
+      "heat_source_orchestration": true
+    }
+  ],
+  "area": [
+    {
+      "type": "roommind/rooms/save",
+      "area_id": "sala",
+      "is_outdoor": true
+    }
+  ],
+  "name": [
+    {
+      "type": "roommind/rooms/save",
+      "area_id": "sala",
+      "display_name": "Den"
+    }
+  ],
+  "newRoom": [
+    {
+      "type": "roommind/rooms/save",
+      "area_id": "sala",
+      "devices": [
+        {
+          "entity_id": "climate.trv",
+          "type": "trv",
+          "role": "auto"
+        },
+        {
+          "entity_id": "climate.ac",
+          "type": "ac",
+          "role": "auto"
+        }
+      ],
+      "temperature_sensor": "",
+      "humidity_sensor": "",
+      "dehumidifier": null,
+      "humidity_comfort_enabled": false,
+      "humidity_target": 55,
+      "humidity_tolerance": 5,
+      "humidity_priority": "balanced",
+      "humidity_season_targets": {},
+      "occupancy_sensors": [],
+      "window_sensors": [],
+      "window_open_delay": 0,
+      "window_close_delay": 0,
+      "climate_mode": "auto",
+      "schedules": [],
+      "schedule_selector_entity": "",
+      "comfort_heat": 21,
+      "comfort_cool": 24,
+      "eco_heat": 17,
+      "eco_cool": 27,
+      "active_profile": "",
+      "night_mode_enabled": false,
+      "night_start": "22:00",
+      "night_end": "07:00",
+      "night_heat_delta": -0.5,
+      "night_cool_delta": 0.5,
+      "night_ramp_minutes": 60,
+      "presence_persons": [],
+      "display_name": "",
+      "covers": [],
+      "climate_control_enabled": true,
+      "keep_fan_only_on_window_open": true,
+      "preconditioning_enabled": true,
+      "residual_control_enabled": false,
+      "mold_f_rsi": 0.8,
+      "cold_alert_temperature": 15,
+      "cold_alert_minutes": 30,
+      "covers_auto_enabled": false,
+      "covers_deploy_threshold": 1.5,
+      "covers_min_position": 0,
+      "covers_override_minutes": 60,
+      "cover_schedules": [],
+      "cover_schedule_selector_entity": "",
+      "covers_night_close": false,
+      "covers_night_position": 0,
+      "covers_snap_deploy": false,
+      "cover_orientations": {},
+      "covers_night_close_elevation": 0,
+      "covers_night_close_offset_minutes": 0,
+      "covers_outdoor_min_temp": 10,
+      "cover_min_positions": {},
+      "ignore_presence": false,
+      "pet_comfort_enabled": true,
+      "pet_comfort_heat": null,
+      "pet_comfort_cool": null,
+      "pet_night_heat": null,
+      "pet_priority": false,
+      "vacation_heat": null,
+      "vacation_cool": null,
+      "adaptive_comfort_mode": "global",
+      "adaptive_comfort_sensitivity": 1,
+      "adaptive_comfort_max_offset": null,
+      "adaptive_comfort_exposure": [],
+      "adaptive_comfort_surface_sensor": "",
+      "is_outdoor": false,
+      "valve_protection_exclude": [],
+      "heat_source_orchestration": false,
+      "heat_source_primary_delta": 1.5,
+      "heat_source_outdoor_threshold": 5,
+      "heat_source_ac_min_outdoor": -15,
+      "native_heat_source": false,
+      "heat_source_boiler_outdoor_threshold": 2,
+      "heat_source_heat_pump_outdoor_threshold": 8,
+      "heat_source_hybrid_delta": 1.5,
+      "heat_source_strategy": "auto",
+      "capacity_priority": "normal",
+      "capacity_priority_entity": "",
+      "heat_source_fallback_unavailable": true,
+      "heat_source_fallback_outdoor": true,
+      "heat_source_fallback_power": false,
+      "heat_source_fallback_deficit": false,
+      "heat_source_fallback_response": false,
+      "heat_pump_power_watts": 0,
+      "co2_sensor": "",
+      "co2_threshold": 1000,
+      "voc_sensor": "",
+      "voc_threshold": null,
+      "ventilation_entity": ""
+    }
+  ]
+}
