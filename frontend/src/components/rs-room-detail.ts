@@ -886,6 +886,17 @@ export class RsRoomDetail extends LitElement {
           ? localize("room.sum.covers", l, { count: String(this._selectedCovers.size) })
           : localize("room.sum.not_set", l),
       },
+      {
+        id: "presence",
+        icon: "mdi:home-account",
+        secondary: this._ignorePresence
+          ? localize("room.sum.presence_ignored", l)
+          : this._selectedPresencePersons.length
+            ? localize("room.sum.persons", l, {
+                count: String(this._selectedPresencePersons.length),
+              })
+            : localize("room.sum.presence_house", l),
+      },
     ];
   }
 
@@ -1193,6 +1204,48 @@ export class RsRoomDetail extends LitElement {
             @cover-resume-auto=${this._onCoverResumeAuto}
           ></rs-covers-section>
         </ha-card>`;
+      case "presence":
+        return html`<ha-card class="editor">
+          ${this._renderHelp(html`
+            <div>
+              <b>${localize("presence.room_help_header", l)}</b><br />
+              ${localize("presence.room_help_body", l)}
+              <br /><br />
+              <b>${localize("presence.help_ignore_title", l)}</b><br />
+              ${localize("presence.help_ignore_body", l)}
+            </div>
+          `)}
+          <rs-presence-section
+            .hass=${this.hass}
+            .presenceEnabled=${this.presenceEnabled}
+            .presencePersons=${this.presencePersons}
+            .selectedPresencePersons=${this._selectedPresencePersons}
+            .ignorePresence=${this._ignorePresence}
+            .awayAction=${this.presenceAwayAction}
+            .editing=${true}
+            .language=${l}
+            @presence-persons-changed=${this._onPresencePersonsChanged}
+            @ignore-presence-changed=${this._onIgnorePresenceChanged}
+            @open-settings=${this._onOpenPresenceSettings}
+          ></rs-presence-section>
+          <rs-pet-section
+            .hass=${this.hass}
+            .pets=${this._pets}
+            .house=${this._isOutdoor ? null : this.petComfort}
+            .ignorePresence=${this._ignorePresence}
+            .editing=${true}
+            .language=${l}
+            @pets-changed=${this._onPetsChanged}
+          ></rs-pet-section>
+          <rs-vacation-section
+            .hass=${this.hass}
+            .vacation=${this._vacation}
+            .house=${this._isOutdoor ? null : this.vacationDefaults}
+            .editing=${true}
+            .language=${l}
+            @vacation-changed=${this._onVacationChanged}
+          ></rs-vacation-section>
+        </ha-card>`;
     }
   }
 
@@ -1376,38 +1429,6 @@ export class RsRoomDetail extends LitElement {
     const l = this.hass.language;
     const live = this.config?.live;
     return html`
-      <rs-list-card .heading=${localize("room.section.presence", l)}>
-        <rs-presence-section
-          .hass=${this.hass}
-          .presenceEnabled=${this.presenceEnabled}
-          .presencePersons=${this.presencePersons}
-          .selectedPresencePersons=${this._selectedPresencePersons}
-          .ignorePresence=${this._ignorePresence}
-          .awayAction=${this.presenceAwayAction}
-          .editing=${false}
-          .language=${l}
-          @edit-click=${this._openEdit("presence")}
-          @open-settings=${this._onOpenPresenceSettings}
-        ></rs-presence-section>
-        <rs-pet-section
-          .hass=${this.hass}
-          .pets=${this._pets}
-          .house=${this._isOutdoor ? null : this.petComfort}
-          .ignorePresence=${this._ignorePresence}
-          .editing=${false}
-          .language=${l}
-          @edit-click=${this._openEdit("presence")}
-        ></rs-pet-section>
-        <rs-vacation-section
-          .hass=${this.hass}
-          .vacation=${this._vacation}
-          .house=${this._isOutdoor ? null : this.vacationDefaults}
-          .editing=${false}
-          .language=${l}
-          @edit-click=${this._openEdit("presence")}
-        ></rs-vacation-section>
-      </rs-list-card>
-
       ${this._selectedTempSensor && this._devices.some((d) => d.type === "ac")
         ? html`<rs-list-card .heading=${localize("room.section.heat_source", l)}>
             ${this._editButton("heatSource")}
@@ -1442,52 +1463,6 @@ export class RsRoomDetail extends LitElement {
     const lang = this.hass.language;
 
     switch (this._editing) {
-      case "presence":
-        return html`<rs-edit-dialog
-          open
-          icon="mdi:home-account"
-          .heading=${localize("room.section.presence", lang)}
-          hasInfo
-          @rs-dialog-closed=${this._closeEdit}
-        >
-          <div slot="info">
-            <b>${localize("presence.room_help_header", lang)}</b><br />
-            ${localize("presence.room_help_body", lang)}
-            <br /><br />
-            <b>${localize("presence.help_ignore_title", lang)}</b><br />
-            ${localize("presence.help_ignore_body", lang)}
-          </div>
-          <rs-presence-section
-            .hass=${this.hass}
-            .presenceEnabled=${this.presenceEnabled}
-            .presencePersons=${this.presencePersons}
-            .selectedPresencePersons=${this._selectedPresencePersons}
-            .ignorePresence=${this._ignorePresence}
-            .awayAction=${this.presenceAwayAction}
-            .editing=${true}
-            .language=${this.hass.language}
-            @presence-persons-changed=${this._onPresencePersonsChanged}
-            @ignore-presence-changed=${this._onIgnorePresenceChanged}
-            @open-settings=${this._onOpenPresenceSettings}
-          ></rs-presence-section>
-          <rs-pet-section
-            .hass=${this.hass}
-            .pets=${this._pets}
-            .house=${this._isOutdoor ? null : this.petComfort}
-            .ignorePresence=${this._ignorePresence}
-            .editing=${true}
-            .language=${this.hass.language}
-            @pets-changed=${this._onPetsChanged}
-          ></rs-pet-section>
-          <rs-vacation-section
-            .hass=${this.hass}
-            .vacation=${this._vacation}
-            .house=${this._isOutdoor ? null : this.vacationDefaults}
-            .editing=${true}
-            .language=${this.hass.language}
-            @vacation-changed=${this._onVacationChanged}
-          ></rs-vacation-section>
-        </rs-edit-dialog>`;
       case "heatSource":
         return html`<rs-edit-dialog
           open

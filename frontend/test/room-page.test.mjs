@@ -189,10 +189,9 @@ test("the room page hands the panel's vacation and control mode to the hero", ()
   assert.equal(binding(tpl, "<rs-room-hero", ".outdoorTemp"), 3);
 });
 
-test("the presence edit dialog's settings link navigates", () => {
+test("the presence page's settings link navigates", () => {
   const detail = roomDetail();
-  detail._editing = "presence";
-  const handler = binding(detail._renderEditDialog(), "<rs-presence-section", "@open-settings");
+  const handler = binding(detail._renderSection("presence"), "<rs-presence-section", "@open-settings");
   assert.equal(typeof handler, "function");
 });
 
