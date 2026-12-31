@@ -17,6 +17,13 @@ export function toCelsius(display: number, hass: HomeAssistant): number {
   return usesFahrenheit(hass) ? ((display - 32) * 5) / 9 : display;
 }
 
+/** A sensor reading in °C: its own unit, else Home Assistant's (as the backend's temp_utils). */
+export function sensorToCelsius(value: number, entityId: string, hass: HomeAssistant): number {
+  const unit = hass.states[entityId]?.attributes?.unit_of_measurement;
+  if (!unit) return toCelsius(value, hass);
+  return unit === "°F" ? ((value - 32) * 5) / 9 : value;
+}
+
 export function toDisplayDelta(celsiusDelta: number, hass: HomeAssistant): number {
   return usesFahrenheit(hass) ? (celsiusDelta * 9) / 5 : celsiusDelta;
 }

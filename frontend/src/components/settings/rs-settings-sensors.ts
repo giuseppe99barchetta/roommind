@@ -6,8 +6,8 @@ import { RsSettingsBase } from "./rs-settings-base";
 import { customElement, property } from "lit/decorators.js";
 import type { HomeAssistant, HassEntity } from "../../types";
 import { localize } from "../../utils/localize";
-import { tempUnit } from "../../utils/temperature";
-import { formatNumber, formatPercent } from "../../utils/format";
+import { formatTempLocale, sensorToCelsius, tempUnit } from "../../utils/temperature";
+import { formatPercent } from "../../utils/format";
 
 @customElement("rs-settings-sensors")
 export class RsSettingsSensors extends RsSettingsBase {
@@ -29,7 +29,7 @@ export class RsSettingsSensors extends RsSettingsBase {
     const state = this.hass.states[entityId];
     if (!state || state.state === "unavailable" || state.state === "unknown") return null;
     const val = parseFloat(state.state);
-    return isNaN(val) ? null : Math.round(val * 10) / 10;
+    return isNaN(val) ? null : val;
   }
 
   render() {
@@ -60,7 +60,7 @@ export class RsSettingsSensors extends RsSettingsBase {
             ${outdoorTemp !== null
               ? html`<div class="current-value">
                   ${localize("settings.outdoor_current", l, {
-                    temp: `${formatNumber(outdoorTemp, this.hass, 1)}\u00a0${tempUnit(this.hass)}`,
+                    temp: `${formatTempLocale(sensorToCelsius(outdoorTemp, this.outdoorTempSensor, this.hass), this.hass)}\u00a0${tempUnit(this.hass)}`,
                   })}
                 </div>`
               : this.outdoorTempSensor

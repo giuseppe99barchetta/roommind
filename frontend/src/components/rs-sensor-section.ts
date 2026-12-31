@@ -4,7 +4,7 @@ import type { HomeAssistant, HassArea, RoomLiveData } from "../types";
 import { getEntitiesForArea } from "../utils/room-state";
 import { localize } from "../utils/localize";
 import { getSelectValue, openEntityInfo } from "../utils/events";
-import { tempUnit } from "../utils/temperature";
+import { formatTempLocale, sensorToCelsius, tempUnit } from "../utils/temperature";
 import { formatNumber, formatPercent } from "../utils/format";
 import { tokens } from "../styles/tokens";
 import { inputStyles } from "../styles/input-styles";
@@ -295,7 +295,7 @@ export class RsSensorSection extends LitElement {
     ></rs-list-row>`;
   }
 
-  /** Reading of a temperature sensor or climate entity, already in Home Assistant's unit. */
+  /** A climate reading is already in Home Assistant's unit, a sensor's is in its own. */
   private _tempValue(entityId: string): string {
     const st = this.hass.states[entityId];
     const raw = entityId.startsWith("climate.") ? st?.attributes?.current_temperature : st?.state;
@@ -303,7 +303,10 @@ export class RsSensorSection extends LitElement {
     if (raw == null || raw === "" || !Number.isFinite(num)) {
       return st ? localize("detail.devices.unavailable", this.hass.language) : "";
     }
-    return `${formatNumber(num, this.hass, 1)}\u00a0${tempUnit(this.hass)}`;
+    const shown = entityId.startsWith("climate.")
+      ? formatNumber(num, this.hass, 1)
+      : formatTempLocale(sensorToCelsius(num, entityId, this.hass), this.hass);
+    return `${shown}\u00a0${tempUnit(this.hass)}`;
   }
 
   private _humidityValue(entityId: string): string {

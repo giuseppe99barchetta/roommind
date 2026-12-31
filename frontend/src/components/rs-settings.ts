@@ -30,7 +30,7 @@ import {
 } from "./settings/settings-categories";
 import { tokens } from "../styles/tokens";
 import { formatNumber, formatPercent } from "../utils/format";
-import { formatTempLocale, tempUnit, toCelsius } from "../utils/temperature";
+import { formatTempLocale, sensorToCelsius, tempUnit } from "../utils/temperature";
 import { DEFAULT_COLD_ALERT_TEMPERATURE, DEFAULT_GAS_KWH_PER_M3 } from "../utils/constants";
 import { learningRoomIds } from "../utils/learning";
 import { PET_DEFAULTS, petSettings, type PetSettings } from "../utils/pet-settings";
@@ -645,16 +645,8 @@ export class RsSettings extends LitElement {
         const parts: string[] = [];
         if (this._outdoorTempSensor) {
           const v = this._sensorValue(this._outdoorTempSensor);
-          // As the backend reads it (temp_utils): the sensor's own unit, else Home Assistant's
-          const unit = this.hass.states[this._outdoorTempSensor]?.attributes?.unit_of_measurement;
           const celsius =
-            v === null
-              ? null
-              : unit
-                ? unit === "°F"
-                  ? ((v - 32) * 5) / 9
-                  : v
-                : toCelsius(v, this.hass);
+            v === null ? null : sensorToCelsius(v, this._outdoorTempSensor, this.hass);
           parts.push(
             celsius === null
               ? localize("settings.summary.outdoor_waiting", l)
