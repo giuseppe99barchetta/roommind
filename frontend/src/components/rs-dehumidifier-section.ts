@@ -1280,17 +1280,6 @@ export class RsDehumidifierSection extends LitElement {
             )}
           </p>`
         : nothing}
-      <button
-        class="configure"
-        type="button"
-        @click=${() =>
-          this.dispatchEvent(new CustomEvent("edit-click", { bubbles: true, composed: true }))}
-      >
-        <ha-icon icon=${this.config || devices.length ? "mdi:tune-variant" : "mdi:plus"}></ha-icon>
-        ${this._label(
-          this.config || devices.length ? "dehumidifier.configure" : "dehumidifier.add",
-        )}
-      </button>
     </div>`;
   }
 }

@@ -871,6 +871,14 @@ export class RsRoomDetail extends LitElement {
           localize("room.sum.windows", l, { count: String(this._selectedWindowSensors.size) }),
         ].join(" · "),
       },
+      {
+        id: "humidity",
+        icon: "mdi:water-percent",
+        secondary: localize(
+          this._dehumidifier ? "room.sum.dehumidifier" : "room.sum.no_dehumidifier",
+          l,
+        ),
+      },
     ];
   }
 
@@ -1105,6 +1113,11 @@ export class RsRoomDetail extends LitElement {
             @sensor-changed=${this._onSensorChanged}
           ></rs-sensor-section>
         </ha-card>`;
+      case "humidity":
+        return html`<ha-card class="editor">
+          <div class="status">${this._renderDehumidifier(false)}</div>
+          ${this._renderDehumidifier(true)}
+        </ha-card>`;
     }
   }
 
@@ -1288,11 +1301,6 @@ export class RsRoomDetail extends LitElement {
     const l = this.hass.language;
     const live = this.config?.live;
     return html`
-      <rs-list-card .heading=${localize("dehumidifier.title", l)}>
-        ${this._editButton("dehumidifier")}
-        <div class="fork-section">${this._renderDehumidifier(false)}</div>
-      </rs-list-card>
-
       <rs-list-card .heading=${localize("room.section.presence", l)}>
         <rs-presence-section
           .hass=${this.hass}
@@ -1378,15 +1386,6 @@ export class RsRoomDetail extends LitElement {
     const lang = this.hass.language;
 
     switch (this._editing) {
-      case "dehumidifier":
-        return html`<rs-edit-dialog
-          open
-          icon="mdi:air-humidifier"
-          .heading=${localize("dehumidifier.title", lang)}
-          @rs-dialog-closed=${this._closeEdit}
-        >
-          ${this._renderDehumidifier(true)}
-        </rs-edit-dialog>`;
       case "presence":
         return html`<rs-edit-dialog
           open
