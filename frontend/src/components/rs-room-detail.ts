@@ -237,6 +237,9 @@ export class RsRoomDetail extends LitElement {
     .mode {
       padding: 4px 16px 16px;
     }
+    .choice {
+      padding: 0 16px 16px;
+    }
     .mode-label,
     .mode-desc {
       font-size: 13px;

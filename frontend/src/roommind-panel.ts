@@ -49,6 +49,8 @@ export class RoomMindPanel extends LitElement {
   @state() private _rooms: Record<string, RoomConfig> = {};
   @state() private _roomsWithoutArea: RoomWithoutArea[] = [];
   @state() private _roomsLoaded = false;
+  /** rooms/list failed and no earlier answer is on screen. */
+  @state() private _loadError = false;
   @state() private _selectedAreaId: string | null = null;
   @state() private _analyticsRoom = "";
   @state() private _vacationActive = false;
@@ -178,7 +180,7 @@ export class RoomMindPanel extends LitElement {
     }
 
     .toolbar ha-icon-button {
-      color: var(--app-header-text-color, var(--primary-text-color));
+      color: var(--primary-text-color);
     }
 
     .save-indicator {
@@ -291,6 +293,12 @@ export class RoomMindPanel extends LitElement {
       .content {
         padding: 20px 14px 58px;
       }
+    }
+
+    .load-error {
+      max-width: 480px;
+      margin: 0 auto;
+      text-align: center;
     }
 
     .placeholder {
@@ -596,13 +604,19 @@ export class RoomMindPanel extends LitElement {
         ${inDetail && !inSchedule && this._rooms[this._selectedAreaId!]
           ? html`<ha-icon-button
                 .path=${CHART_PATH}
+                aria-label=${localize("panel.open_analytics", l)}
                 @click=${this._onGoToAnalytics}
               ></ha-icon-button
-              ><ha-icon-button .path=${DELETE_PATH} @click=${this._onDeleteRoom}></ha-icon-button>`
+              ><ha-icon-button
+                .path=${DELETE_PATH}
+                aria-label=${localize("panel.delete_room", l)}
+                @click=${this._onDeleteRoom}
+              ></ha-icon-button>`
           : nothing}
         ${!inDetail && this._activeTab === "analytics" && this._analyticsRoom
           ? html`<ha-icon-button
               .path=${THERMOMETER_PATH}
+              aria-label=${localize("panel.open_room", l)}
               @click=${this._onGoToRoomFromAnalytics}
             ></ha-icon-button>`
           : nothing}
@@ -643,6 +657,14 @@ export class RoomMindPanel extends LitElement {
   }
 
   private _renderTab() {
+    // Never show rooms as "not configured" when the list could not be read
+    if (this._loadError && this._activeTab !== "statistics") {
+      const l = this.hass.language;
+      return html`<div class="load-error" role="alert">
+        <p>${localize("panel.load_failed", l)}</p>
+        <ha-button @click=${this._retryLoad}>${localize("common.retry", l)}</ha-button>
+      </div>`;
+    }
     if (this._scheduleEntity && this._roomsLoaded) {
       return html`<rs-schedule-editor
         .hass=${this.hass}
@@ -813,6 +835,11 @@ export class RoomMindPanel extends LitElement {
     this._navigateBack("/settings");
   };
 
+  private _retryLoad() {
+    this._loadError = false;
+    void this._loadRooms();
+  }
+
   private async _loadRooms() {
     if (!this.hass) return;
     // A layout edit made while this request is out wins over its (older) layout fields
@@ -872,11 +899,13 @@ export class RoomMindPanel extends LitElement {
       this._presencePersons = result.presence_persons ?? [];
       this._presenceAwayAction = result.presence_away_action ?? "eco";
       this._scheduleOffAction = result.schedule_off_action ?? "eco";
+      this._roomsLoaded = true;
+      this._loadError = false;
     } catch (err) {
       // eslint-disable-next-line no-console
       console.debug("[RoomMind] loadRooms:", err);
-    } finally {
-      this._roomsLoaded = true;
+      // A failed refresh keeps what is on screen; the 5 s poll keeps trying
+      if (!this._roomsLoaded) this._loadError = true;
     }
   }
 
@@ -1244,7 +1273,7 @@ export class RoomMindPanel extends LitElement {
   }
 
   updated(changedProps: Map<string, unknown>) {
-    if (changedProps.has("hass") && this.hass && !this._roomsLoaded) {
+    if (changedProps.has("hass") && this.hass && !this._roomsLoaded && !this._loadError) {
       this._loadRooms();
     }
     if (changedProps.has("hass") && this.hass?.connection && !this._boundConnectionReady) {

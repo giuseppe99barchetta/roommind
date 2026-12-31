@@ -2258,5 +2258,9 @@
   "vacation.room_cool_eco": "Vuoto: raffrescamento eco della stanza",
   "vacation.room_cool_off": "Ora senza effetto: il raffrescamento in vacanza è spento nelle impostazioni",
   "detail.reason.vacation_mold": "{offset} contro la muffa",
-  "vacation.room_note": "Vale anche con la presenza spenta o ignorata."
+  "vacation.room_note": "Vale anche con la presenza spenta o ignorata.",
+  "panel.load_failed": "Impossibile caricare le stanze.",
+  "panel.open_analytics": "Apri l'andamento della stanza",
+  "panel.delete_room": "Elimina stanza",
+  "panel.open_room": "Apri la stanza"
 }

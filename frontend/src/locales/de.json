@@ -2258,5 +2258,9 @@
   "vacation.room_cool_eco": "Leer: Eco-Kühltemperatur des Raums",
   "vacation.room_cool_off": "Derzeit ohne Wirkung: Kühlen im Urlaub ist in den Einstellungen aus",
   "detail.reason.vacation_mold": "{offset} gegen Schimmel",
-  "vacation.room_note": "Gilt auch, wenn die Anwesenheit aus ist oder ignoriert wird."
+  "vacation.room_note": "Gilt auch, wenn die Anwesenheit aus ist oder ignoriert wird.",
+  "panel.load_failed": "Die Räume konnten nicht geladen werden.",
+  "panel.open_analytics": "Verlauf dieses Raums öffnen",
+  "panel.delete_room": "Raum löschen",
+  "panel.open_room": "Raum öffnen"
 }

@@ -2258,5 +2258,9 @@
   "vacation.room_cool_eco": "Vide : température éco de refroidissement de la pièce",
   "vacation.room_cool_off": "Sans effet : la climatisation pendant les vacances est désactivée dans les paramètres",
   "detail.reason.vacation_mold": "{offset} contre la moisissure",
-  "vacation.room_note": "S'applique aussi quand la présence est désactivée ou ignorée."
+  "vacation.room_note": "S'applique aussi quand la présence est désactivée ou ignorée.",
+  "panel.load_failed": "Impossible de charger les pièces.",
+  "panel.open_analytics": "Ouvrir l'évolution de cette pièce",
+  "panel.delete_room": "Supprimer la pièce",
+  "panel.open_room": "Ouvrir la pièce"
 }

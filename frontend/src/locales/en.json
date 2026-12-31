@@ -2258,5 +2258,9 @@
   "vacation.room_cool_eco": "Empty: the room's eco cooling",
   "vacation.room_cool_off": "No effect now: cooling during vacation is off in the settings",
   "detail.reason.vacation_mold": "{offset} against mold",
-  "vacation.room_note": "Also applies while presence is off or ignored."
+  "vacation.room_note": "Also applies while presence is off or ignored.",
+  "panel.load_failed": "Could not load the rooms.",
+  "panel.open_analytics": "Open this room's trends",
+  "panel.delete_room": "Delete room",
+  "panel.open_room": "Open room"
 }
