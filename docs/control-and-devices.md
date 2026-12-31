@@ -538,7 +538,7 @@ Each room can send an alert when it stays below a temperature (default 15 °C) f
 
 ## Heating Statistics
 
-The **Statistics** tab covers the last 7, 14, 30 or 90 days, including today, and compares them with the same number of days before. Recording starts with the first version that has this page. Earlier days cannot be added.
+The **System** view under **Trends** covers the last 7, 14, 30 or 90 days, including today, and compares them with the same number of days before. Recording starts with the first version that has this page. Earlier days cannot be added.
 
 | Figure | Meaning |
 | --- | --- |
