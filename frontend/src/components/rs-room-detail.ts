@@ -860,6 +860,17 @@ export class RsRoomDetail extends LitElement {
           ? localize("room.sum.devices", l, { count: String(this._devices.length) })
           : localize("room.sum.not_set", l),
       },
+      {
+        id: "sensors",
+        icon: "mdi:thermometer",
+        secondary: [
+          localize(
+            this._selectedTempSensor ? "room.sum.temp_sensor" : "room.sum.no_temp_sensor",
+            l,
+          ),
+          localize("room.sum.windows", l, { count: String(this._selectedWindowSensors.size) }),
+        ].join(" · "),
+      },
     ];
   }
 
@@ -1066,6 +1077,34 @@ export class RsRoomDetail extends LitElement {
             @valve-protection-exclude-toggle=${this._onValveProtectionExcludeToggle}
           ></rs-device-section>
         </ha-card>`;
+      case "sensors":
+        return html`<ha-card class="editor">
+          <rs-sensor-section
+            .hass=${this.hass}
+            .area=${this.area}
+            .editing=${true}
+            .temperatureSensor=${this._selectedTempSensor}
+            .humiditySensor=${this._selectedHumiditySensor}
+            .occupancySensors=${this._selectedOccupancySensors}
+            .windowSensors=${this._selectedWindowSensors}
+            .windowOpenDelay=${this._windowOpenDelay}
+            .windowCloseDelay=${this._windowCloseDelay}
+            .keepFanOnlyOnWindowOpen=${this._keepFanOnlyOnWindowOpen}
+            .moldFRsi=${this._moldFRsi}
+            .coldAlertTemperature=${this._coldAlertTemperature}
+            .coldAlertMinutes=${this._coldAlertMinutes}
+            .co2Sensor=${this._airQuality.co2_sensor}
+            .co2Threshold=${this._airQuality.co2_threshold}
+            .vocSensor=${this._airQuality.voc_sensor}
+            .vocThreshold=${this._airQuality.voc_threshold}
+            .ventilationEntity=${this._airQuality.ventilation_entity}
+            .live=${this.config?.live}
+            .outdoor=${!!this.config?.is_outdoor}
+            .heatingSystemType=${resolveHeatingSystemType(this._devices)}
+            .language=${l}
+            @sensor-changed=${this._onSensorChanged}
+          ></rs-sensor-section>
+        </ha-card>`;
     }
   }
 
@@ -1254,35 +1293,6 @@ export class RsRoomDetail extends LitElement {
         <div class="fork-section">${this._renderDehumidifier(false)}</div>
       </rs-list-card>
 
-      <rs-list-card .heading=${localize("room.section.sensors", l)}>
-        ${this._editButton("sensors")}
-        <rs-sensor-section
-          .hass=${this.hass}
-          .area=${this.area}
-          .editing=${false}
-          .temperatureSensor=${this._selectedTempSensor}
-          .humiditySensor=${this._selectedHumiditySensor}
-          .occupancySensors=${this._selectedOccupancySensors}
-          .windowSensors=${this._selectedWindowSensors}
-          .windowOpenDelay=${this._windowOpenDelay}
-          .windowCloseDelay=${this._windowCloseDelay}
-          .keepFanOnlyOnWindowOpen=${this._keepFanOnlyOnWindowOpen}
-          .moldFRsi=${this._moldFRsi}
-          .coldAlertTemperature=${this._coldAlertTemperature}
-          .coldAlertMinutes=${this._coldAlertMinutes}
-          .co2Sensor=${this._airQuality.co2_sensor}
-          .co2Threshold=${this._airQuality.co2_threshold}
-          .vocSensor=${this._airQuality.voc_sensor}
-          .vocThreshold=${this._airQuality.voc_threshold}
-          .ventilationEntity=${this._airQuality.ventilation_entity}
-          .live=${live}
-          .outdoor=${!!this.config?.is_outdoor}
-          .heatingSystemType=${resolveHeatingSystemType(this._devices)}
-          .language=${l}
-          @edit-click=${this._onSectionEditClick("sensors")}
-        ></rs-sensor-section>
-      </rs-list-card>
-
       <rs-list-card .heading=${localize("room.section.presence", l)}>
         <rs-presence-section
           .hass=${this.hass}
@@ -1376,39 +1386,6 @@ export class RsRoomDetail extends LitElement {
           @rs-dialog-closed=${this._closeEdit}
         >
           ${this._renderDehumidifier(true)}
-        </rs-edit-dialog>`;
-      case "sensors":
-        return html`<rs-edit-dialog
-          open
-          icon="mdi:thermometer"
-          .heading=${localize("room.section.sensors", lang)}
-          @rs-dialog-closed=${this._closeEdit}
-        >
-          <rs-sensor-section
-            .hass=${this.hass}
-            .area=${this.area}
-            .editing=${true}
-            .temperatureSensor=${this._selectedTempSensor}
-            .humiditySensor=${this._selectedHumiditySensor}
-            .occupancySensors=${this._selectedOccupancySensors}
-            .windowSensors=${this._selectedWindowSensors}
-            .windowOpenDelay=${this._windowOpenDelay}
-            .windowCloseDelay=${this._windowCloseDelay}
-            .keepFanOnlyOnWindowOpen=${this._keepFanOnlyOnWindowOpen}
-            .moldFRsi=${this._moldFRsi}
-            .coldAlertTemperature=${this._coldAlertTemperature}
-            .coldAlertMinutes=${this._coldAlertMinutes}
-            .co2Sensor=${this._airQuality.co2_sensor}
-            .co2Threshold=${this._airQuality.co2_threshold}
-            .vocSensor=${this._airQuality.voc_sensor}
-            .vocThreshold=${this._airQuality.voc_threshold}
-            .ventilationEntity=${this._airQuality.ventilation_entity}
-            .live=${this.config?.live}
-            .outdoor=${!!this.config?.is_outdoor}
-            .heatingSystemType=${resolveHeatingSystemType(this._devices)}
-            .language=${this.hass.language}
-            @sensor-changed=${this._onSensorChanged}
-          ></rs-sensor-section>
         </rs-edit-dialog>`;
       case "presence":
         return html`<rs-edit-dialog
