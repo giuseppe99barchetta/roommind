@@ -226,12 +226,9 @@ test("the schedule card sends no pre-heat, follow-device, price or editor event;
   assert.equal(parts.includes("price"), false);
 });
 
-test("comfort/eco from the temperatures dialog and the schedule toggles land in the payload", () => {
+test("comfort/eco from the schedule page and the schedule toggles land in the payload", () => {
   const detail = roomDetail();
-  detail._onScheduleEditClick({ stopPropagation() {}, detail: { part: "temperatures" } });
-  assert.equal(detail._editing, "temperatures");
-  const dialog = detail._renderEditDialog();
-  assert.ok(flat(dialog).includes("<rs-target-temps"), "temperatures dialog");
+  assert.ok(flat(detail._renderSection("schedule")).includes("<rs-target-temps"), "temperatures");
   detail._onComfortHeatChanged({ detail: { value: 22.5 } });
   detail._onEcoCoolChanged({ detail: { value: 28 } });
   detail._onPreconditioningToggle({ detail: true });

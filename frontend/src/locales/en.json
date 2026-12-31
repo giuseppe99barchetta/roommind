@@ -2264,5 +2264,21 @@
   "room.section.control": "Control",
   "room.configure": "Set up the room",
   "room.control_on": "On",
-  "room.control_off": "Off"
+  "room.control_off": "Off",
+  "room.help": "Help",
+  "room.sum.not_set": "Not set up",
+  "room.sum.night_on": "Night setback on",
+  "room.sum.night_off": "No night setback",
+  "room.sum.dehumidifier": "Dehumidifier",
+  "room.sum.no_dehumidifier": "No dehumidifier",
+  "room.sum.devices": "Devices: {count}",
+  "room.sum.windows": "Windows: {count}",
+  "room.sum.temp_sensor": "Temperature sensor",
+  "room.sum.no_temp_sensor": "No temperature sensor",
+  "room.sum.covers": "Covers: {count}",
+  "room.sum.persons": "People: {count}",
+  "room.sum.presence_ignored": "Presence ignored",
+  "room.sum.presence_house": "Like the house",
+  "room.sum.indoor": "Indoor room",
+  "room.sum.outdoor": "Outdoor area"
 }

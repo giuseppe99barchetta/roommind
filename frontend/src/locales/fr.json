@@ -2264,5 +2264,21 @@
   "room.section.control": "Contrôle",
   "room.configure": "Configurer la pièce",
   "room.control_on": "Actif",
-  "room.control_off": "Désactivé"
+  "room.control_off": "Désactivé",
+  "room.help": "Aide",
+  "room.sum.not_set": "Non configuré",
+  "room.sum.night_on": "Réduction de nuit active",
+  "room.sum.night_off": "Sans réduction de nuit",
+  "room.sum.dehumidifier": "Déshumidificateur",
+  "room.sum.no_dehumidifier": "Sans déshumidificateur",
+  "room.sum.devices": "Appareils : {count}",
+  "room.sum.windows": "Fenêtres : {count}",
+  "room.sum.temp_sensor": "Capteur de température",
+  "room.sum.no_temp_sensor": "Sans capteur de température",
+  "room.sum.covers": "Volets : {count}",
+  "room.sum.persons": "Personnes : {count}",
+  "room.sum.presence_ignored": "Présence ignorée",
+  "room.sum.presence_house": "Comme la maison",
+  "room.sum.indoor": "Pièce intérieure",
+  "room.sum.outdoor": "Zone extérieure"
 }

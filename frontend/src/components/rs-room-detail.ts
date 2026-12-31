@@ -57,6 +57,7 @@ import "./shared/rs-segmented";
 import "./shared/rs-icon-button";
 import type { EffectiveOverride } from "../utils/override";
 import { heatSourceStatus } from "../utils/heat-source-status";
+import { formatTempLocale } from "../utils/temperature";
 import { localize, type TranslationKey } from "../utils/localize";
 import { fireSaveStatus } from "../utils/events";
 import { ROOM_SECTIONS, type RoomSection } from "../utils/room-sections";
@@ -219,6 +220,22 @@ export class RsRoomDetail extends LitElement {
       padding: 0 var(--rs-space-4) var(--rs-space-4);
     }
 
+    .editor {
+      display: block;
+      padding: var(--rs-space-4, 16px);
+    }
+    .help {
+      margin-bottom: 12px;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .help summary {
+      min-height: 44px;
+      display: flex;
+      align-items: center;
+      cursor: pointer;
+      color: var(--primary-color);
+    }
     .layout:focus,
     .section:focus {
       outline: none;
@@ -845,6 +862,14 @@ export class RsRoomDetail extends LitElement {
           localize(`mode.${this._climateMode}`, l),
         ].join(" · "),
       },
+      {
+        id: "schedule",
+        icon: "mdi:calendar-clock",
+        secondary: [
+          `${localize("override.comfort", l)} ${formatTempLocale(this._comfortHeat, this.hass, 0, 1)}°`,
+          `${localize("override.eco", l)} ${formatTempLocale(this._ecoHeat, this.hass, 0, 1)}°`,
+        ].join(" · "),
+      },
     ];
   }
 
@@ -875,11 +900,121 @@ export class RsRoomDetail extends LitElement {
   }
 
   private _renderSection(section: RoomSection) {
+    const l = this.hass.language;
     switch (section) {
       case "control":
         return html`${this._renderControlCard()}
         ${this.config && this._devices.length ? this._renderHeatChoice() : nothing}`;
+      case "schedule":
+        return html`<ha-card class="editor">
+          ${this._renderHelp(html`
+            <div>
+              <p><strong>${localize("schedule.help_temps_title", l)}</strong></p>
+              <p>${localize("schedule.help_temps", l)}</p>
+              <ol style="margin: 4px 0 0 0; padding-left: 20px; line-height: 1.8">
+                <li>${unsafeHTML(localize("schedule.help_temps_1", l))}</li>
+                <li>${unsafeHTML(localize("schedule.help_temps_2", l))}</li>
+                <li>${unsafeHTML(localize("schedule.help_temps_3", l))}</li>
+                <li>${unsafeHTML(localize("schedule.help_temps_4", l))}</li>
+              </ol>
+              <p style="margin-top: 12px">
+                <strong>${localize("schedule.help_block_title", l)}</strong>
+              </p>
+              <p>${unsafeHTML(localize("schedule.help_block", l))}</p>
+              <div class="yaml-block">
+                ${unsafeHTML(
+                  '<span class="yaml-key">schedule</span>:\n' +
+                    '  <span class="yaml-key">living_room_heating</span>:\n' +
+                    '    <span class="yaml-key">name</span>: <span class="yaml-value">Living Room Heating</span>\n' +
+                    '    <span class="yaml-key">monday</span>:\n' +
+                    '      - <span class="yaml-key">from</span>: <span class="yaml-value">"06:00:00"</span>\n' +
+                    '        <span class="yaml-key">to</span>: <span class="yaml-value">"08:00:00"</span>\n' +
+                    '        <span class="yaml-key">data</span>:\n' +
+                    '          <span class="yaml-key">temperature</span>: <span class="yaml-value">23</span>\n' +
+                    '      - <span class="yaml-key">from</span>: <span class="yaml-value">"17:00:00"</span>\n' +
+                    '        <span class="yaml-key">to</span>: <span class="yaml-value">"22:00:00"</span>\n' +
+                    '        <span class="yaml-key">data</span>:\n' +
+                    '          <span class="yaml-key">temperature</span>: <span class="yaml-value">21.5</span>',
+                )}
+              </div>
+              <p style="margin-top: 8px">${unsafeHTML(localize("schedule.help_block_note", l))}</p>
+              <p style="margin-top: 12px">
+                <strong>${localize("schedule.help_split_title", l)}</strong>
+              </p>
+              <p>${unsafeHTML(localize("schedule.help_split", l))}</p>
+              <div class="yaml-block">
+                ${unsafeHTML(
+                  '- <span class="yaml-key">from</span>: <span class="yaml-value">"06:00:00"</span>\n' +
+                    '  <span class="yaml-key">to</span>: <span class="yaml-value">"08:00:00"</span>\n' +
+                    '  <span class="yaml-key">data</span>:\n' +
+                    '    <span class="yaml-key">heat_temperature</span>: <span class="yaml-value">21</span>\n' +
+                    '    <span class="yaml-key">cool_temperature</span>: <span class="yaml-value">24</span>',
+                )}
+              </div>
+              <p style="margin-top: 8px">${unsafeHTML(localize("schedule.help_split_note", l))}</p>
+              <p style="margin-top: 12px">
+                <strong>${localize("schedule.help_multi_title", l)}</strong>
+              </p>
+              <p>${unsafeHTML(localize("schedule.help_multi", l))}</p>
+            </div>
+          `)}
+          <rs-schedule-settings
+            .hass=${this.hass}
+            .schedules=${this._schedules}
+            .scheduleSelectorEntity=${this._scheduleSelectorEntity}
+            .activeScheduleIndex=${this.config?.live?.active_schedule_index ?? -1}
+            .comfortHeat=${this._comfortHeat}
+            .comfortCool=${this._comfortCool}
+            .ecoHeat=${this._ecoHeat}
+            .ecoCool=${this._ecoCool}
+            .climateMode=${this._climateMode}
+            .scheduleTempWarnings=${this.config?.live?.schedule_temp_warnings ?? []}
+            .scheduleOffAction=${this.scheduleOffAction}
+            .rooms=${this.rooms}
+            .roomId=${this.area.area_id}
+            .roomName=${this._displayName || this.area.name}
+            .editing=${true}
+            @schedules-changed=${this._onSchedulesChanged}
+            @schedule-selector-changed=${this._onScheduleSelectorChanged}
+            @open-schedule-editor=${this._onOpenScheduleEditor}
+          ></rs-schedule-settings>
+          <rs-toggle-row
+            .label=${localize("schedule.preconditioning_toggle", l)}
+            .hint=${localize("schedule.preconditioning_hint", l)}
+            .checked=${this._preconditioningEnabled}
+            @toggle-changed=${this._onPreconditioningToggle}
+          ></rs-toggle-row>
+          ${resolveHeatingSystemType(this._devices) === "radiator"
+            ? html`<rs-toggle-row
+                .label=${localize("schedule.residual_control_toggle", l)}
+                .hint=${localize("schedule.residual_control_hint", l)}
+                .checked=${this._residualControlEnabled}
+                @toggle-changed=${this._onResidualControlToggle}
+              ></rs-toggle-row>`
+            : nothing}
+          <h3>${localize("detail.schedule.dialog_temps", l)}</h3>
+          ${this._renderHelp(temperaturesHelp(l))}
+          <rs-target-temps
+            .hass=${this.hass}
+            .comfortHeat=${this._comfortHeat}
+            .comfortCool=${this._comfortCool}
+            .ecoHeat=${this._ecoHeat}
+            .ecoCool=${this._ecoCool}
+            .climateMode=${this._climateMode}
+            @comfort-heat-changed=${this._onComfortHeatChanged}
+            @comfort-cool-changed=${this._onComfortCoolChanged}
+            @eco-heat-changed=${this._onEcoHeatChanged}
+            @eco-cool-changed=${this._onEcoCoolChanged}
+          ></rs-target-temps>
+        </ha-card>`;
     }
+  }
+
+  private _renderHelp(content: unknown) {
+    return html`<details class="help">
+      <summary>${localize("room.help", this.hass.language)}</summary>
+      ${content}
+    </details>`;
   }
 
   /** The room's temporary choice of heat source. */
@@ -1055,29 +1190,6 @@ export class RsRoomDetail extends LitElement {
     const l = this.hass.language;
     const live = this.config?.live;
     return html`
-      <rs-list-card .heading=${localize("room.section.schedule", l)}>
-        ${this._editButton("schedule")}
-        <rs-schedule-settings
-          .hass=${this.hass}
-          .schedules=${this._schedules}
-          .scheduleSelectorEntity=${this._scheduleSelectorEntity}
-          .activeScheduleIndex=${live?.active_schedule_index ?? -1}
-          .comfortHeat=${this._comfortHeat}
-          .comfortCool=${this._comfortCool}
-          .ecoHeat=${this._ecoHeat}
-          .ecoCool=${this._ecoCool}
-          .climateMode=${this._climateMode}
-          .scheduleTempWarnings=${live?.schedule_temp_warnings ?? []}
-          .scheduleOffAction=${this.scheduleOffAction}
-          .presenceAwayAction=${this.presenceAwayAction}
-          .presenceActive=${this._presenceActive()}
-          .rooms=${this.rooms}
-          .roomId=${this.area.area_id}
-          .editing=${false}
-          @edit-click=${this._onScheduleEditClick}
-        ></rs-schedule-settings>
-      </rs-list-card>
-
       <rs-list-card .heading=${localize("room.section.comfort", l)}>
         <div class="fork-section">
           <rs-comfort-section
@@ -1236,121 +1348,6 @@ export class RsRoomDetail extends LitElement {
     const lang = this.hass.language;
 
     switch (this._editing) {
-      case "schedule":
-        return html`<rs-edit-dialog
-          open
-          icon="mdi:calendar"
-          .heading=${localize("room.section.schedule", lang)}
-          hasInfo
-          @rs-dialog-closed=${this._closeEdit}
-        >
-          ${this._error ? html`<div class="error" role="alert">${this._error}</div>` : nothing}
-          <div slot="info">
-            <p><strong>${localize("schedule.help_temps_title", lang)}</strong></p>
-            <p>${localize("schedule.help_temps", lang)}</p>
-            <ol style="margin: 4px 0 0 0; padding-left: 20px; line-height: 1.8">
-              <li>${unsafeHTML(localize("schedule.help_temps_1", lang))}</li>
-              <li>${unsafeHTML(localize("schedule.help_temps_2", lang))}</li>
-              <li>${unsafeHTML(localize("schedule.help_temps_3", lang))}</li>
-              <li>${unsafeHTML(localize("schedule.help_temps_4", lang))}</li>
-            </ol>
-            <p style="margin-top: 12px">
-              <strong>${localize("schedule.help_block_title", lang)}</strong>
-            </p>
-            <p>${unsafeHTML(localize("schedule.help_block", lang))}</p>
-            <div class="yaml-block">
-              ${unsafeHTML(
-                '<span class="yaml-key">schedule</span>:\n' +
-                  '  <span class="yaml-key">living_room_heating</span>:\n' +
-                  '    <span class="yaml-key">name</span>: <span class="yaml-value">Living Room Heating</span>\n' +
-                  '    <span class="yaml-key">monday</span>:\n' +
-                  '      - <span class="yaml-key">from</span>: <span class="yaml-value">"06:00:00"</span>\n' +
-                  '        <span class="yaml-key">to</span>: <span class="yaml-value">"08:00:00"</span>\n' +
-                  '        <span class="yaml-key">data</span>:\n' +
-                  '          <span class="yaml-key">temperature</span>: <span class="yaml-value">23</span>\n' +
-                  '      - <span class="yaml-key">from</span>: <span class="yaml-value">"17:00:00"</span>\n' +
-                  '        <span class="yaml-key">to</span>: <span class="yaml-value">"22:00:00"</span>\n' +
-                  '        <span class="yaml-key">data</span>:\n' +
-                  '          <span class="yaml-key">temperature</span>: <span class="yaml-value">21.5</span>',
-              )}
-            </div>
-            <p style="margin-top: 8px">${unsafeHTML(localize("schedule.help_block_note", lang))}</p>
-            <p style="margin-top: 12px">
-              <strong>${localize("schedule.help_split_title", lang)}</strong>
-            </p>
-            <p>${unsafeHTML(localize("schedule.help_split", lang))}</p>
-            <div class="yaml-block">
-              ${unsafeHTML(
-                '- <span class="yaml-key">from</span>: <span class="yaml-value">"06:00:00"</span>\n' +
-                  '  <span class="yaml-key">to</span>: <span class="yaml-value">"08:00:00"</span>\n' +
-                  '  <span class="yaml-key">data</span>:\n' +
-                  '    <span class="yaml-key">heat_temperature</span>: <span class="yaml-value">21</span>\n' +
-                  '    <span class="yaml-key">cool_temperature</span>: <span class="yaml-value">24</span>',
-              )}
-            </div>
-            <p style="margin-top: 8px">${unsafeHTML(localize("schedule.help_split_note", lang))}</p>
-            <p style="margin-top: 12px">
-              <strong>${localize("schedule.help_multi_title", lang)}</strong>
-            </p>
-            <p>${unsafeHTML(localize("schedule.help_multi", lang))}</p>
-          </div>
-          <rs-schedule-settings
-            .hass=${this.hass}
-            .schedules=${this._schedules}
-            .scheduleSelectorEntity=${this._scheduleSelectorEntity}
-            .activeScheduleIndex=${this.config?.live?.active_schedule_index ?? -1}
-            .comfortHeat=${this._comfortHeat}
-            .comfortCool=${this._comfortCool}
-            .ecoHeat=${this._ecoHeat}
-            .ecoCool=${this._ecoCool}
-            .climateMode=${this._climateMode}
-            .scheduleTempWarnings=${this.config?.live?.schedule_temp_warnings ?? []}
-            .scheduleOffAction=${this.scheduleOffAction}
-            .rooms=${this.rooms}
-            .roomId=${this.area.area_id}
-            .roomName=${this._displayName || this.area.name}
-            .editing=${true}
-            @schedules-changed=${this._onSchedulesChanged}
-            @schedule-selector-changed=${this._onScheduleSelectorChanged}
-            @open-schedule-editor=${this._onOpenScheduleEditor}
-          ></rs-schedule-settings>
-          <rs-toggle-row
-            .label=${localize("schedule.preconditioning_toggle", lang)}
-            .hint=${localize("schedule.preconditioning_hint", lang)}
-            .checked=${this._preconditioningEnabled}
-            @toggle-changed=${this._onPreconditioningToggle}
-          ></rs-toggle-row>
-          ${resolveHeatingSystemType(this._devices) === "radiator"
-            ? html`<rs-toggle-row
-                .label=${localize("schedule.residual_control_toggle", lang)}
-                .hint=${localize("schedule.residual_control_hint", lang)}
-                .checked=${this._residualControlEnabled}
-                @toggle-changed=${this._onResidualControlToggle}
-              ></rs-toggle-row>`
-            : nothing}
-        </rs-edit-dialog>`;
-      case "temperatures":
-        return html`<rs-edit-dialog
-          open
-          icon="mdi:thermometer"
-          .heading=${localize("detail.schedule.dialog_temps", lang)}
-          hasInfo
-          @rs-dialog-closed=${this._closeEdit}
-        >
-          ${temperaturesHelp(lang)}
-          <rs-target-temps
-            .hass=${this.hass}
-            .comfortHeat=${this._comfortHeat}
-            .comfortCool=${this._comfortCool}
-            .ecoHeat=${this._ecoHeat}
-            .ecoCool=${this._ecoCool}
-            .climateMode=${this._climateMode}
-            @comfort-heat-changed=${this._onComfortHeatChanged}
-            @comfort-cool-changed=${this._onComfortCoolChanged}
-            @eco-heat-changed=${this._onEcoHeatChanged}
-            @eco-cool-changed=${this._onEcoCoolChanged}
-          ></rs-target-temps>
-        </rs-edit-dialog>`;
       case "dehumidifier":
         return html`<rs-edit-dialog
           open

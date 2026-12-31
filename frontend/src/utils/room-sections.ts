@@ -3,6 +3,7 @@ import type { TranslationKey } from "./localize";
 /** The room page's sub-pages, `/room/<area>/<section>`, and their titles. */
 export const ROOM_SECTIONS = {
   control: "room.section.control",
+  schedule: "room.section.schedule",
 } satisfies Record<string, TranslationKey>;
 
 export type RoomSection = keyof typeof ROOM_SECTIONS;
