@@ -338,9 +338,9 @@ test("the fork's own sections sit in a padded body; percent shown once", () => {
     ["comfort", "<rs-comfort-section"],
     ["humidity", "<rs-dehumidifier-section"],
   ]) {
-    const out = flat(detail._renderSection(section) ?? detail._renderSectionCards());
+    const out = flat(detail._renderSection(section));
     assert.ok(out.includes(tag), tag);
-    assert.ok(out.includes('class="editor"') || out.includes('class="fork-section"'), tag);
+    assert.ok(out.includes('class="editor"'), tag);
   }
   const hero = new Hero();
   hero.hass = hass;

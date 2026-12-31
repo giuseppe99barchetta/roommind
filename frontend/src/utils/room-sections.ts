@@ -10,6 +10,7 @@ export const ROOM_SECTIONS = {
   humidity: "dehumidifier.title",
   covers: "room.section.covers",
   presence: "room.section.presence",
+  area: "room.section.area",
 } satisfies Record<string, TranslationKey>;
 
 export type RoomSection = keyof typeof ROOM_SECTIONS;

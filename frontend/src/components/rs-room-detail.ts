@@ -20,7 +20,6 @@ import type {
 import { HEAT_SOURCE_FALLBACK_DEFAULTS } from "../types";
 import "./rs-room-insights";
 import "./rs-schedule-settings";
-import type { ScheduleCardPart } from "./rs-schedule-settings";
 import "./room-detail/rs-target-temps";
 import { temperaturesHelp } from "./room-detail/edit-dialog-help";
 import "./rs-device-section";
@@ -48,13 +47,11 @@ import "./rs-covers-section";
 import "./rs-heat-source-section";
 import "./shared/rs-heat-source-choice";
 import "../components/shared/rs-toggle-row";
-import "../components/shared/rs-edit-dialog";
 import "../components/shared/rs-info-icon";
 import "./room-detail/rs-room-hero";
 import "./shared/rs-list-card";
 import "./shared/rs-list-row";
 import "./shared/rs-segmented";
-import "./shared/rs-icon-button";
 import type { EffectiveOverride } from "../utils/override";
 import { heatSourceStatus } from "../utils/heat-source-status";
 import { formatTempLocale } from "../utils/temperature";
@@ -70,16 +67,6 @@ import type { RsOverrideSection } from "./rs-override-section";
 
 const CONTROL_DOCS_URL =
   "https://github.com/giuseppe99barchetta/roommind/blob/main/docs/control-and-devices.md";
-
-type EditableSection =
-  | "schedule"
-  | "temperatures"
-  | "devices"
-  | "sensors"
-  | "presence"
-  | "covers"
-  | "heatSource"
-  | "dehumidifier";
 
 @customElement("rs-room-detail")
 export class RsRoomDetail extends LitElement {
@@ -159,7 +146,6 @@ export class RsRoomDetail extends LitElement {
   @state() private _dirty = false;
   private _deleting = false;
   private _editRevision = 0;
-  @state() private _editing: EditableSection | null = null;
   @state() private _detailView: "overview" | "equipment" | "advanced" = "overview";
   @state() private _selectedPresencePersons: string[] = [];
   @state() private _displayName = "";
@@ -212,13 +198,6 @@ export class RsRoomDetail extends LitElement {
   private _savesInFlight = 0;
 
   static styles = css`
-    /* The fork's own sections (comfort and profiles, dehumidifier) bring no inner spacing of
-       their own: inside a list card they get the card's side and bottom padding */
-    .fork-section {
-      display: block;
-      padding: 0 var(--rs-space-4) var(--rs-space-4);
-    }
-
     .editor {
       display: block;
       padding: var(--rs-space-4, 16px);
@@ -740,10 +719,6 @@ export class RsRoomDetail extends LitElement {
     this._savedPayload = this.config ? snapshotSettings(this._buildRoomPayload()) : null;
   }
 
-  private _openEdit = (section: EditableSection) => () => {
-    this._editing = section;
-  };
-
   /**
    * The schedule dialog opens the editor page: a pending room save (e.g. the just created
    * helper's assignment) goes out first, the page switch unmounts this element.
@@ -764,7 +739,6 @@ export class RsRoomDetail extends LitElement {
     // A failed save keeps the page and its edit (the dialog shows the error): leaving would
     // unmount it and, e.g., leave a just created helper unassigned
     if (this._dirty) return;
-    this._editing = null;
     this.dispatchEvent(
       new CustomEvent("open-schedule-editor", {
         detail: {
@@ -778,26 +752,10 @@ export class RsRoomDetail extends LitElement {
     );
   };
 
-  /** A schedule card row opens the schedule or the temperatures dialog. */
-  private _onScheduleEditClick = (e: CustomEvent<{ part?: ScheduleCardPart } | undefined>) => {
-    e.stopPropagation();
-    this._editing = e.detail?.part ?? "schedule";
-  };
-
   /** Presence detection applies to this room (on globally, persons to watch, not ignored). */
   private _presenceActive(): boolean {
     return this.presenceEnabled && !this._ignorePresence && this.presencePersons.length > 0;
   }
-
-  /** A section's own row on the view opens its dialog. */
-  private _onSectionEditClick = (section: EditableSection) => (e: Event) => {
-    e.stopPropagation();
-    this._editing = section;
-  };
-
-  private _closeEdit = () => {
-    this._editing = null;
-  };
 
   /** Expose effective override for hero-status via the override sub-component. */
   private _getEffectiveOverride(): {
@@ -830,7 +788,12 @@ export class RsRoomDetail extends LitElement {
   /** Sections this room has now; an address naming another one shows the room. */
   private _sections(): { id: RoomSection; icon: string; secondary: string }[] {
     const l = this.hass.language;
-    if (this._isOutdoor) return [];
+    const area: { id: RoomSection; icon: string; secondary: string } = {
+      id: "area",
+      icon: "mdi:tree-outline",
+      secondary: localize(this._isOutdoor ? "room.sum.outdoor" : "room.sum.indoor", l),
+    };
+    if (this._isOutdoor) return [area];
     return [
       {
         id: "control",
@@ -897,6 +860,7 @@ export class RsRoomDetail extends LitElement {
               })
             : localize("room.sum.presence_house", l),
       },
+      area,
     ];
   }
 
@@ -942,7 +906,36 @@ export class RsRoomDetail extends LitElement {
     switch (section) {
       case "control":
         return html`${this._renderControlCard()}
-        ${this.config && this._devices.length ? this._renderHeatChoice() : nothing}`;
+        ${this.config && this._devices.length ? this._renderHeatChoice() : nothing}
+        ${this._selectedTempSensor && this._devices.some((d) => d.type === "ac")
+          ? html`<rs-list-card .heading=${localize("room.section.heat_source", l)}>
+              <div class="choice">
+                <rs-heat-source-section
+                  .hass=${this.hass}
+                  .editing=${true}
+                  .hasAc=${this._devices.some((d) => d.type === "ac")}
+                  .hasTrv=${this._devices.some((d) => d.type === "trv")}
+                  .enabled=${this._heatSourceOrchestration}
+                  .primaryDelta=${this._heatSourcePrimaryDelta}
+                  .outdoorThreshold=${this._heatSourceOutdoorThreshold}
+                  .acMinOutdoor=${this._heatSourceAcMinOutdoor}
+                  .boilerOutdoorThreshold=${this._heatSourceBoilerOutdoorThreshold}
+                  .heatPumpOutdoorThreshold=${this._heatSourceHeatPumpOutdoorThreshold}
+                  .hybridDelta=${this._heatSourceHybridDelta}
+                  .strategy=${this._heatSourceStrategy}
+                  .fallbacks=${this._heatSourceFallbacks}
+                  .capacityPriority=${this._capacityPriority}
+                  .capacityPriorityEntity=${this._capacityPriorityEntity}
+                  .native=${this._nativeHeatSource}
+                  .heatPumpPower=${this._heatPumpPowerWatts}
+                  .powerBudgetEstimates=${this.config?.live?.power_budget_estimates}
+                  .outdoorTemp=${this.outdoorTemp}
+                  .climateMode=${this._climateMode}
+                  @setting-changed=${this._onHeatSourceSettingChanged}
+                ></rs-heat-source-section>
+              </div>
+            </rs-list-card>`
+          : nothing}`;
       case "schedule":
         return html`<ha-card class="editor">
           ${this._renderHelp(html`
@@ -1246,6 +1239,18 @@ export class RsRoomDetail extends LitElement {
             @vacation-changed=${this._onVacationChanged}
           ></rs-vacation-section>
         </ha-card>`;
+      case "area":
+        return html`<rs-list-card>
+          <rs-list-row
+            switch
+            wrap
+            icon="mdi:tree-outline"
+            .heading=${localize("room.outdoor_toggle", l)}
+            .secondary=${localize("room.outdoor_hint", l)}
+            .checked=${this._isOutdoor}
+            @toggle-changed=${this._onOutdoorToggle}
+          ></rs-list-row>
+        </rs-list-card>`;
     }
   }
 
@@ -1290,8 +1295,7 @@ export class RsRoomDetail extends LitElement {
             <div slot="master">${this._renderSectionList(sections)}</div>
             <div slot="detail">${body}</div>
           </rs-master-detail>`
-        : body}
-      ${this._renderEditDialog()}`;
+        : body}`;
     }
 
     return html`
@@ -1328,18 +1332,7 @@ export class RsRoomDetail extends LitElement {
           </rs-room-hero>
         </div>
         <div class="col right">
-          ${this._renderSectionList(sections)} ${outdoor ? nothing : this._renderSectionCards()}
-          <rs-list-card .heading=${localize("room.section.area", l)}>
-            <rs-list-row
-              switch
-              wrap
-              icon="mdi:tree-outline"
-              .heading=${localize("room.outdoor_toggle", l)}
-              .secondary=${localize("room.outdoor_hint", l)}
-              .checked=${this._isOutdoor}
-              @toggle-changed=${this._onOutdoorToggle}
-            ></rs-list-row>
-          </rs-list-card>
+          ${this._renderSectionList(sections)}
           ${!outdoor && this.config
             ? html`<rs-room-insights
                 .hass=${this.hass}
@@ -1352,7 +1345,6 @@ export class RsRoomDetail extends LitElement {
           ${this._error ? html`<div class="error" role="alert">${this._error}</div>` : nothing}
         </div>
       </div>
-      ${this._renderEditDialog()}
     `;
   }
 
@@ -1413,88 +1405,6 @@ export class RsRoomDetail extends LitElement {
         <div class="mode-desc">${localize(current.desc, l)}</div>
       </div>
     </rs-list-card>`;
-  }
-
-  /** An edit button in a section card's header, opening the section's edit dialog. */
-  private _editButton(section: EditableSection) {
-    return html`<rs-icon-button
-      slot="header-end"
-      icon="mdi:pencil"
-      .label=${localize("common.edit", this.hass.language)}
-      @click=${this._openEdit(section)}
-    ></rs-icon-button>`;
-  }
-
-  private _renderSectionCards() {
-    const l = this.hass.language;
-    const live = this.config?.live;
-    return html`
-      ${this._selectedTempSensor && this._devices.some((d) => d.type === "ac")
-        ? html`<rs-list-card .heading=${localize("room.section.heat_source", l)}>
-            ${this._editButton("heatSource")}
-            <rs-heat-source-section
-              .hass=${this.hass}
-              .editing=${false}
-              .hasAc=${true}
-              .hasTrv=${this._devices.some((d) => d.type === "trv")}
-              .heatPumpPower=${this._heatPumpPowerWatts}
-              .powerBudgetEstimates=${live?.power_budget_estimates}
-              .enabled=${this._heatSourceOrchestration}
-              .primaryDelta=${this._heatSourcePrimaryDelta}
-              .outdoorThreshold=${this._heatSourceOutdoorThreshold}
-              .acMinOutdoor=${this._heatSourceAcMinOutdoor}
-              .native=${this._nativeHeatSource}
-              .boilerOutdoorThreshold=${this._heatSourceBoilerOutdoorThreshold}
-              .heatPumpOutdoorThreshold=${this._heatSourceHeatPumpOutdoorThreshold}
-              .hybridDelta=${this._heatSourceHybridDelta}
-              .capacityPriority=${this._capacityPriority}
-              .capacityPriorityEntity=${this._capacityPriorityEntity}
-              .outdoorTemp=${this.outdoorTemp}
-              .climateMode=${this._climateMode}
-              @edit-click=${this._onSectionEditClick("heatSource")}
-            ></rs-heat-source-section>
-          </rs-list-card>`
-        : nothing}
-    `;
-  }
-
-  private _renderEditDialog() {
-    if (this._editing === null) return nothing;
-    const lang = this.hass.language;
-
-    switch (this._editing) {
-      case "heatSource":
-        return html`<rs-edit-dialog
-          open
-          icon="mdi:swap-horizontal"
-          .heading=${localize("room.section.heat_source", lang)}
-          @rs-dialog-closed=${this._closeEdit}
-        >
-          <rs-heat-source-section
-            .hass=${this.hass}
-            .editing=${true}
-            .hasAc=${this._devices.some((d) => d.type === "ac")}
-            .hasTrv=${this._devices.some((d) => d.type === "trv")}
-            .enabled=${this._heatSourceOrchestration}
-            .primaryDelta=${this._heatSourcePrimaryDelta}
-            .outdoorThreshold=${this._heatSourceOutdoorThreshold}
-            .acMinOutdoor=${this._heatSourceAcMinOutdoor}
-            .boilerOutdoorThreshold=${this._heatSourceBoilerOutdoorThreshold}
-            .heatPumpOutdoorThreshold=${this._heatSourceHeatPumpOutdoorThreshold}
-            .hybridDelta=${this._heatSourceHybridDelta}
-            .strategy=${this._heatSourceStrategy}
-            .fallbacks=${this._heatSourceFallbacks}
-            .capacityPriority=${this._capacityPriority}
-            .capacityPriorityEntity=${this._capacityPriorityEntity}
-            .native=${this._nativeHeatSource}
-            .heatPumpPower=${this._heatPumpPowerWatts}
-            .powerBudgetEstimates=${this.config?.live?.power_budget_estimates}
-            .outdoorTemp=${this.outdoorTemp}
-            .climateMode=${this._climateMode}
-            @setting-changed=${this._onHeatSourceSettingChanged}
-          ></rs-heat-source-section>
-        </rs-edit-dialog>`;
-    }
   }
 
   // ---- Child event handlers ----
