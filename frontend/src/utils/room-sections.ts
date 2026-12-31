@@ -5,6 +5,7 @@ export const ROOM_SECTIONS = {
   control: "room.section.control",
   schedule: "room.section.schedule",
   comfort: "room.section.comfort",
+  devices: "room.section.devices",
 } satisfies Record<string, TranslationKey>;
 
 export type RoomSection = keyof typeof ROOM_SECTIONS;

@@ -172,24 +172,6 @@ test("a TRV set to low survives a device edit and the room save", () => {
     for (const key of UPSTREAM_ONLY_DEVICE) assert.equal(key in d, false, key);
 });
 
-test("a device row on the room page opens the devices dialog on that device", () => {
-  const detail = new RoomDetail();
-  detail.hass = hass;
-  detail.area = hass.areas.sala;
-  detail.config = {
-    area_id: "sala",
-    climate_mode: "auto",
-    devices: [{ entity_id: "climate.ac", type: "ac", role: "auto" }],
-  };
-  detail._initFromConfig();
-  detail._onDevicesEditClick({ stopPropagation() {}, detail: { entityId: "climate.ac" } });
-  assert.equal(detail._editing, "devices");
-  assert.equal(
-    bindings(detail._renderEditDialog(), "<rs-device-section", ".focusEntity")[0],
-    "climate.ac",
-  );
-});
-
 const FORK_HEAT_KEYS = [
   "heat_source_orchestration",
   "heat_pump_power_watts",
@@ -359,16 +341,15 @@ test("boiler support: hidden without a boiler, a note for a bypass, emptying dro
   assert.equal("boiler_support_max_temp" in ac, false, "TRV only");
 });
 
-test("the room page hands the boiler and its bypasses to the devices dialog", () => {
+test("the room page hands the boiler and its bypasses to the devices page", () => {
   const detail = new RoomDetail();
   Object.assign(detail, {
     hass,
     area: hass.areas.sala,
     boilerEntity: "climate.boiler",
     bypassEntities: ["climate.trv"],
-    _editing: "devices",
   });
-  const dialog = detail._renderEditDialog();
+  const dialog = detail._renderSection("devices");
   assert.deepEqual(bindings(dialog, "<rs-device-section", ".boilerEntity"), ["climate.boiler"]);
   assert.deepEqual(bindings(dialog, "<rs-device-section", ".bypassEntities"), [["climate.trv"]]);
 });

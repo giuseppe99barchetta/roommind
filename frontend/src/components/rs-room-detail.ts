@@ -160,7 +160,6 @@ export class RsRoomDetail extends LitElement {
   private _deleting = false;
   private _editRevision = 0;
   @state() private _editing: EditableSection | null = null;
-  @state() private _focusDevice = "";
   @state() private _detailView: "overview" | "equipment" | "advanced" = "overview";
   @state() private _selectedPresencePersons: string[] = [];
   @state() private _displayName = "";
@@ -534,6 +533,7 @@ export class RsRoomDetail extends LitElement {
       this._deleting = false;
       this._initFromConfig();
       this._prevAreaId = currentAreaId;
+      if (!this.section && this._needsDevices()) this._openSection("devices");
     } else if (changedProps.has("config") && !this._dirty && !this._saveDebounce) {
       const prevConfig = changedProps.get("config") as RoomConfig | null | undefined;
       // Follow a stored change made elsewhere (automation, switch, card, other device);
@@ -737,22 +737,10 @@ export class RsRoomDetail extends LitElement {
     }
     this._dirty = false;
 
-    // Unconfigured rooms open the device-edit dialog automatically.
-    if (
-      this._devices.length === 0 &&
-      !this._dehumidifier &&
-      this._editing === null &&
-      !Object.values(this.rooms).some((room) =>
-        room.dehumidifier?.served_area_ids.includes(this.area.area_id),
-      )
-    ) {
-      this._editing = "devices";
-    }
     this._savedPayload = this.config ? snapshotSettings(this._buildRoomPayload()) : null;
   }
 
   private _openEdit = (section: EditableSection) => () => {
-    this._focusDevice = "";
     this._editing = section;
   };
 
@@ -793,7 +781,6 @@ export class RsRoomDetail extends LitElement {
   /** A schedule card row opens the schedule or the temperatures dialog. */
   private _onScheduleEditClick = (e: CustomEvent<{ part?: ScheduleCardPart } | undefined>) => {
     e.stopPropagation();
-    this._focusDevice = "";
     this._editing = e.detail?.part ?? "schedule";
   };
 
@@ -805,20 +792,11 @@ export class RsRoomDetail extends LitElement {
   /** A section's own row on the view opens its dialog. */
   private _onSectionEditClick = (section: EditableSection) => (e: Event) => {
     e.stopPropagation();
-    this._focusDevice = "";
     this._editing = section;
-  };
-
-  /** A device row (or "add") on the view opens the devices dialog on that device. */
-  private _onDevicesEditClick = (e: CustomEvent<{ entityId?: string }>) => {
-    e.stopPropagation();
-    this._focusDevice = e.detail?.entityId ?? "";
-    this._editing = "devices";
   };
 
   private _closeEdit = () => {
     this._editing = null;
-    this._focusDevice = "";
   };
 
   /** Expose effective override for hero-status via the override sub-component. */
@@ -875,7 +853,25 @@ export class RsRoomDetail extends LitElement {
         icon: "mdi:weather-night",
         secondary: localize(this._nightModeEnabled ? "room.sum.night_on" : "room.sum.night_off", l),
       },
+      {
+        id: "devices",
+        icon: "mdi:power-plug",
+        secondary: this._devices.length
+          ? localize("room.sum.devices", l, { count: String(this._devices.length) })
+          : localize("room.sum.not_set", l),
+      },
     ];
+  }
+
+  /** Nothing controls this room yet. */
+  private _needsDevices() {
+    return (
+      this._devices.length === 0 &&
+      !this._dehumidifier &&
+      !Object.values(this.rooms).some((room) =>
+        room.dehumidifier?.served_area_ids.includes(this.area.area_id),
+      )
+    );
   }
 
   private _openSection(section: RoomSection | "") {
@@ -1034,6 +1030,41 @@ export class RsRoomDetail extends LitElement {
             .currentTemp=${this.config?.live?.current_temp ?? null}
             @adaptive-changed=${this._onAdaptiveChanged}
           ></rs-adaptive-comfort-section>
+        </ha-card>`;
+      case "devices":
+        return html`<ha-card class="editor">
+          ${this._renderHelp(html`
+            <div>
+              <b>${localize("devices.info.types_title", l)}</b><br />
+              ${localize("devices.info.types_body", l)}
+              <br /><br />
+              <b>${localize("devices.info.control_title", l)}</b><br />
+              ${localize("devices.info.control_body", l)}
+              <br /><br />
+              <b>${localize("devices.info.modes_title", l)}</b><br />
+              ${localize("devices.info.modes_body", l)}
+              <br /><br />
+              <b>${localize("devices.info.heat_source_title", l)}</b><br />
+              ${localize("devices.info.heat_source_body", l)}
+              <br />
+              <a class="helper-link" href=${CONTROL_DOCS_URL} target="_blank" rel="noreferrer">
+                ${localize("common.learn_more", l)}
+              </a>
+            </div>
+          `)}
+          <rs-device-section
+            .hass=${this.hass}
+            .area=${this.area}
+            .editing=${true}
+            .devices=${this._devices}
+            .selectedTempSensor=${this._selectedTempSensor}
+            .valveProtectionExclude=${this._valveProtectionExclude}
+            .valveProtectionEnabled=${this.valveProtectionEnabled}
+            .boilerEntity=${this.boilerEntity}
+            .bypassEntities=${this.bypassEntities}
+            @device-changed=${this._onDeviceChanged}
+            @valve-protection-exclude-toggle=${this._onValveProtectionExcludeToggle}
+          ></rs-device-section>
         </ha-card>`;
     }
   }
@@ -1218,20 +1249,6 @@ export class RsRoomDetail extends LitElement {
     const l = this.hass.language;
     const live = this.config?.live;
     return html`
-      <rs-list-card .heading=${localize("room.section.devices", l)}>
-        ${this._editButton("devices")}
-        <rs-device-section
-          .hass=${this.hass}
-          .area=${this.area}
-          .editing=${false}
-          .devices=${this._devices}
-          .selectedTempSensor=${this._selectedTempSensor}
-          .valveProtectionExclude=${this._valveProtectionExclude}
-          .valveProtectionEnabled=${this.valveProtectionEnabled}
-          @edit-click=${this._onDevicesEditClick}
-        ></rs-device-section>
-      </rs-list-card>
-
       <rs-list-card .heading=${localize("dehumidifier.title", l)}>
         ${this._editButton("dehumidifier")}
         <div class="fork-section">${this._renderDehumidifier(false)}</div>
@@ -1359,46 +1376,6 @@ export class RsRoomDetail extends LitElement {
           @rs-dialog-closed=${this._closeEdit}
         >
           ${this._renderDehumidifier(true)}
-        </rs-edit-dialog>`;
-      case "devices":
-        return html`<rs-edit-dialog
-          open
-          icon="mdi:power-plug"
-          .heading=${localize("room.section.devices", lang)}
-          hasInfo
-          @rs-dialog-closed=${this._closeEdit}
-        >
-          <div slot="info">
-            <b>${localize("devices.info.types_title", lang)}</b><br />
-            ${localize("devices.info.types_body", lang)}
-            <br /><br />
-            <b>${localize("devices.info.control_title", lang)}</b><br />
-            ${localize("devices.info.control_body", lang)}
-            <br /><br />
-            <b>${localize("devices.info.modes_title", lang)}</b><br />
-            ${localize("devices.info.modes_body", lang)}
-            <br /><br />
-            <b>${localize("devices.info.heat_source_title", lang)}</b><br />
-            ${localize("devices.info.heat_source_body", lang)}
-            <br />
-            <a class="helper-link" href=${CONTROL_DOCS_URL} target="_blank" rel="noreferrer">
-              ${localize("common.learn_more", lang)}
-            </a>
-          </div>
-          <rs-device-section
-            .hass=${this.hass}
-            .area=${this.area}
-            .editing=${true}
-            .devices=${this._devices}
-            .selectedTempSensor=${this._selectedTempSensor}
-            .valveProtectionExclude=${this._valveProtectionExclude}
-            .valveProtectionEnabled=${this.valveProtectionEnabled}
-            .boilerEntity=${this.boilerEntity}
-            .bypassEntities=${this.bypassEntities}
-            .focusEntity=${this._focusDevice}
-            @device-changed=${this._onDeviceChanged}
-            @valve-protection-exclude-toggle=${this._onValveProtectionExcludeToggle}
-          ></rs-device-section>
         </rs-edit-dialog>`;
       case "sensors":
         return html`<rs-edit-dialog

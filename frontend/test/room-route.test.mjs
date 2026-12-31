@@ -82,3 +82,15 @@ test("changing section neither cancels a pending save nor one in flight", async 
     ],
   );
 });
+
+test("a room nothing controls opens on its devices page", () => {
+  const opened = [];
+  const detail = new RoomDetail();
+  detail.hass = { language: "en", states: {}, areas: {} };
+  detail.area = { area_id: "sala", name: "Sala" };
+  detail.config = null;
+  detail.dispatchEvent = (e) => (opened.push(e.detail.section), true);
+  detail.connectedCallback = () => {};
+  detail.updated(new Map());
+  assert.deepEqual(opened, ["devices"]);
+});
