@@ -50,6 +50,12 @@ export class RsSegmented extends LitElement {
         background: var(--rs-fill);
       }
 
+      /* Four choices with long labels: two by two, none cut off */
+      :host(.pairs) .seg {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+      }
+
       :host([wrap]) .seg {
         flex-wrap: wrap;
       }

@@ -33,12 +33,6 @@ const NAV_BOTTOM_MAX = 600;
 
 const BACK_PATH = "M20,11V13H8L13.5,18.5L12.08,19.92L4.16,12L12.08,4.08L13.5,5.5L8,11H20Z";
 
-const DELETE_PATH =
-  "M19,4H15.5L14.5,3H9.5L8.5,4H5V6H19M6,19A2,2 0 0,0 8,21H16A2,2 0 0,0 18,19V7H6V19Z";
-
-const CHART_PATH =
-  "M16,11.78L20.24,4.45L21.97,5.45L16.74,14.5L10.23,10.75L5.46,19H22V21H2V3H4V17.54L9.5,8L16,11.78Z";
-
 const THERMOMETER_PATH =
   "M15 13V5A3 3 0 0 0 9 5V13A5 5 0 1 0 15 13M12 4A1 1 0 0 1 13 5V8H11V5A1 1 0 0 1 12 4Z";
 
@@ -640,18 +634,6 @@ export class RoomMindPanel extends LitElement {
                   : localize("panel.title", l)}
         </div>
         ${!inDetail && this._navInline ? this._renderNav() : nothing} ${this._renderSaveIndicator()}
-        ${inDetail && !inSchedule && this._rooms[this._selectedAreaId!]
-          ? html`<ha-icon-button
-                .path=${CHART_PATH}
-                aria-label=${localize("panel.open_analytics", l)}
-                @click=${this._onGoToAnalytics}
-              ></ha-icon-button
-              ><ha-icon-button
-                .path=${DELETE_PATH}
-                aria-label=${localize("panel.delete_room", l)}
-                @click=${this._onDeleteRoom}
-              ></ha-icon-button>`
-          : nothing}
         ${!inDetail && this._activeTab === "analytics" && this._analyticsRoom
           ? html`<ha-icon-button
               .path=${THERMOMETER_PATH}
@@ -782,6 +764,8 @@ export class RoomMindPanel extends LitElement {
             .section=${this._roomSection}
             .wide=${this._wide}
             @section-changed=${this._onSectionChanged}
+            @delete-room=${this._onDeleteRoom}
+            @open-trends=${this._onGoToAnalytics}
             .config=${config}
             .hass=${this.hass}
             .presenceEnabled=${this._presenceEnabled}

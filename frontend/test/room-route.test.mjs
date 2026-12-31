@@ -94,3 +94,30 @@ test("a room nothing controls opens on its devices page", () => {
   detail.updated(new Map());
   assert.deepEqual(opened, ["devices"]);
 });
+
+test("leaving a room with a failed save tries once more and says so if it fails", async () => {
+  const toasts = [];
+  let writes = 0;
+  const detail = new RoomDetail();
+  detail.hass = {
+    language: "en",
+    states: {},
+    areas: {},
+    callWS: async () => {
+      writes++;
+      throw new Error("offline");
+    },
+  };
+  detail.area = { area_id: "sala", name: "Sala" };
+  detail.config = { area_id: "sala", devices: [], climate_mode: "auto" };
+  detail._host = { isConnected: true, dispatchEvent: (e) => toasts.push(e.detail.message) };
+  detail.dispatchEvent = () => true;
+  detail._initFromConfig();
+  detail._onModeChanged({ detail: { mode: "heat_only" } });
+  detail._flushSave();
+  await detail._saveQueue;
+  detail.disconnectedCallback();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(writes, 2);
+  assert.deepEqual(toasts, ["Sala: changes not saved (offline)"]);
+});

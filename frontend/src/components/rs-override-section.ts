@@ -93,6 +93,34 @@ export class RsOverrideSection extends LitElement {
         margin-top: 0;
       }
 
+      .running {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--rs-space-3);
+        margin-top: var(--rs-space-2);
+        font-size: var(--rs-font-sm);
+        color: var(--secondary-text-color);
+      }
+
+      .cancel {
+        min-height: var(--rs-touch);
+        padding: 0 var(--rs-space-4);
+        border: 1px solid var(--rs-border-strong);
+        border-radius: 10px;
+        background: none;
+        color: var(--primary-text-color);
+        font: inherit;
+        font-size: var(--rs-font-md);
+        font-weight: 500;
+        cursor: pointer;
+      }
+
+      .cancel:focus-visible {
+        outline: 2px solid var(--primary-color);
+        outline-offset: 2px;
+      }
+
       .custom {
         margin-top: var(--rs-space-1);
       }
@@ -174,6 +202,7 @@ export class RsOverrideSection extends LitElement {
     return html`
       <div class="qlabel">${localize("detail.override.label", l)}</div>
       <rs-segmented
+        class="pairs"
         reselect
         .label=${localize("detail.override.label", l)}
         .options=${options}
@@ -184,8 +213,31 @@ export class RsOverrideSection extends LitElement {
         ? html`<div class="note">${localize("detail.override.control_off", l)}</div>`
         : nothing}
       ${this._overridePending ? this._renderPending(this._overridePending) : nothing}
+      ${ov.active ? this._renderRunning(ov) : nothing}
       <div class="error" role="alert">${this._overrideError}</div>
     `;
+  }
+
+  /** A running override: when it ends, and the way out. */
+  private _renderRunning(ov: EffectiveOverride) {
+    const l = this.language;
+    const time = ov.until
+      ? new Intl.DateTimeFormat(l, {
+          hour: "2-digit",
+          minute: "2-digit",
+          timeZone: this.hass.config?.time_zone,
+        }).format(new Date(ov.until * 1000))
+      : "";
+    return html`<div class="running">
+      <span
+        >${time
+          ? localize("override.until", l, { time })
+          : localize("override.until_changed", l)}</span
+      >
+      <button type="button" class="cancel" @click=${this._onClearOverride}>
+        ${localize("override.cancel", l)}
+      </button>
+    </div>`;
   }
 
   private _renderPending(type: OverrideType) {

@@ -57,6 +57,7 @@ import { heatSourceStatus } from "../utils/heat-source-status";
 import { formatTempLocale } from "../utils/temperature";
 import { localize, type TranslationKey } from "../utils/localize";
 import { fireSaveStatus } from "../utils/events";
+import { showToast } from "../utils/toast";
 import { ROOM_SECTIONS, type RoomSection } from "../utils/room-sections";
 import "./shared/rs-master-detail";
 import { DEFAULT_COLD_ALERT_MINUTES, DEFAULT_COLD_ALERT_TEMPERATURE } from "../utils/constants";
@@ -198,6 +199,20 @@ export class RsRoomDetail extends LitElement {
   private _savesInFlight = 0;
 
   static styles = css`
+    .why summary {
+      min-height: 48px;
+      display: flex;
+      align-items: center;
+      padding: 0 16px;
+      cursor: pointer;
+      font-weight: 500;
+      border-radius: var(--ha-card-border-radius, 12px);
+      border: 1px solid var(--divider-color);
+      background: var(--card-background-color);
+    }
+    .why[open] summary {
+      margin-bottom: 16px;
+    }
     .editor {
       display: block;
       padding: var(--rs-space-4, 16px);
@@ -482,14 +497,35 @@ export class RsRoomDetail extends LitElement {
     }
   `;
 
+  /** The panel around this page: still there to announce a save that failed after leaving. */
+  private _host: HTMLElement | null = null;
+
   connectedCallback() {
     super.connectedCallback();
+    this._host = (this.getRootNode?.() as ShadowRoot | undefined)?.host as HTMLElement | null;
     this._initFromConfig();
   }
 
   disconnectedCallback() {
     super.disconnectedCallback();
-    this._flushSave();
+    this._saveBeforeLeaving();
+  }
+
+  /** Sends what is still unsaved (also an edit whose save failed); never lose it in silence. */
+  private _saveBeforeLeaving() {
+    if (this._deleting) return;
+    if (this._saveDebounce) this._flushSave();
+    else if (this._dirty && !this._savesInFlight) void this._doSave();
+    const name = this._displayName || this.area?.name;
+    void this._saveQueue.then(() => {
+      if (!this._dirty || this._deleting) return;
+      const target = this._host?.isConnected
+        ? this._host
+        : document.querySelector<HTMLElement>("home-assistant");
+      const l = this.hass.language;
+      const message = localize("room.save_lost", l, { room: name, error: this._error });
+      if (target) showToast(target, message, l);
+    });
   }
 
   updated(changedProps: Map<string, unknown>) {
@@ -1254,6 +1290,50 @@ export class RsRoomDetail extends LitElement {
     }
   }
 
+  private _fire(name: string) {
+    this.dispatchEvent(new CustomEvent(name, { bubbles: true, composed: true }));
+  }
+
+  /** Under the temperature: today's schedule and the way to the room's trends. */
+  private _renderNowExtras() {
+    const l = this.hass.language;
+    return html`${!this._isOutdoor && this._schedules.length
+        ? html`<rs-schedule-settings
+            todayOnly
+            .hass=${this.hass}
+            .schedules=${this._schedules}
+            .scheduleSelectorEntity=${this._scheduleSelectorEntity}
+            .activeScheduleIndex=${this.config!.live?.active_schedule_index ?? -1}
+            .climateMode=${this._climateMode}
+          ></rs-schedule-settings>`
+        : nothing}
+      <rs-list-card>
+        <rs-list-row
+          clickable
+          chevron
+          icon="mdi:chart-areaspline"
+          .heading=${localize("room.open_trends", l)}
+          @row-click=${() => this._fire("open-trends")}
+        ></rs-list-row>
+      </rs-list-card>`;
+  }
+
+  private _renderWhy() {
+    const l = this.hass.language;
+    return html`<details class="why">
+      <summary>${localize("room.why", l)}</summary>
+      <div class="col">
+        <rs-room-insights
+          .hass=${this.hass}
+          .readiness=${this.config!.readiness}
+          .decisionReasons=${this.config!.live?.decision_reasons ?? []}
+          .comfortScore=${this.config!.live?.comfort_score}
+          .deviceChain=${this.config!.live?.device_chain ?? []}
+        ></rs-room-insights>
+      </div>
+    </details>`;
+  }
+
   private _renderHelp(content: unknown) {
     return html`<details class="help">
       <summary>${localize("room.help", this.hass.language)}</summary>
@@ -1330,17 +1410,21 @@ export class RsRoomDetail extends LitElement {
                 ></rs-override-section>`
               : nothing}
           </rs-room-hero>
+          ${this.config ? this._renderNowExtras() : nothing}
         </div>
         <div class="col right">
+          ${!outdoor && this.config ? this._renderWhy() : nothing}
           ${this._renderSectionList(sections)}
-          ${!outdoor && this.config
-            ? html`<rs-room-insights
-                .hass=${this.hass}
-                .readiness=${this.config.readiness}
-                .decisionReasons=${this.config.live?.decision_reasons ?? []}
-                .comfortScore=${this.config.live?.comfort_score}
-                .deviceChain=${this.config.live?.device_chain ?? []}
-              ></rs-room-insights>`
+          ${this.config
+            ? html`<rs-list-card>
+                <rs-list-row
+                  clickable
+                  variant="danger"
+                  icon="mdi:delete-outline"
+                  .heading=${localize("panel.delete_room", l)}
+                  @row-click=${() => this._fire("delete-room")}
+                ></rs-list-row>
+              </rs-list-card>`
             : nothing}
           ${this._error ? html`<div class="error" role="alert">${this._error}</div>` : nothing}
         </div>

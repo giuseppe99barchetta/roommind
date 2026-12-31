@@ -1,4 +1,4 @@
-import { LitElement, html, css, nothing, svg } from "lit";
+import { LitElement, html, css, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import type { HomeAssistant, HassArea, RoomConfig, RoomLiveData } from "../../types";
 import {
@@ -13,7 +13,6 @@ import {
 import { localize } from "../../utils/localize";
 import { formatTempLocale, tempUnit, toDisplayDelta } from "../../utils/temperature";
 import { formatMinutes, formatPercent } from "../../utils/format";
-import { buildSparkline, type RecentTemp, type SparklinePaths } from "../../utils/sparkline";
 import { NO_OVERRIDE, type EffectiveOverride } from "../../utils/override";
 import { boostHoursLeft } from "../../utils/learning";
 import { serverNow } from "../../utils/server-clock";
@@ -22,9 +21,6 @@ import { signedDelta } from "../../utils/adaptive-comfort";
 import "../shared/rs-hint-chip";
 import "../shared/rs-icon-button";
 import "../shared/rs-info-icon";
-
-const CURVE_W = 400;
-const CURVE_H = 72;
 
 interface HeroChip {
   icon: string;
@@ -56,8 +52,6 @@ export class RsRoomHero extends LitElement {
   @state() private _nameInput = "";
   @state() private _tick = 0;
 
-  private _sparkFor?: readonly RecentTemp[];
-  private _spark: SparklinePaths | null = null;
   private _timer?: ReturnType<typeof setInterval>;
 
   static styles = [
@@ -76,38 +70,6 @@ export class RsRoomHero extends LitElement {
       }
 
       /* own band below the temperature, edge to edge: the curve never sits behind text */
-      .band {
-        position: relative;
-        height: 72px;
-        margin: var(--rs-space-3) -20px 0;
-      }
-
-      @media (max-width: 600px) {
-        .band {
-          height: 56px;
-        }
-      }
-
-      .band svg {
-        position: absolute;
-        inset: 0;
-        width: 100%;
-        height: 100%;
-        pointer-events: none;
-      }
-
-      /* a backing keeps the dashed target line from striking the label through */
-      .curve-label {
-        position: absolute;
-        right: 12px;
-        top: 2px;
-        padding: 0 4px;
-        border-radius: 4px;
-        background: var(--ha-card-background, var(--card-background-color));
-        font-size: 11px;
-        color: var(--secondary-text-color);
-      }
-
       .top {
         display: flex;
         align-items: center;
@@ -386,46 +348,13 @@ export class RsRoomHero extends LitElement {
         </div>
       </div>
       ${live
-        ? html`${this._renderTemps(live, !!color)} ${this._renderChips(live)}
+        ? html`${this._renderTemps(live)} ${this._renderChips(live)}
           ${this.config && !this.isOutdoor ? this._renderTarget(live) : nothing}`
         : html`<div class="nodata">
             ${localize(this.config ? "hero.waiting" : "hero.not_configured", this._lang)}
           </div>`}
       <slot name="control"></slot>
     </ha-card>`;
-  }
-
-  private _renderCurve(active: boolean) {
-    const points = this.config?.live?.recent_temps;
-    if (points !== this._sparkFor) {
-      this._sparkFor = points;
-      this._spark = buildSparkline(points, { width: CURVE_W, height: CURVE_H, padK: 1.4 });
-    }
-    const s = this._spark;
-    if (!s) return nothing;
-    return html`<div class="band">
-      <svg viewBox="0 0 ${CURVE_W} ${CURVE_H}" preserveAspectRatio="none" aria-hidden="true">
-        ${svg`<defs>
-          <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stop-color="var(--c)" stop-opacity=${active ? 0.2 : 0.12}></stop>
-            <stop offset="1" stop-color="var(--c)" stop-opacity="0"></stop>
-          </linearGradient>
-        </defs>
-        <path d=${s.area} fill="url(#fade)"></path>
-        ${
-          s.target
-            ? svg`<path d=${s.target} fill="none" stroke="var(--secondary-text-color)"
-                stroke-width="1" stroke-dasharray="3 3" opacity="0.45"
-                vector-effect="non-scaling-stroke"></path>`
-            : nothing
-        }
-        <path d=${s.line} fill="none" stroke="var(--c)" stroke-width="1.5" stroke-opacity="0.6"
-          stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>`}
-      </svg>
-      <span class="curve-label" aria-hidden="true"
-        >${localize("detail.hero.last_hours", this._lang)}</span
-      >
-    </div>`;
   }
 
   private _renderName() {
@@ -500,7 +429,7 @@ export class RsRoomHero extends LitElement {
       ><span>·</span>${modeInfo}`;
   }
 
-  private _renderTemps(live: RoomLiveData, curveActive: boolean) {
+  private _renderTemps(live: RoomLiveData) {
     const l = this._lang;
     const unit = tempUnit(this.hass);
     const facts = [];
@@ -592,7 +521,6 @@ export class RsRoomHero extends LitElement {
             ${formatTempLocale(live.current_temp, this.hass)}<small>${unit}</small>
           </div>`
         : html`<div class="now none">--</div>`}
-      ${this._renderCurve(curveActive)}
       ${facts.length ? html`<div class="facts">${facts}</div>` : nothing}
     `;
   }

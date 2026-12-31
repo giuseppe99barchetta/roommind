@@ -62,6 +62,8 @@ export class RsScheduleSettings extends RsScheduleBase {
   /** Presence detection applies to this room (on globally, persons to watch, not ignored). */
   @property({ type: Boolean }) public presenceActive = false;
   /** Week of the active schedule for today's timeline; `_weekKey` = what it was read for. */
+  /** Only today's bar of the running schedule (the room's "now"). */
+  @property({ type: Boolean }) public todayOnly = false;
   /** Default name of a schedule created from the dialog. */
   @property({ type: String }) public roomName = "";
   @state() private _creating = false;
@@ -145,6 +147,16 @@ export class RsScheduleSettings extends RsScheduleBase {
         margin-left: auto;
       }
 
+      /* A long status (other rooms sharing the schedule) wraps instead of widening the page */
+      .schedule-row .schedule-status {
+        white-space: normal;
+        min-width: 0;
+      }
+
+      .today {
+        padding: 0 16px 12px;
+      }
+
       .create-row {
         margin: 0 -16px 8px;
       }
@@ -152,6 +164,7 @@ export class RsScheduleSettings extends RsScheduleBase {
   ];
 
   render() {
+    if (this.todayOnly) return this._renderToday();
     if (!this.editing) {
       return this._renderViewMode();
     }
@@ -243,7 +256,7 @@ export class RsScheduleSettings extends RsScheduleBase {
     const l = this.hass.language;
     const blocks = this._week[this._now.day] ?? [];
     const times = dayTimes(blocks);
-    return html`<rs-day-timeline
+    const timeline = html`<rs-day-timeline
       slot="secondary"
       .blocks=${blocks}
       .nowMinute=${this._now.minute}
@@ -252,6 +265,12 @@ export class RsScheduleSettings extends RsScheduleBase {
         ? localize("schedule.today_blocks", l, { times })
         : localize("schedule.today_none", l)}
     ></rs-day-timeline>`;
+    // On its own, the card comes and goes with the week: never an empty "Today"
+    return this.todayOnly
+      ? html`<rs-list-card .heading=${localize("room.today", l)}>
+          <div class="today">${timeline}</div>
+        </rs-list-card>`
+      : timeline;
   }
 
   /** When comfort applies in this room. */
