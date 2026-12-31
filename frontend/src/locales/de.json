@@ -1,7 +1,5 @@
 {
   "panel.title": "RoomMind",
-  "analytics.overview_title": "Das Raumklima im Überblick",
-  "analytics.overview_hint": "Entdecken Sie Temperaturverläufe, Energieverbrauch und den Lernfortschritt von RoomMind.",
   "settings.hub.eyebrow": "Steuerzentrale",
   "settings.hub.title": "Einstellungen mit Überblick",
   "settings.hub.description": "Wählen Sie, was Sie einstellen möchten. Alltägliche Optionen bleiben von der Anlagentechnik und erweiterten Werkzeugen getrennt.",
@@ -28,7 +26,6 @@
   "panel.control_active": "Automatische Steuerung aktiv",
   "panel.control_paused": "Automatische Steuerung pausiert",
   "panel.subtitle": "Klimasteuerung",
-  "panel.tab.rooms": "Räume",
   "panel.edit": "Raum bearbeiten",
   "panel.tab.settings": "Einstellungen",
   "panel.loading": "Laden...",
@@ -401,7 +398,6 @@
   "vacation.setback_temp": "Absenktemperatur",
   "vacation.no_end_date": "Kein Enddatum",
   "vacation.deactivate": "Deaktivieren",
-  "tabs.analytics": "Analyse",
   "analytics.select_room": "Raum auswählen",
   "analytics.temperature": "Temperatur",
   "energy_title": "Energieverbrauch",
@@ -1747,7 +1743,6 @@
   "schedules.covers_in": "Rollläden: {rooms}",
   "schedules.temperature_in": "Temperatur: {rooms}",
   "common.edit": "Bearbeiten",
-  "tabs.statistics": "Statistik",
   "compressor.start_margin": "Differenz zum Start der Gruppe",
   "compressor.start_margin_hint": "Nur beim Heizen. Sind alle Geräte der Gruppe aus, startet die erste Klimaanlage, sobald ein Raum so weit unter seinem Ziel liegt. Läuft bereits eine, starten die anderen bei der normalen Differenz von 0,2 °C. Ein höherer Wert kann Starts sparen, aber die Räume kühlen vorher stärker ab, vor allem wenn die Leistungsgrenze nur eine Klimaanlage zulässt. Ändert eine Person einen Raum, gilt diese Wartezeit dort 30 Minuten lang nicht. 0,2 °C schaltet die Funktion aus.",
   "hero.compressor_start_margin": "Wartet auf eine größere Differenz",
@@ -1757,8 +1752,6 @@
   "settings.source_switch.hysteresis_hint": "Wie weit die Außentemperatur die Schwelle eines Raums über- oder unterschreiten muss, bevor er die Quelle wechselt. Nur für Räume mit intelligenter Quellenwahl, nicht für Wärmepumpe / Hybrid / Kessel. Normal sind 0,3 °C.",
   "settings.source_switch.minutes": "Mindestzeit zwischen zwei Wechseln",
   "settings.source_switch.minutes_hint": "Nach einem Wechsel behält der Raum die Quelle mindestens so lange, auch zwischen zwei Heizphasen. Sicherheitsabschaltungen, Fenster, die Mindest-Außentemperatur der Klimaanlage, nicht verfügbare Geräte und die Nutzung beider Quellen warten nie. 0 = kein Minimum. Ein Neustart setzt diese Zeit zurück.",
-  "statistics.title": "Heizstatistik",
-  "statistics.intro": "Sieh, wie oft die Heizung läuft, was sie verbraucht und ob die Räume warm bleiben. Ändere immer nur eine Einstellung und vergleiche dann.",
   "statistics.load_failed": "Die Statistik konnte nicht geladen werden.",
   "statistics.days": "{n} Tage",
   "statistics.group": "Klimagruppe",
@@ -2262,5 +2255,10 @@
   "panel.load_failed": "Die Räume konnten nicht geladen werden.",
   "panel.open_analytics": "Verlauf dieses Raums öffnen",
   "panel.delete_room": "Raum löschen",
-  "panel.open_room": "Raum öffnen"
+  "panel.open_room": "Raum öffnen",
+  "panel.tab.home": "Zuhause",
+  "panel.tab.trends": "Verlauf",
+  "panel.nav": "Bereiche",
+  "trends.rooms": "Räume",
+  "trends.system": "Anlage"
 }

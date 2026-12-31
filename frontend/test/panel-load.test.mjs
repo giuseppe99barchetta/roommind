@@ -44,3 +44,17 @@ test("a failed room list shows an error with a retry, never an empty house", asy
   await panel._loadRooms();
   assert.equal(panel._loadError, false);
 });
+
+test("four navigation items; trends covers both old addresses", () => {
+  const panel = new Panel();
+  panel.hass = { language: "en", areas: {}, states: {} };
+  for (const path of ["/statistics", "/analytics", "/analytics/sala"]) {
+    panel.route = { path };
+    panel._applyRoute();
+    const nav = panel._renderNav();
+    const items = nav.values[1];
+    assert.equal(items.length, 4);
+    assert.equal(items.filter((i) => i.values.includes("page")).length, 1, path);
+    assert.ok(flat(panel._renderTab()).includes("rs-segmented"), path);
+  }
+});

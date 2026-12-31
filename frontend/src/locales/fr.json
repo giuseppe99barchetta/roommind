@@ -1,7 +1,5 @@
 {
   "panel.title": "RoomMind",
-  "analytics.overview_title": "Comprendre le climat de votre maison",
-  "analytics.overview_hint": "Explorez les températures, l'énergie consommée et l'apprentissage de RoomMind.",
   "settings.hub.eyebrow": "Espace de contrôle",
   "settings.hub.title": "Paramètres simplifiés",
   "settings.hub.description": "Choisissez ce que vous souhaitez régler. Les fonctions quotidiennes sont séparées du système et des outils avancés.",
@@ -28,7 +26,6 @@
   "panel.control_active": "Contrôle automatique actif",
   "panel.control_paused": "Contrôle automatique en pause",
   "panel.subtitle": "Gestion du climat",
-  "panel.tab.rooms": "Pièces",
   "panel.edit": "Éditer la pièce",
   "panel.tab.settings": "Réglages",
   "panel.loading": "Chargement...",
@@ -401,7 +398,6 @@
   "vacation.setback_temp": "Température de réduction",
   "vacation.no_end_date": "Pas de date de fin",
   "vacation.deactivate": "Désactiver",
-  "tabs.analytics": "Analyses",
   "analytics.select_room": "Sélectionner une pièce",
   "analytics.temperature": "Température",
   "energy_title": "Consommation d'énergie",
@@ -1747,7 +1743,6 @@
   "schedules.covers_in": "Volets : {rooms}",
   "schedules.temperature_in": "Température : {rooms}",
   "common.edit": "Modifier",
-  "tabs.statistics": "Statistiques",
   "compressor.start_margin": "Écart pour démarrer le groupe",
   "compressor.start_margin_hint": "Chauffage uniquement. Si tous les appareils du groupe sont éteints, le premier climatiseur démarre quand une pièce est à cet écart sous sa consigne. Si l’un fonctionne déjà, les autres démarrent à l’écart normal de 0,2 °C. Une valeur plus élevée peut réduire les démarrages, mais les pièces refroidissent davantage avant, surtout si la limite de puissance n’autorise qu’un climatiseur. Après une modification par une personne, cette attente ne s’applique pas à la pièce pendant 30 minutes. 0,2 °C désactive la fonction.",
   "hero.compressor_start_margin": "En attente d’un écart plus grand",
@@ -1757,8 +1752,6 @@
   "settings.source_switch.hysteresis_hint": "De combien la température extérieure doit dépasser le seuil d’une pièce, dans un sens ou dans l’autre, avant de changer de source. Uniquement pour les pièces avec choix intelligent de la source, pas pour Pompe à chaleur / Hybride / Chaudière. La valeur normale est 0,3 °C.",
   "settings.source_switch.minutes": "Temps minimal entre deux changements",
   "settings.source_switch.minutes_hint": "Après un changement, la pièce garde sa source au moins ce temps, même entre deux cycles de chauffage. Les arrêts de sécurité, les fenêtres, la température extérieure minimale du climatiseur, les appareils indisponibles et l’usage des deux sources n’attendent jamais. 0 = aucun minimum. Un redémarrage efface ce temps.",
-  "statistics.title": "Statistiques de chauffage",
-  "statistics.intro": "Voyez combien de fois le chauffage fonctionne, ce qu’il consomme et si les pièces restent chaudes. Changez un réglage à la fois, puis comparez.",
   "statistics.load_failed": "Impossible de charger les statistiques.",
   "statistics.days": "{n} jours",
   "statistics.group": "Groupe de climatiseurs",
@@ -2262,5 +2255,10 @@
   "panel.load_failed": "Impossible de charger les pièces.",
   "panel.open_analytics": "Ouvrir l'évolution de cette pièce",
   "panel.delete_room": "Supprimer la pièce",
-  "panel.open_room": "Ouvrir la pièce"
+  "panel.open_room": "Ouvrir la pièce",
+  "panel.tab.home": "Maison",
+  "panel.tab.trends": "Évolution",
+  "panel.nav": "Sections",
+  "trends.rooms": "Pièces",
+  "trends.system": "Installation"
 }

@@ -88,10 +88,6 @@ export class RsStatistics extends LitElement {
     const l = this.hass.language;
     const data = this._data;
     return html`
-      <header>
-        <h1>${localize("statistics.title", l)}</h1>
-        <p>${localize("statistics.intro", l)}</p>
-      </header>
       ${this._failed
         ? html`<div class="rs-alert" role="alert">
             ${localize("statistics.load_failed", l)}
@@ -615,27 +611,16 @@ export class RsStatistics extends LitElement {
         display: block;
       }
 
-      h1 {
-        margin: 0;
-        font-size: 24px;
-        font-weight: 500;
-      }
-
       h2 {
         margin: 0;
         font-size: var(--rs-font-lg);
         font-weight: 500;
       }
 
-      header p,
       .note {
         margin: var(--rs-space-1) 0 0;
         color: var(--secondary-text-color);
         line-height: 1.5;
-      }
-
-      header {
-        margin-bottom: var(--rs-space-4);
       }
 
       .page {

@@ -21,9 +21,12 @@ import type { HouseSummary } from "./components/dashboard/rs-dashboard";
 import "./components/dashboard/rs-dashboard";
 import "./components/dashboard/rs-dashboard-edit";
 import "./components/shared/rs-icon-button";
+import "./components/shared/rs-segmented";
 
 /** From this own width the settings list and the selected panel sit side by side. */
 const SETTINGS_WIDE_MIN = 900;
+/** From this own width the navigation shares the title's row. */
+const NAV_INLINE_MIN = 760;
 
 const BACK_PATH = "M20,11V13H8L13.5,18.5L12.08,19.92L4.16,12L12.08,4.08L13.5,5.5L8,11H20Z";
 
@@ -88,6 +91,8 @@ export class RoomMindPanel extends LitElement {
   /** A route change (browser Back/Forward) arrived during the leave: it wins once saved. */
   private _pendingRoute = false;
   @state() private _wide = typeof window !== "undefined" && window.innerWidth >= SETTINGS_WIDE_MIN;
+  @state() private _navInline =
+    typeof window !== "undefined" && window.innerWidth >= NAV_INLINE_MIN;
   private _resizeObserver?: ResizeObserver;
   private _layoutRevisions: Record<string, number> = {};
   // Bumped on every local layout edit: a rooms/list answer sent before it keeps its layout fields out
@@ -171,12 +176,16 @@ export class RoomMindPanel extends LitElement {
 
     .toolbar .title {
       margin-left: 4px;
+      margin-right: 24px;
       font-weight: 750;
       letter-spacing: -0.035em;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
       flex: 1;
+    }
+    .toolbar .title.with-nav {
+      flex: 0 1 auto;
     }
 
     .toolbar ha-icon-button {
@@ -214,35 +223,39 @@ export class RoomMindPanel extends LitElement {
       color: var(--error-color, #d32f2f);
     }
 
+    /* Four equal columns: every label stays whole down to 360 px */
     .tabs {
-      display: flex;
-      gap: 6px;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
       border-bottom: 1px solid var(--rs-stroke);
-      padding: 8px 24px;
       background: var(--card-background-color, var(--primary-background-color));
       position: sticky;
       top: 64px;
       z-index: 3;
-      overflow-x: auto;
-      scrollbar-width: none;
+    }
+
+    .toolbar .tabs {
+      display: flex;
+      position: static;
+      border: 0;
+      margin-right: auto;
+      align-self: stretch;
     }
 
     .tab {
-      padding: 11px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 48px;
+      padding: 4px 14px;
       cursor: pointer;
       border: none;
-      border-radius: 11px;
       background: transparent;
       color: var(--secondary-text-color);
-      font-size: 13px;
-      font-weight: 650;
-      transition:
-        background 0.18s ease,
-        color 0.18s ease;
       font-family: inherit;
-      display: inline-flex;
-      align-items: center;
-      gap: 9px;
+      font-size: 14px;
+      font-weight: 600;
       white-space: nowrap;
     }
     .tab ha-icon {
@@ -253,9 +266,10 @@ export class RoomMindPanel extends LitElement {
       color: var(--primary-text-color);
     }
 
+    /* The bar, not only the colour, marks the current page */
     .tab[active] {
-      background: var(--primary-background-color);
       color: var(--primary-text-color);
+      box-shadow: inset 0 -3px var(--primary-color);
     }
     .tab[active] ha-icon {
       color: var(--primary-color);
@@ -263,6 +277,11 @@ export class RoomMindPanel extends LitElement {
     .tab:focus-visible {
       outline: 2px solid var(--primary-color);
       outline-offset: -2px;
+    }
+
+    .trends-switch {
+      max-width: 320px;
+      margin-bottom: 16px;
     }
 
     .content {
@@ -279,16 +298,12 @@ export class RoomMindPanel extends LitElement {
       }
       .tabs {
         top: 56px;
-        padding: 7px 12px;
-        gap: 4px;
       }
       .tab {
-        padding: 10px 12px;
+        flex-direction: column;
+        gap: 2px;
+        padding: 4px 2px;
         font-size: 12px;
-        gap: 6px;
-      }
-      .tab ha-icon {
-        --mdc-icon-size: 16px;
       }
       .content {
         padding: 20px 14px 58px;
@@ -502,7 +517,10 @@ export class RoomMindPanel extends LitElement {
     super.connectedCallback();
     this._resizeObserver ??= new ResizeObserver((entries) => {
       const width = entries[0]?.contentRect.width ?? 0;
-      if (width > 0) this._wide = width >= SETTINGS_WIDE_MIN;
+      if (width > 0) {
+        this._wide = width >= SETTINGS_WIDE_MIN;
+        this._navInline = width >= NAV_INLINE_MIN;
+      }
     });
     this._resizeObserver.observe(this);
     loadHaElements().then(() => {
@@ -560,14 +578,6 @@ export class RoomMindPanel extends LitElement {
     const detailArea = this._selectedAreaId ? this.hass?.areas?.[this._selectedAreaId] : null;
     const settingsPage = this._settingsSubpage();
 
-    const tabLabels: Record<TabId, string> = {
-      areas: localize("panel.tab.rooms", l),
-      analytics: localize("tabs.analytics", l),
-      statistics: localize("tabs.statistics", l),
-      schedules: localize("panel.tab.schedules", l),
-      settings: localize("panel.tab.settings", l),
-    };
-
     return html`
       <div class="toolbar">
         ${inDetail
@@ -575,7 +585,7 @@ export class RoomMindPanel extends LitElement {
               .path=${BACK_PATH}
               aria-label=${inSchedule
                 ? localize(this._scheduleRoom ? "room.back_to_room" : "schedules.back", l)
-                : localize("panel.tab.rooms", l)}
+                : localize("panel.tab.home", l)}
               @click=${inSchedule ? this._onBackFromSchedule : this._onBackFromDetail}
             ></ha-icon-button>`
           : settingsPage
@@ -590,7 +600,7 @@ export class RoomMindPanel extends LitElement {
               ><ha-icon icon="mdi:home-thermometer-outline"></ha-icon
             ></span>`
           : nothing}
-        <div class="title">
+        <div class="title ${!inDetail && this._navInline ? "with-nav" : ""}">
           ${inSchedule
             ? (this.hass.states[this._scheduleEntity!]?.attributes?.friendly_name as string) ||
               this._scheduleEntity
@@ -600,7 +610,7 @@ export class RoomMindPanel extends LitElement {
                 ? localize(getSettingsCategory(settingsPage)!.title, l)
                 : localize("panel.title", l)}
         </div>
-        ${this._renderSaveIndicator()}
+        ${!inDetail && this._navInline ? this._renderNav() : nothing} ${this._renderSaveIndicator()}
         ${inDetail && !inSchedule && this._rooms[this._selectedAreaId!]
           ? html`<ha-icon-button
                 .path=${CHART_PATH}
@@ -622,39 +632,57 @@ export class RoomMindPanel extends LitElement {
           : nothing}
       </div>
 
-      ${!inDetail
-        ? html`
-            <div class="tabs">
-              ${(Object.keys(tabLabels) as TabId[]).map(
-                (tab) => html`
-                  <button
-                    class="tab"
-                    ?active=${this._activeTab === tab}
-                    aria-current=${this._activeTab === tab ? "page" : "false"}
-                    @click=${() => this._onTabClicked(tab)}
-                  >
-                    <ha-icon
-                      icon=${tab === "areas"
-                        ? "mdi:home-outline"
-                        : tab === "analytics"
-                          ? "mdi:chart-areaspline"
-                          : tab === "statistics"
-                            ? "mdi:chart-bar"
-                            : tab === "schedules"
-                              ? "mdi:calendar-clock"
-                              : "mdi:cog-outline"}
-                    ></ha-icon>
-                    ${tabLabels[tab]}
-                  </button>
-                `,
-              )}
-            </div>
-          `
-        : nothing}
+      ${!inDetail && !this._navInline ? this._renderNav() : nothing}
 
       <div class="content">${this._renderTab()}</div>
     `;
   }
+
+  private _renderNav() {
+    const l = this.hass.language;
+    const items: [TabId, string, string][] = [
+      ["areas", "mdi:home-outline", localize("panel.tab.home", l)],
+      ["schedules", "mdi:calendar-clock", localize("panel.tab.schedules", l)],
+      ["analytics", "mdi:chart-areaspline", localize("panel.tab.trends", l)],
+      ["settings", "mdi:cog-outline", localize("panel.tab.settings", l)],
+    ];
+    const active = this._activeTab === "statistics" ? "analytics" : this._activeTab;
+    return html`<nav class="tabs" aria-label=${localize("panel.nav", l)}>
+      ${items.map(
+        ([tab, icon, label]) =>
+          html`<button
+            class="tab"
+            ?active=${active === tab}
+            aria-current=${active === tab ? "page" : "false"}
+            @click=${() => this._onTabClicked(tab)}
+          >
+            <ha-icon icon=${icon}></ha-icon>
+            <span>${label}</span>
+          </button>`,
+      )}
+    </nav>`;
+  }
+
+  /** Trends holds two views, each with its own address. */
+  private _renderTrendsSwitch() {
+    const l = this.hass.language;
+    return html`<rs-segmented
+      class="trends-switch"
+      .label=${localize("panel.tab.trends", l)}
+      .options=${[
+        { value: "analytics", label: localize("trends.rooms", l) },
+        { value: "statistics", label: localize("trends.system", l) },
+      ]}
+      .value=${this._activeTab}
+      @value-changed=${this._onTrendsSwitch}
+    ></rs-segmented>`;
+  }
+
+  private _onTrendsSwitch = (e: CustomEvent<{ value: "analytics" | "statistics" }>) => {
+    this._activeTab = e.detail.value;
+    const room = this._activeTab === "analytics" ? this._analyticsRoom : "";
+    this._navigate(`/${this._activeTab}${room ? `/${room}` : ""}`);
+  };
 
   private _renderTab() {
     // Never show rooms as "not configured" when the list could not be read
@@ -681,15 +709,17 @@ export class RoomMindPanel extends LitElement {
       case "areas":
         return this._renderAreas();
       case "analytics":
-        return html`<rs-analytics
-          .hass=${this.hass}
-          .rooms=${this._rooms}
-          .initialRoom=${this._analyticsRoom}
-          .controlMode=${this._controlMode}
-          @room-selected=${this._onAnalyticsRoomSelected}
-        ></rs-analytics>`;
+        return html`${this._renderTrendsSwitch()}<rs-analytics
+            .hass=${this.hass}
+            .rooms=${this._rooms}
+            .initialRoom=${this._analyticsRoom}
+            .controlMode=${this._controlMode}
+            @room-selected=${this._onAnalyticsRoomSelected}
+          ></rs-analytics>`;
       case "statistics":
-        return html`<rs-statistics .hass=${this.hass}></rs-statistics>`;
+        return html`${this._renderTrendsSwitch()}<rs-statistics
+            .hass=${this.hass}
+          ></rs-statistics>`;
       case "schedules":
         return this._roomsLoaded
           ? html`<rs-schedule-overview

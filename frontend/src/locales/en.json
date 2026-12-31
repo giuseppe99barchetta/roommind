@@ -1,7 +1,5 @@
 {
   "panel.title": "RoomMind",
-  "analytics.overview_title": "Understand your home's climate",
-  "analytics.overview_hint": "Explore temperature trends, energy usage and how RoomMind is learning each room.",
   "settings.hub.eyebrow": "Workspace",
   "settings.hub.title": "Settings, made simple",
   "settings.hub.description": "Choose what you want to adjust. Everyday controls stay separate from system configuration and advanced tools.",
@@ -28,7 +26,6 @@
   "panel.control_active": "Automatic control on",
   "panel.control_paused": "Automatic control paused",
   "panel.subtitle": "Climate management",
-  "panel.tab.rooms": "Rooms",
   "panel.edit": "Edit room",
   "panel.tab.settings": "Settings",
   "panel.loading": "Loading...",
@@ -401,7 +398,6 @@
   "vacation.setback_temp": "Setback temperature",
   "vacation.no_end_date": "No end date",
   "vacation.deactivate": "Deactivate",
-  "tabs.analytics": "Analytics",
   "analytics.select_room": "Select Room",
   "analytics.temperature": "Temperature",
   "energy_title": "Energy consumption",
@@ -1747,7 +1743,6 @@
   "schedules.covers_in": "Covers: {rooms}",
   "schedules.temperature_in": "Temperature: {rooms}",
   "common.edit": "Edit",
-  "tabs.statistics": "Statistics",
   "compressor.start_margin": "Difference to start the group",
   "compressor.start_margin_hint": "Heating only. While all its devices are off, the first AC starts once a room is this far below its target. If one is already running, the others start at the normal difference of 0.2 °C. A higher value can mean fewer starts, but rooms get cooler first, especially if the power limit lets only one AC run. After a person changes a room, this does not delay its AC for 30 minutes. 0.2 °C turns this off.",
   "hero.compressor_start_margin": "Waiting for a larger difference",
@@ -1757,8 +1752,6 @@
   "settings.source_switch.hysteresis_hint": "How far the outdoor temperature must pass a room's threshold before that room changes source. Only for rooms with smart source selection, not for Heat pump / Hybrid / Boiler. 0.3 °C is the normal value.",
   "settings.source_switch.minutes": "Minimum time between switches",
   "settings.source_switch.minutes_hint": "After a change of source, the room keeps it for at least this long, even between two heating runs. Safety stops, windows, the minimum outdoor temperature for the AC, unavailable devices and using both sources never wait. 0 = no minimum. A restart clears this time.",
-  "statistics.title": "Heating statistics",
-  "statistics.intro": "See how often the heating runs, what it uses and whether the rooms stay warm. Change one setting at a time, then compare.",
   "statistics.load_failed": "The statistics could not be loaded.",
   "statistics.days": "{n} days",
   "statistics.group": "AC group",
@@ -2262,5 +2255,10 @@
   "panel.load_failed": "Could not load the rooms.",
   "panel.open_analytics": "Open this room's trends",
   "panel.delete_room": "Delete room",
-  "panel.open_room": "Open room"
+  "panel.open_room": "Open room",
+  "panel.tab.home": "Home",
+  "panel.tab.trends": "Trends",
+  "panel.nav": "Sections",
+  "trends.rooms": "Rooms",
+  "trends.system": "System"
 }

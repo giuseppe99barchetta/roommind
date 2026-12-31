@@ -1,7 +1,5 @@
 {
   "panel.title": "RoomMind",
-  "analytics.overview_title": "Comprendi il clima della tua casa",
-  "analytics.overview_hint": "Esplora l'andamento delle temperature, i consumi e ciò che RoomMind ha imparato su ogni stanza.",
   "settings.hub.eyebrow": "Centro di controllo",
   "settings.hub.title": "Impostazioni, senza complicazioni",
   "settings.hub.description": "Scegli cosa vuoi configurare. Le regolazioni quotidiane restano separate dall'impianto, dalle protezioni e dagli strumenti avanzati.",
@@ -28,7 +26,6 @@
   "panel.control_active": "Controllo automatico attivo",
   "panel.control_paused": "Controllo automatico in pausa",
   "panel.subtitle": "Gestione del clima",
-  "panel.tab.rooms": "Stanze",
   "panel.edit": "Modifica stanza",
   "panel.tab.settings": "Impostazioni",
   "panel.loading": "Caricamento...",
@@ -401,7 +398,6 @@
   "vacation.setback_temp": "Temperatura di setback",
   "vacation.no_end_date": "Nessuna data di fine",
   "vacation.deactivate": "Disattiva",
-  "tabs.analytics": "Analisi",
   "analytics.select_room": "Seleziona stanza",
   "analytics.temperature": "Temperatura",
   "energy_title": "Consumo energetico",
@@ -1747,7 +1743,6 @@
   "schedules.covers_in": "Tapparelle: {rooms}",
   "schedules.temperature_in": "Temperatura: {rooms}",
   "common.edit": "Modifica",
-  "tabs.statistics": "Statistiche",
   "compressor.start_margin": "Differenza per avviare il gruppo",
   "compressor.start_margin_hint": "Vale solo per il riscaldamento. Se tutti i dispositivi del gruppo sono spenti, il primo condizionatore parte quando a una stanza mancano almeno questi gradi. Se uno è già acceso, gli altri partono con la differenza normale di 0,2 °C. Un valore più alto può ridurre gli avvii, ma prima le stanze si raffreddano di più, soprattutto se il limite di potenza permette un solo condizionatore alla volta. Se una persona cambia una stanza, per 30 minuti questa attesa non vale per quella stanza. Con 0,2 °C la funzione è disattivata.",
   "hero.compressor_start_margin": "In attesa di una differenza maggiore",
@@ -1757,8 +1752,6 @@
   "settings.source_switch.hysteresis_hint": "Di quanto la temperatura esterna deve superare la soglia di una stanza, in più o in meno, prima di cambiare fonte. Vale solo per le stanze con la selezione intelligente della fonte, non per Pompa di calore / Ibrido / Caldaia. Il valore normale è 0,3 °C.",
   "settings.source_switch.minutes": "Tempo minimo tra due passaggi",
   "settings.source_switch.minutes_hint": "Dopo un cambio di fonte, la stanza la mantiene almeno per questo tempo, anche tra un ciclo di riscaldamento e l'altro. Gli spegnimenti di sicurezza, le finestre, la temperatura esterna minima del condizionatore, i dispositivi non disponibili e l'uso di entrambe le fonti non aspettano mai. 0 = nessun minimo. Un riavvio azzera questo tempo.",
-  "statistics.title": "Statistiche del riscaldamento",
-  "statistics.intro": "Guarda quante volte parte il riscaldamento, quanto consuma e se le stanze restano calde. Cambia un'impostazione alla volta, poi confronta.",
   "statistics.load_failed": "Impossibile caricare le statistiche.",
   "statistics.days": "{n} giorni",
   "statistics.group": "Gruppo di condizionatori",
@@ -2262,5 +2255,10 @@
   "panel.load_failed": "Impossibile caricare le stanze.",
   "panel.open_analytics": "Apri l'andamento della stanza",
   "panel.delete_room": "Elimina stanza",
-  "panel.open_room": "Apri la stanza"
+  "panel.open_room": "Apri la stanza",
+  "panel.tab.home": "Casa",
+  "panel.tab.trends": "Andamento",
+  "panel.nav": "Sezioni",
+  "trends.rooms": "Stanze",
+  "trends.system": "Impianto"
 }
