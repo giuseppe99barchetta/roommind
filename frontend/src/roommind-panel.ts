@@ -27,6 +27,8 @@ import "./components/shared/rs-segmented";
 const SETTINGS_WIDE_MIN = 900;
 /** From this own width the navigation shares the title's row. */
 const NAV_INLINE_MIN = 760;
+/** Below this own width the navigation is a bar at the bottom. */
+const NAV_BOTTOM_MAX = 600;
 
 const BACK_PATH = "M20,11V13H8L13.5,18.5L12.08,19.92L4.16,12L12.08,4.08L13.5,5.5L8,11H20Z";
 
@@ -93,6 +95,7 @@ export class RoomMindPanel extends LitElement {
   @state() private _wide = typeof window !== "undefined" && window.innerWidth >= SETTINGS_WIDE_MIN;
   @state() private _navInline =
     typeof window !== "undefined" && window.innerWidth >= NAV_INLINE_MIN;
+  @state() private _navBottom = typeof window !== "undefined" && window.innerWidth < NAV_BOTTOM_MAX;
   private _resizeObserver?: ResizeObserver;
   private _layoutRevisions: Record<string, number> = {};
   // Bumped on every local layout edit: a rooms/list answer sent before it keeps its layout fields out
@@ -120,7 +123,8 @@ export class RoomMindPanel extends LitElement {
       justify-content: space-between;
     }
     :host {
-      display: block;
+      display: flex;
+      flex-direction: column;
       font-family: var(
         --primary-font-family,
         Inter,
@@ -284,7 +288,24 @@ export class RoomMindPanel extends LitElement {
       margin-bottom: 16px;
     }
 
+    /* Sticky, not fixed: it stays inside the panel's own width and never covers the last row */
+    .tabs.bottom {
+      top: auto;
+      bottom: 0;
+      border-top: 1px solid var(--rs-stroke);
+      border-bottom: 0;
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+    .tabs.bottom .tab {
+      min-height: 56px;
+    }
+    .tabs.bottom .tab[active] {
+      box-shadow: inset 0 3px var(--primary-color);
+    }
+
     .content {
+      flex: 1;
+      width: 100%;
       padding: 30px 24px 64px;
       max-width: 1320px;
       margin: 0 auto;
@@ -296,7 +317,7 @@ export class RoomMindPanel extends LitElement {
         padding: 0 10px;
         min-height: 56px;
       }
-      .tabs {
+      .tabs:not(.bottom) {
         top: 56px;
       }
       .tab {
@@ -306,7 +327,7 @@ export class RoomMindPanel extends LitElement {
         font-size: 12px;
       }
       .content {
-        padding: 20px 14px 58px;
+        padding: 20px 14px 32px;
       }
     }
 
@@ -520,6 +541,7 @@ export class RoomMindPanel extends LitElement {
       if (width > 0) {
         this._wide = width >= SETTINGS_WIDE_MIN;
         this._navInline = width >= NAV_INLINE_MIN;
+        this._navBottom = width < NAV_BOTTOM_MAX;
       }
     });
     this._resizeObserver.observe(this);
@@ -632,13 +654,14 @@ export class RoomMindPanel extends LitElement {
           : nothing}
       </div>
 
-      ${!inDetail && !this._navInline ? this._renderNav() : nothing}
+      ${!inDetail && !this._navInline && !this._navBottom ? this._renderNav() : nothing}
 
       <div class="content">${this._renderTab()}</div>
+      ${!inDetail && this._navBottom ? this._renderNav("bottom") : nothing}
     `;
   }
 
-  private _renderNav() {
+  private _renderNav(place = "") {
     const l = this.hass.language;
     const items: [TabId, string, string][] = [
       ["areas", "mdi:home-outline", localize("panel.tab.home", l)],
@@ -647,7 +670,7 @@ export class RoomMindPanel extends LitElement {
       ["settings", "mdi:cog-outline", localize("panel.tab.settings", l)],
     ];
     const active = this._activeTab === "statistics" ? "analytics" : this._activeTab;
-    return html`<nav class="tabs" aria-label=${localize("panel.nav", l)}>
+    return html`<nav class="tabs ${place}" aria-label=${localize("panel.nav", l)}>
       ${items.map(
         ([tab, icon, label]) =>
           html`<button
