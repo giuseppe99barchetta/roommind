@@ -52,7 +52,7 @@ test("four navigation items; trends covers both old addresses", () => {
     panel.route = { path };
     panel._applyRoute();
     const nav = panel._renderNav();
-    const items = nav.values[1];
+    const items = nav.values.find(Array.isArray);
     assert.equal(items.length, 4);
     assert.equal(items.filter((i) => i.values.includes("page")).length, 1, path);
     assert.ok(flat(panel._renderTab()).includes("rs-segmented"), path);

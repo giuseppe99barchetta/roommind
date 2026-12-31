@@ -22,6 +22,7 @@ import "./components/dashboard/rs-dashboard";
 import "./components/dashboard/rs-dashboard-edit";
 import "./components/shared/rs-icon-button";
 import "./components/shared/rs-segmented";
+import { ROOM_SECTIONS, roomSection, type RoomSection } from "./utils/room-sections";
 
 /** From this own width the settings list and the selected panel sit side by side. */
 const SETTINGS_WIDE_MIN = 900;
@@ -57,6 +58,8 @@ export class RoomMindPanel extends LitElement {
   /** rooms/list failed and no earlier answer is on screen. */
   @state() private _loadError = false;
   @state() private _selectedAreaId: string | null = null;
+  /** The room sub-page shown, "" for the room itself. */
+  @state() private _roomSection: RoomSection | "" = "";
   @state() private _analyticsRoom = "";
   @state() private _vacationActive = false;
   @state() private _heatSourceChoiceMinutes = 120;
@@ -607,7 +610,9 @@ export class RoomMindPanel extends LitElement {
               .path=${BACK_PATH}
               aria-label=${inSchedule
                 ? localize(this._scheduleRoom ? "room.back_to_room" : "schedules.back", l)
-                : localize("panel.tab.home", l)}
+                : this._roomSection
+                  ? this._rooms[this._selectedAreaId!]?.display_name || detailArea?.name || ""
+                  : localize("panel.tab.home", l)}
               @click=${inSchedule ? this._onBackFromSchedule : this._onBackFromDetail}
             ></ha-icon-button>`
           : settingsPage
@@ -626,11 +631,13 @@ export class RoomMindPanel extends LitElement {
           ${inSchedule
             ? (this.hass.states[this._scheduleEntity!]?.attributes?.friendly_name as string) ||
               this._scheduleEntity
-            : inDetail
-              ? this._rooms[this._selectedAreaId!]?.display_name || detailArea?.name || ""
-              : settingsPage
-                ? localize(getSettingsCategory(settingsPage)!.title, l)
-                : localize("panel.title", l)}
+            : inDetail && this._roomSection && !this._wide
+              ? localize(ROOM_SECTIONS[this._roomSection], l)
+              : inDetail
+                ? this._rooms[this._selectedAreaId!]?.display_name || detailArea?.name || ""
+                : settingsPage
+                  ? localize(getSettingsCategory(settingsPage)!.title, l)
+                  : localize("panel.title", l)}
         </div>
         ${!inDetail && this._navInline ? this._renderNav() : nothing} ${this._renderSaveIndicator()}
         ${inDetail && !inSchedule && this._rooms[this._selectedAreaId!]
@@ -772,6 +779,9 @@ export class RoomMindPanel extends LitElement {
             @open-schedule-editor=${this._onOpenScheduleEditor}
             .rooms=${this._rooms}
             .area=${area}
+            .section=${this._roomSection}
+            .wide=${this._wide}
+            @section-changed=${this._onSectionChanged}
             .config=${config}
             .hass=${this.hass}
             .presenceEnabled=${this._presenceEnabled}
@@ -963,8 +973,27 @@ export class RoomMindPanel extends LitElement {
   }
 
   private _onBackFromDetail() {
+    if (this._roomSection) {
+      this._roomSection = "";
+      this._navigateBack(`/room/${this._selectedAreaId}`);
+      return;
+    }
     this._selectedAreaId = null;
     this._navigateBack("");
+  }
+
+  private _onSectionChanged(e: CustomEvent<{ section: RoomSection | "" }>) {
+    // Wide: moving along the list is one page; else each section is a page of its own
+    const replace = this._wide && !!this._roomSection;
+    this._roomSection = e.detail.section;
+    const tail = this._roomSection ? `/${this._roomSection}` : "";
+    this._navigate(`/room/${this._selectedAreaId}${tail}`, { replace });
+  }
+
+  /** The section of `room` that the address `from` showed, else "". */
+  private _sectionOf(room: string, from: string | undefined): RoomSection | "" {
+    const prefix = `/roommind/room/${room}/`;
+    return from?.startsWith(prefix) ? roomSection(from.slice(prefix.length)) : "";
   }
 
   private _deletingAreaId: string | null = null;
@@ -1131,7 +1160,9 @@ export class RoomMindPanel extends LitElement {
       if (room && this.hass?.areas?.[room]) {
         this._activeTab = "areas";
         this._selectedAreaId = room;
-        this._navigateBack(`/room/${room}`);
+        const from = (globalThis.history?.state as { roommindFrom?: string } | null)?.roommindFrom;
+        this._roomSection = this._sectionOf(room, from);
+        this._navigateBack(`/room/${room}${this._roomSection ? `/${this._roomSection}` : ""}`);
       } else {
         this._activeTab = "schedules";
         this._navigateBack("/schedules");
@@ -1187,6 +1218,7 @@ export class RoomMindPanel extends LitElement {
   private _onAreaSelected(e: CustomEvent<{ areaId: string }>) {
     this._stopEditing();
     this._selectedAreaId = e.detail.areaId;
+    this._roomSection = "";
     this._navigate(`/room/${e.detail.areaId}`);
   }
 
@@ -1201,6 +1233,7 @@ export class RoomMindPanel extends LitElement {
   private _onGoToRoomFromAnalytics() {
     if (!this._analyticsRoom) return;
     this._selectedAreaId = this._analyticsRoom;
+    this._roomSection = "";
     this._activeTab = "areas";
     this._navigate(`/room/${this._analyticsRoom}`);
   }
@@ -1376,7 +1409,9 @@ export class RoomMindPanel extends LitElement {
       this._selectedAreaId = null;
     } else if (path.startsWith("/room/")) {
       this._activeTab = "areas";
-      this._selectedAreaId = decodeURIComponent(path.slice(6));
+      const [area, section = ""] = path.slice(6).split("/");
+      this._selectedAreaId = decodeURIComponent(area);
+      this._roomSection = roomSection(section);
     } else if (path.startsWith("/analytics/")) {
       this._activeTab = "analytics";
       this._selectedAreaId = null;

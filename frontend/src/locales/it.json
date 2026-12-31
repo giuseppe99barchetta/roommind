@@ -2260,5 +2260,9 @@
   "panel.tab.trends": "Andamento",
   "panel.nav": "Sezioni",
   "trends.rooms": "Stanze",
-  "trends.system": "Impianto"
+  "trends.system": "Impianto",
+  "room.section.control": "Controllo",
+  "room.configure": "Configura la stanza",
+  "room.control_on": "Attivo",
+  "room.control_off": "Spento"
 }

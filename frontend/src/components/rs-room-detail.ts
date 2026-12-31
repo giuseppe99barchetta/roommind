@@ -59,6 +59,8 @@ import type { EffectiveOverride } from "../utils/override";
 import { heatSourceStatus } from "../utils/heat-source-status";
 import { localize, type TranslationKey } from "../utils/localize";
 import { fireSaveStatus } from "../utils/events";
+import { ROOM_SECTIONS, type RoomSection } from "../utils/room-sections";
+import "./shared/rs-master-detail";
 import { DEFAULT_COLD_ALERT_MINUTES, DEFAULT_COLD_ALERT_TEMPERATURE } from "../utils/constants";
 import type { AirQualityConfig } from "./rs-sensor-section";
 import { changedSettings, snapshotSettings } from "../utils/settings-diff";
@@ -148,6 +150,10 @@ export class RsRoomDetail extends LitElement {
   @state() private _nightHeatDelta = -0.5;
   @state() private _nightCoolDelta = 0.5;
   @state() private _nightRampMinutes = 60;
+  /** The sub-page to show, "" for the room itself. */
+  @property() public section: RoomSection | "" = "";
+  /** Room for the section list beside the section. */
+  @property({ type: Boolean }) public wide = false;
   @state() private _error = "";
   @state() private _dirty = false;
   private _deleting = false;
@@ -211,6 +217,11 @@ export class RsRoomDetail extends LitElement {
     .fork-section {
       display: block;
       padding: 0 var(--rs-space-4) var(--rs-space-4);
+    }
+
+    .layout:focus,
+    .section:focus {
+      outline: none;
     }
 
     .layout {
@@ -487,6 +498,15 @@ export class RsRoomDetail extends LitElement {
   }
 
   updated(changedProps: Map<string, unknown>) {
+    const previous = changedProps.get("section");
+    // A new page starts at its top, with the focus on it
+    if (previous !== undefined) {
+      globalThis.window?.scrollTo?.(0, 0);
+      this.renderRoot
+        ?.querySelector<HTMLElement>(".section, .layout")
+        ?.focus({ preventScroll: true });
+    }
+
     const currentAreaId = this.config?.area_id ?? this.area?.area_id ?? null;
     const areaChanged = currentAreaId !== this._prevAreaId;
 
@@ -812,13 +832,96 @@ export class RsRoomDetail extends LitElement {
     return { active: false, type: null, heat: null, cool: null, until: null };
   }
 
+  /** Sections this room has now; an address naming another one shows the room. */
+  private _sections(): { id: RoomSection; icon: string; secondary: string }[] {
+    const l = this.hass.language;
+    if (this._isOutdoor) return [];
+    return [
+      {
+        id: "control",
+        icon: "mdi:tune",
+        secondary: [
+          localize(this._climateControlEnabled ? "room.control_on" : "room.control_off", l),
+          localize(`mode.${this._climateMode}`, l),
+        ].join(" · "),
+      },
+    ];
+  }
+
+  private _openSection(section: RoomSection | "") {
+    this.dispatchEvent(
+      new CustomEvent("section-changed", { detail: { section }, bubbles: true, composed: true }),
+    );
+  }
+
+  private _renderSectionList(sections: ReturnType<RsRoomDetail["_sections"]>) {
+    if (!sections.length) return nothing;
+    const l = this.hass.language;
+    return html`<rs-list-card .heading=${localize("room.configure", l)}>
+      ${sections.map(
+        (s) =>
+          html`<rs-list-row
+            clickable
+            chevron
+            single-line
+            .icon=${s.icon}
+            .heading=${localize(ROOM_SECTIONS[s.id], l)}
+            .secondary=${s.secondary}
+            .selected=${s.id === this.section}
+            @row-click=${() => this._openSection(s.id)}
+          ></rs-list-row>`,
+      )}
+    </rs-list-card>`;
+  }
+
+  private _renderSection(section: RoomSection) {
+    switch (section) {
+      case "control":
+        return html`${this._renderControlCard()}
+        ${this.config && this._devices.length ? this._renderHeatChoice() : nothing}`;
+    }
+  }
+
+  /** The room's temporary choice of heat source. */
+  private _renderHeatChoice() {
+    const l = this.hass.language;
+    return html`<rs-list-card .heading=${localize("heat_choice.room_title", l)}>
+      <div class="choice">
+        <rs-heat-source-choice
+          .hass=${this.hass}
+          .areaId=${this.area.area_id}
+          .choice=${this.config!.heat_source_choice}
+          .defaultMinutes=${this.heatSourceChoiceMinutes}
+        ></rs-heat-source-choice>
+        ${this._renderStrategyStatus(l)}
+      </div>
+    </rs-list-card>`;
+  }
+
   render() {
     if (!this.area) return nothing;
     const l = this.hass.language;
     const outdoor = this._isOutdoor;
+    const sections = this._sections();
+    const current = sections.find((s) => s.id === this.section)?.id;
+
+    if (current) {
+      // A save error stays in sight on the page that made the change
+      const body = html`<div class="section col" tabindex="-1">
+        ${this._error ? html`<div class="error" role="alert">${this._error}</div>` : nothing}
+        ${this._renderSection(current)}
+      </div>`;
+      return html`${this.wide
+        ? html`<rs-master-detail masterWidth="320px">
+            <div slot="master">${this._renderSectionList(sections)}</div>
+            <div slot="detail">${body}</div>
+          </rs-master-detail>`
+        : body}
+      ${this._renderEditDialog()}`;
+    }
 
     return html`
-      <div class="layout">
+      <div class="layout" tabindex="-1">
         <div class="col left">
           <rs-room-hero
             .hass=${this.hass}
@@ -849,23 +952,9 @@ export class RsRoomDetail extends LitElement {
                 ></rs-override-section>`
               : nothing}
           </rs-room-hero>
-          ${outdoor ? nothing : this._renderControlCard()}
-          ${!outdoor && this.config && this._devices.length
-            ? html`<rs-list-card .heading=${localize("heat_choice.room_title", l)}>
-                <div class="choice">
-                  <rs-heat-source-choice
-                    .hass=${this.hass}
-                    .areaId=${this.area.area_id}
-                    .choice=${this.config.heat_source_choice}
-                    .defaultMinutes=${this.heatSourceChoiceMinutes}
-                  ></rs-heat-source-choice>
-                  ${this._renderStrategyStatus(l)}
-                </div>
-              </rs-list-card>`
-            : nothing}
         </div>
         <div class="col right">
-          ${outdoor ? nothing : this._renderSectionCards()}
+          ${this._renderSectionList(sections)} ${outdoor ? nothing : this._renderSectionCards()}
           <rs-list-card .heading=${localize("room.section.area", l)}>
             <rs-list-row
               switch

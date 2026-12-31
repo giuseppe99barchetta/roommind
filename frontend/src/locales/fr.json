@@ -2260,5 +2260,9 @@
   "panel.tab.trends": "Évolution",
   "panel.nav": "Sections",
   "trends.rooms": "Pièces",
-  "trends.system": "Installation"
+  "trends.system": "Installation",
+  "room.section.control": "Contrôle",
+  "room.configure": "Configurer la pièce",
+  "room.control_on": "Actif",
+  "room.control_off": "Désactivé"
 }

@@ -2260,5 +2260,9 @@
   "panel.tab.trends": "Trends",
   "panel.nav": "Sections",
   "trends.rooms": "Rooms",
-  "trends.system": "System"
+  "trends.system": "System",
+  "room.section.control": "Control",
+  "room.configure": "Set up the room",
+  "room.control_on": "On",
+  "room.control_off": "Off"
 }
