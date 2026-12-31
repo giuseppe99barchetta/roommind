@@ -69,7 +69,6 @@ export class RsRoomHero extends LitElement {
         padding: 18px 20px 20px;
       }
 
-      /* own band below the temperature, edge to edge: the curve never sits behind text */
       .top {
         display: flex;
         align-items: center;

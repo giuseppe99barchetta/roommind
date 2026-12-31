@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { createServer } from "vite";
 
@@ -73,6 +73,5 @@ test("each edit sends the same payload as before", async () => {
   await fresh.detail._saveQueue;
   got.newRoom = fresh.sent;
   const file = new URL("./fixtures/room-save.json", import.meta.url);
-  if (!existsSync(file)) writeFileSync(file, JSON.stringify(got, null, 2) + "\n");
   assert.deepEqual(got, JSON.parse(readFileSync(file, "utf8")));
 });

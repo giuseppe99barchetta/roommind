@@ -61,12 +61,12 @@ export class RsScheduleSettings extends RsScheduleBase {
   @property({ type: String }) public presenceAwayAction: "eco" | "off" = "eco";
   /** Presence detection applies to this room (on globally, persons to watch, not ignored). */
   @property({ type: Boolean }) public presenceActive = false;
-  /** Week of the active schedule for today's timeline; `_weekKey` = what it was read for. */
   /** Only today's bar of the running schedule (the room's "now"). */
   @property({ type: Boolean }) public todayOnly = false;
   /** Default name of a schedule created from the dialog. */
   @property({ type: String }) public roomName = "";
   @state() private _creating = false;
+  /** Week of the active schedule for today's timeline; `_weekKey` = what it was read for. */
   @state() private _week: Week | null = null;
   @state() private _now = nowInZone(undefined);
   private _weekKey = "";

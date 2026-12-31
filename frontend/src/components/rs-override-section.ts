@@ -18,6 +18,7 @@ import {
 } from "../utils/override";
 import { formatHours } from "../utils/format";
 import { serverNow } from "../utils/server-clock";
+import { formatClock } from "../utils/room-state";
 import type { RsSegmentOption } from "./shared/rs-segmented";
 import "./shared/rs-segmented";
 
@@ -221,13 +222,8 @@ export class RsOverrideSection extends LitElement {
   /** A running override: when it ends, and the way out. */
   private _renderRunning(ov: EffectiveOverride) {
     const l = this.language;
-    const time = ov.until
-      ? new Intl.DateTimeFormat(l, {
-          hour: "2-digit",
-          minute: "2-digit",
-          timeZone: this.hass.config?.time_zone,
-        }).format(new Date(ov.until * 1000))
-      : "";
+    // With the day when it is not today: the backend accepts any duration
+    const time = ov.until ? formatClock(ov.until, l, serverNow()) : "";
     return html`<div class="running">
       <span
         >${time

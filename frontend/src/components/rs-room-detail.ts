@@ -195,7 +195,7 @@ export class RsRoomDetail extends LitElement {
   private _savedPayload: Record<string, string> | null = null;
   // Saves run one after another: each compares against what the previous one stored,
   // so reverting a value while a save is in flight still reaches the backend.
-  private _saveQueue: Promise<void> = Promise.resolve();
+  private _saveQueue: Promise<unknown> = Promise.resolve();
   private _savesInFlight = 0;
 
   static styles = css`
@@ -508,23 +508,21 @@ export class RsRoomDetail extends LitElement {
 
   disconnectedCallback() {
     super.disconnectedCallback();
-    this._saveBeforeLeaving();
+    this._saveBeforeLeaving(this.area?.area_id, this._displayName || this.area?.name);
   }
 
   /** Sends what is still unsaved (also an edit whose save failed); never lose it in silence. */
-  private _saveBeforeLeaving() {
-    if (this._deleting) return;
-    if (this._saveDebounce) this._flushSave();
-    else if (this._dirty && !this._savesInFlight) void this._doSave();
-    const name = this._displayName || this.area?.name;
-    void this._saveQueue.then(() => {
-      if (!this._dirty || this._deleting) return;
+  private _saveBeforeLeaving(areaId: string, name: string) {
+    if (this._deleting || (!this._dirty && !this._saveDebounce)) return;
+    // Behind a save already out: sends nothing if that one stores the edit, retries if it fails.
+    // Judged by its own outcome: _dirty and _error belong to whichever room is shown by then.
+    void this._flushSave(areaId).then((error) => {
+      if (!error) return;
       const target = this._host?.isConnected
         ? this._host
         : document.querySelector<HTMLElement>("home-assistant");
       const l = this.hass.language;
-      const message = localize("room.save_lost", l, { room: name, error: this._error });
-      if (target) showToast(target, message, l);
+      if (target) showToast(target, localize("room.save_lost", l, { room: name, error }), l);
     });
   }
 
@@ -543,7 +541,11 @@ export class RsRoomDetail extends LitElement {
 
     if (areaChanged) {
       // State still holds the previous room's values here: save them to that room.
-      if (this._prevAreaId) this._flushSave(this._prevAreaId);
+      const prev = this._prevAreaId;
+      if (prev) {
+        this._saveBeforeLeaving(prev, this._displayName || this.hass.areas?.[prev]?.name || prev);
+      }
+      this._error = "";
       this._detailView = "overview";
       this._deleting = false;
       this._initFromConfig();
@@ -903,6 +905,7 @@ export class RsRoomDetail extends LitElement {
   /** Nothing controls this room yet. */
   private _needsDevices() {
     return (
+      !this._isOutdoor &&
       this._devices.length === 0 &&
       !this._dehumidifier &&
       !Object.values(this.rooms).some((room) =>
@@ -1219,6 +1222,7 @@ export class RsRoomDetail extends LitElement {
             .nightPosition=${this._coversNightPosition}
             .snapDeploy=${this._coversSnapDeploy}
             .forcedReason=${this.config?.live?.cover_forced_reason ?? ""}
+            .coverReason=${this.config?.live?.cover_reason ?? ""}
             .autoPaused=${this._optimisticCoverResume
               ? false
               : (this.config?.live?.cover_auto_paused ?? false)}
@@ -1824,11 +1828,11 @@ export class RsRoomDetail extends LitElement {
     this._error = message;
   }
 
+  /** Saves now instead of after the debounce. */
   private _flushSave(areaId?: string) {
-    if (!this._saveDebounce) return;
     clearTimeout(this._saveDebounce);
     this._saveDebounce = undefined;
-    this._doSave(areaId);
+    return this._doSave(areaId);
   }
 
   private _buildRoomPayload() {
@@ -1907,7 +1911,8 @@ export class RsRoomDetail extends LitElement {
     };
   }
 
-  private _doSave(areaId = this.area.area_id): Promise<void> {
+  /** Resolves to the error message of this save, "" when nothing is left unsent by it. */
+  private _doSave(areaId = this.area.area_id): Promise<string> {
     // Captured now: a flush to the previous room runs while the next room initialises,
     // so its fields and snapshot must be read before the queue gets to it.
     const full = this._buildRoomPayload();
@@ -1922,7 +1927,7 @@ export class RsRoomDetail extends LitElement {
     this._saveQueue = started.finally(() => {
       this._savesInFlight--;
     });
-    return this._saveQueue;
+    return started;
   }
 
   private async _saveNow(
@@ -1930,10 +1935,10 @@ export class RsRoomDetail extends LitElement {
     full: ReturnType<RsRoomDetail["_buildRoomPayload"]>,
     capturedSnapshot: Record<string, string> | null,
     savedRevision: number,
-  ) {
+  ): Promise<string> {
     // A delete began while this save waited in the queue: rooms/save would recreate the
     // room. The edits stay dirty; a rejected delete saves them again (deleteFailed).
-    if (this._deleting) return;
+    if (this._deleting) return "";
     try {
       // A new room's first save may have stored it meanwhile: compare against that.
       const snapshot =
@@ -1955,13 +1960,15 @@ export class RsRoomDetail extends LitElement {
           composed: true,
         }),
       );
+      return "";
     } catch (err: unknown) {
       const message =
         err instanceof Error
           ? err.message
           : localize("room.error_save_fallback", this.hass.language);
-      this._error = message;
+      if (areaId === this.area.area_id) this._error = message;
       fireSaveStatus(this, "error");
+      return message;
     }
   }
 }

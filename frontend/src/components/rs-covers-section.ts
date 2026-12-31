@@ -54,6 +54,11 @@ export class RsCoverSection extends LitElement {
     inputStyles,
     formStyles,
     css`
+      .resume {
+        display: flex;
+        justify-content: flex-end;
+      }
+
       :host {
         display: block;
         --rs-form-inline: var(--rs-space-4);
@@ -127,22 +132,7 @@ export class RsCoverSection extends LitElement {
         @row-click=${this._fireEdit}
       ></rs-list-row>`;
     }
-    let status = "";
-    if (this.coverReason === "window_hold") status = localize("covers.window_hold_active", l);
-    else if (this.forcedReason === "schedule_active")
-      status = localize("covers.schedule_active", l);
-    else if (this.forcedReason === "night_close") status = localize("covers.night_close_active", l);
-    else if (this.autoEnabled && !this.autoPaused) {
-      // Shading is what the covers do, not that the automation is on
-      const positions = covers
-        .map((eid) => this.hass.states[eid]?.attributes?.current_position)
-        .filter((p): p is number => typeof p === "number");
-      if (positions.length)
-        status = localize(
-          positions.some((p) => p < 100) ? "covers.shading_active" : "covers.no_shading",
-          l,
-        );
-    }
+    const status = this._status(l);
     return html`
       ${covers.map((eid) => {
         const st = this.hass.states[eid];
@@ -172,19 +162,7 @@ export class RsCoverSection extends LitElement {
           @icon-click=${() => openEntityInfo(this, eid)}
         ></rs-list-row>`;
       })}
-      ${this.autoPaused
-        ? html`<rs-list-row
-            variant="warn"
-            icon="mdi:hand-back-right"
-            .heading=${this.overrideUntil
-              ? `${localize("covers.auto_paused_until", l)} ${formatClock(this.overrideUntil, l)}`
-              : localize("covers.auto_paused", l)}
-          >
-            <ha-button slot="end" @click=${this._onResumeAuto}
-              >${localize("covers.resume_auto", l)}</ha-button
-            >
-          </rs-list-row>`
-        : nothing}
+      ${this._renderPaused(l)}
       <rs-list-row
         clickable
         chevron
@@ -195,6 +173,45 @@ export class RsCoverSection extends LitElement {
         @row-click=${this._fireEdit}
       ></rs-list-row>
     `;
+  }
+
+  /** Why the covers are where they are, "" when there is nothing to say. */
+  private _status(l: string) {
+    const covers = [...this.selectedCovers];
+    let status = "";
+    if (this.coverReason === "window_hold") status = localize("covers.window_hold_active", l);
+    else if (this.forcedReason === "schedule_active")
+      status = localize("covers.schedule_active", l);
+    else if (this.forcedReason === "night_close") status = localize("covers.night_close_active", l);
+    else if (this.autoEnabled && !this.autoPaused) {
+      // Shading is what the covers do, not that the automation is on
+      const positions = covers
+        .map((eid) => this.hass.states[eid]?.attributes?.current_position)
+        .filter((p): p is number => typeof p === "number");
+      if (positions.length)
+        status = localize(
+          positions.some((p) => p < 100) ? "covers.shading_active" : "covers.no_shading",
+          l,
+        );
+    }
+    return status;
+  }
+
+  /** After a manual move: until when automatic control waits, and the way to resume it. */
+  private _renderPaused(l: string) {
+    if (!this.autoPaused) return nothing;
+    // The button gets its own line: beside it the sentence is squeezed to nothing on a phone
+    return html`<rs-list-row
+        wrap
+        variant="warn"
+        icon="mdi:hand-back-right"
+        .heading=${this.overrideUntil
+          ? `${localize("covers.auto_paused_until", l)} ${formatClock(this.overrideUntil, l)}`
+          : localize("covers.auto_paused", l)}
+      ></rs-list-row>
+      <ha-button class="resume" @click=${this._onResumeAuto}
+        >${localize("covers.resume_auto", l)}</ha-button
+      >`;
   }
 
   private _fireEdit(e: Event) {
@@ -381,7 +398,9 @@ export class RsCoverSection extends LitElement {
   }
 
   private _renderAutomation(l: string) {
+    const status = this._status(l);
     return html`
+      ${this._renderPaused(l)}
       <section class="group">
         ${this._switchRow(
           "covers_auto_enabled",
@@ -389,6 +408,7 @@ export class RsCoverSection extends LitElement {
           "covers.auto_control_hint",
           this.autoEnabled,
         )}
+        ${status ? html`<p class="note">${status}</p>` : nothing}
       </section>
       ${this.autoEnabled
         ? html`${this._renderScheduleGroup(l)} ${this._renderSolarGroup(l)}`
